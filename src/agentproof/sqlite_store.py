@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from agentproof.approvals import ApprovalReceipt, ApprovalStore, _ApprovalRecord
+from agentproof.approvals import ApprovalReceipt, _ApprovalRecord
 
 
 class SQLiteApprovalStore:

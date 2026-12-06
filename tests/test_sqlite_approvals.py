@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from agentproof import Principal, ToolAction
-from agentproof.approvals import ApprovalManager, action_digest
+from agentproof.approvals import ApprovalManager
 from agentproof.sqlite_store import SQLiteApprovalStore
 
 
@@ -118,7 +118,7 @@ def test_sqlite_database_does_not_store_raw_approval_token(tmp_path):
     assert grant.token.encode("utf-8") not in raw_database
 
 
-def test_sqlite_store_rejects_memory_database(tmp_path):
+def test_sqlite_store_rejects_memory_database():
     with pytest.raises(ValueError, match="file-backed"):
         SQLiteApprovalStore(":memory:")
 
