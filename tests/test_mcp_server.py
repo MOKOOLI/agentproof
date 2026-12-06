@@ -1,9 +1,14 @@
 import pytest
+import httpx2
 from mcp import Client
 from mcp.server.auth.provider import AccessToken
 
 from agentproof import AgentProof, Policy, PolicyRule, RuleEffect, ToolAction
-from agentproof.mcp_server import create_demo_server, principal_from_access_token
+from agentproof.mcp_server import (
+    create_authenticated_server,
+    create_demo_server,
+    principal_from_access_token,
+)
 
 
 @pytest.fixture
@@ -125,3 +130,33 @@ def test_verified_identity_is_used_for_policy_evaluation():
         resource="document:42",
     )
     assert engine.authorize(action).allowed
+
+
+class RejectAllTokens:
+    async def verify_token(self, token: str) -> AccessToken | None:
+        return None
+
+
+@pytest.mark.anyio
+async def test_authenticated_mcp_http_rejects_missing_bearer_token():
+    server = create_authenticated_server(
+        AgentProof(Policy()),
+        RejectAllTokens(),
+        issuer_url="https://identity.example.com",
+        resource_server_url="https://mcp.example.com/mcp",
+        required_scopes=("agentproof:tools",),
+    )
+    app = server.streamable_http_app()
+    async with app.router.lifespan_context(app):
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(
+            transport=transport,
+            base_url="https://mcp.example.com",
+        ) as client:
+            response = await client.post("/mcp", json={})
+            metadata = await client.get("/.well-known/oauth-protected-resource/mcp")
+
+    assert response.status_code == 401
+    assert "www-authenticate" in response.headers
+    assert metadata.status_code == 200
+    assert metadata.json()["resource"] == "https://mcp.example.com/mcp"
