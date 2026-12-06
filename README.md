@@ -17,41 +17,39 @@ AgentProof focuses on that decision point.
 - **Default-deny authorization:** no matching allow rule means deny.
 - **Action-level scope:** evaluate agent, principal, action, resource, and roles.
 - **Fail-closed execution guard:** the application executor is called only after an ALLOW decision; DENY and REQUIRE_APPROVAL never execute the tool.
+- **MCP server example:** a real MCP server demonstrates an allowed read tool and a delete tool held for approval.
 - **Explicit approval state:** high-impact actions can be held rather than treated as allowed.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
 - **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
 
-## Quick enforcement example
+## Quick start
 
-~~~python
-from agentproof import AgentProof, Policy, ToolAction, Principal, authorize_and_execute
+Install the core SDK:
 
-policy = Policy.from_yaml("examples/policy.yaml")
-guard = AgentProof(policy)
-
-action = ToolAction(
-    agent="support-agent",
-    principal=Principal("support-user-17", ("support",)),
-    action="customer.read",
-    resource="customer:123",
-    request_id="req-001",
-)
-
-result = authorize_and_execute(
-    guard,
-    action,
-    lambda approved_action: customer_api.read(approved_action.resource),
-)
-
-if not result.executed:
-    print("Tool call held:", result.decision.status, result.decision.reason)
-else:
-    print("Tool result:", result.output)
+~~~bash
+python -m pip install -e ".[dev]"
+pytest
 ~~~
 
-The executor is application-owned. AgentProof does not discover or intercept arbitrary tool calls: every relevant execution path must explicitly pass through the guard. REQUIRE_APPROVAL is held, not automatically approved. A production integration must connect it to an authenticated approval workflow and re-authorize immediately before execution.
+Install the optional MCP integration and run the demonstration server:
+
+~~~bash
+python -m pip install -e ".[mcp]"
+python examples/mcp_server.py
+~~~
+
+The MCP demo exposes two tools:
+
+| Tool | Policy result | Side effect |
+| --- | --- | --- |
+| `read_document` | ALLOW | Reads the in-memory demo document |
+| `delete_document` | REQUIRE_APPROVAL | Held; document is not deleted |
+
+The server uses the official MCP Python SDK v2. Tests call it through the SDK's in-memory `Client`, so they exercise the MCP tool protocol without opening a network port.
+
+**Important identity boundary:** the example uses a fixed `demo-operator` principal to make the flow understandable. It is not authentication. Real integrations must derive principal identity and roles from trusted authentication middleware, not model-supplied tool arguments.
 
 ## Implementation status
 
@@ -64,10 +62,10 @@ The executor is application-owned. AgentProof does not discover or intercept arb
 | In-process hash-chained audit events | Implemented |
 | Canonical action digest and one-time approval primitives | Implemented (in-memory prototype) |
 | Framework-neutral fail-closed execution guard | Implemented |
-| MCP enforcement adapter | Planned |
+| MCP SDK v2 server example and in-memory protocol tests | Implemented (demo identity only) |
 | Durable approval and audit storage | Planned |
 | External audit checkpoints and verifiable receipts | Planned |
-| Agent identity federation and credential lifecycle | Planned |
+| Trusted identity integration and credential lifecycle | Planned |
 | Policy simulation and regression testing | Planned |
 
 ## Competitive position
@@ -99,7 +97,7 @@ We will not gate basic security fixes or core enforcement behind a paid tier. Re
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md). Immediate priorities:
-1. Implement and validate an MCP adapter with deny-by-default enforcement.
+1. Add trusted identity extraction and authenticated approval workflows.
 2. Add a durable atomic approval store and external audit checkpoints.
 3. Build policy simulation and regression tests.
 4. Get feedback from developers operating real agents.

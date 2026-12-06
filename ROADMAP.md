@@ -18,14 +18,15 @@ This roadmap describes intended work, not completed functionality.
 - [x] Replay and concurrent-consumption tests for the in-memory store
 - [x] Framework-neutral fail-closed execution guard
 - [x] Prove DENY and REQUIRE_APPROVAL never invoke the executor
+- [x] MCP SDK v2 demo with an allowed read and approval-held delete
 - [ ] Durable store with atomic cross-process consumption
-- [ ] Authenticated approver identity and approval workflow integration
+- [ ] Authenticated principal and approver identity
 - [ ] Signed, portable approval receipts
 
 ## 0.3 — Integration layer
-- [ ] MCP server/tool middleware example
 - [ ] Framework-neutral adapter protocol
-- [ ] Integration tests with a local MCP server
+- [ ] MCP middleware for existing servers (beyond the standalone example)
+- [ ] Integration with trusted host identity and authorization context
 - [ ] OPA integration
 - [ ] Re-authorize against current policy immediately before execution
 

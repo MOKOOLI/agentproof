@@ -1,8 +1,9 @@
 """Framework-neutral enforcement boundary for agent tool execution."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Generic, TypeVar
+from typing import Generic, TypeVar
 
 from agentproof.engine import AgentProof
 from agentproof.models import Decision, DecisionStatus, ToolAction
@@ -12,11 +13,7 @@ T = TypeVar("T")
 
 @dataclass(frozen=True, slots=True)
 class EnforcementResult(Generic[T]):
-    """Outcome of evaluating a proposed tool call.
-
-    Output is populated only when executed is true. An executor may
-    legitimately return None, so callers must use the explicit executed flag.
-    """
+    """Outcome of evaluating a proposed tool call."""
 
     decision: Decision
     executed: bool
@@ -28,11 +25,11 @@ def authorize_and_execute(
     action: ToolAction,
     executor: Callable[[ToolAction], T],
 ) -> EnforcementResult[T]:
-    """Authorize immediately before invoking an application-owned executor.
+    """Execute an application-owned tool only after an ALLOW decision.
 
-    DENY and REQUIRE_APPROVAL are both fail-closed: the executor is never
-    called. This function does not implement a human approval workflow.
-    Exceptions raised by the executor are intentionally propagated.
+    DENY and REQUIRE_APPROVAL are fail-closed. This function does not
+    implement human approval or authenticate the action's principal.
+    Executor exceptions intentionally propagate to the caller.
     """
     decision = engine.authorize(action)
     if decision.status is not DecisionStatus.ALLOW:
