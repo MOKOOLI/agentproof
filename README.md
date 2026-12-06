@@ -19,8 +19,8 @@ AgentProof focuses on that decision point.
 - **Fail-closed execution guard:** the application executor is called only after an ALLOW decision; DENY and REQUIRE_APPROVAL never execute the tool.
 - **MCP server example:** a real MCP server demonstrates an allowed read tool and a delete tool held for approval.
 - **MCP OAuth identity mapping:** optional authenticated server resolves agent, issuer-namespaced principal, roles, and OAuth client separately from verifier-validated access-token claims.
-- **Explicit approval state:** high-impact actions can be held rather than treated as allowed.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
+- **Durable approval storage:** SQLite backend uses transactional single-use consumption across independent connections on one host.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
 - **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
@@ -41,50 +41,54 @@ python -m pip install -e ".[mcp]"
 python examples/mcp_server.py
 ~~~
 
-The MCP demo exposes two tools:
+The MCP demo exposes an allowed `read_document` tool and a `delete_document` tool held for approval. The tests use the official MCP SDK's in-memory Client to exercise the protocol; separate HTTP tests exercise the OAuth bearer gate. In-memory MCP clients and stdio do not traverse HTTP authentication middleware.
 
-| Tool | Policy result | Side effect |
-| --- | --- | --- |
-| read_document | ALLOW | Reads the in-memory demo document |
-| delete_document | REQUIRE_APPROVAL | Held; document is not deleted |
+For a protected Streamable HTTP server, inject your own trusted OAuth TokenVerifier into `create_authenticated_server`. The verifier must validate token cryptography/introspection, issuer, expiry, audience/resource, and claim provenance. Read `docs/MCP_AUTHENTICATION.md`.
 
-The tests use the official MCP SDK's in-memory Client to exercise the MCP tool protocol. They do not prove HTTP OAuth enforcement; the SDK's in-memory client bypasses the HTTP authorization layer.
+## Durable approvals
 
-For a protected Streamable HTTP server, inject your own trusted OAuth TokenVerifier into create_authenticated_server. The verifier must validate token cryptography/introspection, issuer, expiry, audience/resource, and claim provenance. AgentProof then maps the verified iss, sub, agent_id, and optional roles claims into distinct identity fields. Read docs/MCP_AUTHENTICATION.md.
+The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation:
 
-**Important identity boundary:** the local demo uses a fixed demo-operator principal and is intentionally unauthenticated. The authenticated integration never treats model-supplied arguments or arbitrary request headers as identity. The OAuth client ID is recorded separately from the principal.
+~~~python
+from agentproof import ApprovalManager
+from agentproof.sqlite_store import SQLiteApprovalStore
+
+approvals = ApprovalManager(
+    store=SQLiteApprovalStore("/var/lib/agentproof/approvals.sqlite3")
+)
+~~~
+
+SQLite uses transactional atomic consumption and stores only token digests. It is not a distributed database; multi-host deployments need a shared database-backed implementation of the `ApprovalStore` contract. See `docs/APPROVALS.md`.
 
 ## Implementation status
 
 | Capability | Status |
 | --- | --- |
-| Typed principal, action, and decision models | Implemented |
-| YAML/dict policy loading | Implemented |
+| Typed action, principal, and decision models | Implemented |
 | Default deny and deny-overrides | Implemented |
-| Agent/principal/action/resource/role matching | Implemented |
-| In-process hash-chained audit events | Implemented |
-| Canonical action digest and one-time approval primitives | Implemented (in-memory prototype) |
+| In-process hash-chained audit events | Implemented (not immutable storage) |
+| Action-bound, expiring one-time approvals | Implemented |
+| SQLite durable atomic approval store | Implemented (single-host) |
 | Framework-neutral fail-closed execution guard | Implemented |
-| MCP SDK v2 server example and in-memory protocol tests | Implemented (demo identity only) |
-| MCP OAuth resource-server integration and verified-claim mapping | Implemented (injectable verifier; not a turnkey IdP) |
-| Durable approval and audit storage | Planned |
-| External audit checkpoints and verifiable receipts | Planned |
-| Signed human-approver identity and approval workflow | Planned |
+| MCP SDK v2 server example and protocol tests | Implemented |
+| MCP OAuth resource-server integration | Implemented (injectable verifier; not a turnkey IdP) |
+| Multi-host durable approval store | Planned |
+| Authenticated approver workflow and signed receipts | Planned |
+| Durable audit backend and external checkpoints | Planned |
 | Policy simulation and regression testing | Planned |
 
 ## Competitive position
 
-AgentProof is not intended to replace mature authorization engines such as Open Policy Agent or OpenFGA. Those projects provide powerful general-purpose policy and relationship authorization primitives. Nor should AgentProof claim to be the first agent security gateway: projects such as Microsoft Agent Governance Toolkit and TrapDefense already cover substantial parts of this space.
+AgentProof is not intended to replace mature authorization engines such as Open Policy Agent or OpenFGA, nor claim to be the first agent security gateway. Existing products already cover important parts of agent authorization and governance.
 
 Our product hypothesis is narrower and testable:
-
-1. Make a proposed agent action a canonical, inspectable authorization object.
+1. Make every proposed agent action a canonical authorization object.
 2. Bind human approval to the exact action, identity, resource, policy version, and expiry.
-3. Produce portable, independently verifiable decision/approval receipts.
-4. Provide policy simulation and regression tests so teams can see what changed before deploying a policy.
-5. Integrate with existing policy engines and agent protocols instead of forcing a proprietary control plane.
+3. Produce portable, independently verifiable decision and approval receipts.
+4. Provide policy simulation and regression tests before deployment.
+5. Integrate with existing policy engines and agent protocols.
 
-These are product hypotheses, not claims that all capabilities are implemented today. The current approval primitive does not yet provide human identity authentication, durable distributed replay protection, or a signed receipt. OAuth identity mapping requires a correctly implemented external token verifier.
+These are product hypotheses, not claims that all capabilities exist today.
 
 ## First target users
 
@@ -94,26 +98,25 @@ These are product hypotheses, not claims that all capabilities are implemented t
 
 ## Product and business model hypothesis
 
-The core authorization SDK and protocol adapters should remain open source to earn developer adoption and trust. Potential paid offerings—only after validating demand—include a hosted policy control plane, team approval workflows, policy change history, centralized audit retention, compliance evidence exports, and enterprise identity integrations.
-
-We will not gate basic security fixes or core enforcement behind a paid tier. Revenue must come from operational value, not from weakening the open-source core.
+Keep the core authorization SDK and protocol adapters open source. Potential paid offerings—after validating demand—include a hosted policy control plane, team approval workflows, policy history, centralized audit retention, compliance evidence exports, and enterprise identity integrations. Do not gate core security fixes or enforcement behind a paid tier.
 
 ## Roadmap
 
-See ROADMAP.md. Immediate priorities:
-1. Add an authenticated human-approver workflow and bind approvals to verified approver identity.
-2. Add a durable atomic approval store and external audit checkpoints.
-3. Build policy simulation and regression tests.
-4. Get feedback from developers operating real agents.
+See `ROADMAP.md`. Immediate priorities:
+1. Implement authenticated approver identity and authorization.
+2. Add a PostgreSQL-backed approval store for multi-host deployments.
+3. Add signed, portable approval receipts and durable audit checkpoints.
+4. Build policy simulation and regression tests.
+5. Get feedback from developers operating real agents.
 
 ## Security
 
-Read SECURITY.md, docs/THREAT_MODEL.md, docs/APPROVALS.md, and docs/MCP_AUTHENTICATION.md. The in-memory approval store is not distributed replay protection. Hash chaining in the in-memory audit log is not immutable storage and does not protect against an attacker who can rewrite the entire log.
+Read `SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/APPROVALS.md`, and `docs/MCP_AUTHENTICATION.md`. Hash chaining in the in-memory audit log is not immutable storage.
 
 ## Contributing
 
-Issues, design feedback, threat-model review, and tested integrations are welcome. See CONTRIBUTING.md.
+Issues, design feedback, threat-model review, and tested integrations are welcome. See `CONTRIBUTING.md`.
 
 ## License
 
-MIT. See LICENSE.
+MIT. See `LICENSE`.

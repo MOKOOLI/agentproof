@@ -1,16 +1,24 @@
 """AgentProof: policy enforcement primitives for AI agent tool calls."""
-from agentproof.approvals import ApprovalGrant, ApprovalManager, ApprovalReceipt, InMemoryApprovalStore
+from agentproof.approvals import (
+    ApprovalGrant,
+    ApprovalManager,
+    ApprovalReceipt,
+    ApprovalStore,
+    InMemoryApprovalStore,
+)
 from agentproof.audit import AuditEvent, AuditLog
 from agentproof.engine import AgentProof
 from agentproof.middleware import EnforcementResult, authorize_and_execute
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.policy import Policy, PolicyRule, RuleEffect
+from agentproof.sqlite_store import SQLiteApprovalStore
 
 __all__ = [
     "AgentProof",
     "ApprovalGrant",
     "ApprovalManager",
     "ApprovalReceipt",
+    "ApprovalStore",
     "AuditEvent",
     "AuditLog",
     "Decision",
@@ -21,6 +29,7 @@ __all__ = [
     "PolicyRule",
     "Principal",
     "RuleEffect",
+    "SQLiteApprovalStore",
     "ToolAction",
     "authorize_and_execute",
 ]

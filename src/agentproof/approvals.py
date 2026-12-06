@@ -1,7 +1,7 @@
 """Single-use, action-bound approval primitives.
 
-The in-memory store is suitable for tests and single-process prototypes only.
-Production deployments need a durable store with atomic compare-and-set semantics.
+The default in-memory store is suitable for tests and single-process prototypes.
+Use SQLiteApprovalStore for durable, same-host atomic consumption.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
+from typing import Protocol
 
 from agentproof.models import ToolAction
 
@@ -46,6 +47,20 @@ class _ApprovalRecord:
     consumed: bool = False
 
 
+class ApprovalStore(Protocol):
+    """Storage contract for approval grants."""
+
+    def put(self, token_digest: str, record: _ApprovalRecord) -> None: ...
+
+    def consume(
+        self,
+        token_digest: str,
+        expected_action_digest: str,
+        policy_version: str,
+        now: datetime,
+    ) -> ApprovalReceipt | None: ...
+
+
 def action_digest(action: ToolAction, policy_version: str) -> str:
     """Return a stable digest binding identity, action, context, and policy version."""
     if not isinstance(policy_version, str) or not policy_version.strip():
@@ -55,10 +70,7 @@ def action_digest(action: ToolAction, policy_version: str) -> str:
     payload = {
         "schema": "agentproof.action.v1",
         "agent": action.agent,
-        "principal": {
-            "id": principal.id,
-            "roles": sorted(principal.roles),
-        },
+        "principal": {"id": principal.id, "roles": sorted(principal.roles)},
         "action": action.action,
         "resource": action.resource,
         "request_id": action.request_id,
@@ -74,7 +86,9 @@ def action_digest(action: ToolAction, policy_version: str) -> str:
             allow_nan=False,
         )
     except (TypeError, ValueError) as exc:
-        raise ValueError("action context must contain only finite JSON-compatible values") from exc
+        raise ValueError(
+            "action context must contain only finite JSON-compatible values"
+        ) from exc
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -126,7 +140,7 @@ class ApprovalManager:
     This class does not authenticate users, execute tools, or enforce policy itself.
     """
 
-    def __init__(self, store: InMemoryApprovalStore | None = None) -> None:
+    def __init__(self, store: ApprovalStore | None = None) -> None:
         self.store = store if store is not None else InMemoryApprovalStore()
 
     def approve(
