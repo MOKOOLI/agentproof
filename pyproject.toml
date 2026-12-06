@@ -14,7 +14,7 @@ classifiers = ["Development Status :: 3 - Alpha", "License :: OSI Approved :: MI
 dependencies = ["PyYAML>=6.0.2"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.9", "mypy>=1.14", "hypothesis>=6.120"]
+dev = ["pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.9", "mypy>=1.14", "hypothesis>=6.120", "types-PyYAML>=6.0.12"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentproof"]

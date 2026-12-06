@@ -41,32 +41,41 @@ class AuditLog:
         return tuple(self._events)
 
     def append(self, request: ToolAction, decision: Decision) -> AuditEvent:
+        sequence = len(self._events) + 1
+        timestamp = datetime.now(UTC).isoformat()
+        agent = request.agent
+        principal_id = request.principal.id
+        action = request.action
+        resource = request.resource
+        decision_value = decision.status.value
+        reason = decision.reason
+        matched_rule_ids = decision.matched_rule_ids
         previous_hash = self._events[-1].event_hash if self._events else GENESIS_HASH
         payload = {
-            "sequence": len(self._events) + 1,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "agent": request.agent,
-            "principal_id": request.principal.id,
-            "action": request.action,
-            "resource": request.resource,
-            "decision": decision.status.value,
-            "reason": decision.reason,
-            "matched_rule_ids": list(decision.matched_rule_ids),
+            "sequence": sequence,
+            "timestamp": timestamp,
+            "agent": agent,
+            "principal_id": principal_id,
+            "action": action,
+            "resource": resource,
+            "decision": decision_value,
+            "reason": reason,
+            "matched_rule_ids": list(matched_rule_ids),
             "previous_hash": previous_hash,
         }
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         event_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         event = AuditEvent(
-            sequence=payload["sequence"],
-            timestamp=payload["timestamp"],
-            agent=payload["agent"],
-            principal_id=payload["principal_id"],
-            action=payload["action"],
-            resource=payload["resource"],
-            decision=payload["decision"],
-            reason=payload["reason"],
-            matched_rule_ids=tuple(payload["matched_rule_ids"]),
-            previous_hash=payload["previous_hash"],
+            sequence=sequence,
+            timestamp=timestamp,
+            agent=agent,
+            principal_id=principal_id,
+            action=action,
+            resource=resource,
+            decision=decision_value,
+            reason=reason,
+            matched_rule_ids=matched_rule_ids,
+            previous_hash=previous_hash,
             event_hash=event_hash,
         )
         self._events.append(event)
