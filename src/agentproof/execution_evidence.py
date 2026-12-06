@@ -57,7 +57,7 @@ def create_execution_evidence(
     """
     if decision is not DecisionStatus.ALLOW:
         raise ValueError("execution evidence requires an ALLOW decision")
-    if outcome not in {"succeeded", "failed"}:
+    if not isinstance(outcome, str) or outcome not in {"succeeded", "failed"}:
         raise ValueError("outcome must be 'succeeded' or 'failed'")
     if not isinstance(executor_id, str) or not executor_id.strip():
         raise ValueError("executor_id must be a non-empty string")
@@ -74,7 +74,9 @@ def create_execution_evidence(
             raise ValueError("failed executions require a non-empty error_type")
         if result_digest is not None:
             raise ValueError("failed executions cannot include result_digest")
-    if result_digest is not None and not _DIGEST_RE.fullmatch(result_digest):
+    if result_digest is not None and (
+        not isinstance(result_digest, str) or not _DIGEST_RE.fullmatch(result_digest)
+    ):
         raise ValueError("result_digest must be a lowercase SHA-256 hex digest")
 
     return ExecutionEvidence(
