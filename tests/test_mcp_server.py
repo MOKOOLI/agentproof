@@ -1,7 +1,8 @@
 import pytest
 from mcp import Client
 
-from examples.mcp_server import create_demo_server
+from agentproof import AgentProof, Policy
+from agentproof.mcp_server import create_demo_server
 
 
 @pytest.fixture
@@ -35,8 +36,6 @@ async def test_mcp_delete_tool_is_held_and_does_not_mutate_store():
 
 @pytest.mark.anyio
 async def test_mcp_tool_fails_closed_when_policy_has_no_allow_rule():
-    from agentproof import AgentProof, Policy
-
     server = create_demo_server(engine=AgentProof(Policy()))
 
     async with Client(server, raise_exceptions=True) as client:
