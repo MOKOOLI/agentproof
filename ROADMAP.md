@@ -17,7 +17,7 @@ This roadmap describes intended work, not completed functionality.
 - [x] SQLite durable store with transactional single-use consumption on one host
 - [x] Authenticated approver integration hooks with fail-closed identity and action authorization callbacks
 - [ ] Signed, portable approval receipts
-- [ ] PostgreSQL store for multi-host deployments
+- [x] PostgreSQL store for multi-host deployments (optional psycopg 3 adapter with transactional row locking and CI integration tests)
 - [ ] Approval UI and SSO/MFA integration examples
 
 ## 0.3 — Policy safety and integration layer
