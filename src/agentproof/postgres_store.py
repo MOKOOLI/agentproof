@@ -6,8 +6,6 @@ consume the same approval more than once.
 """
 from __future__ import annotations
 
-import math
-from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -49,7 +47,7 @@ class PostgresApprovalStore:
         self.dsn = dsn
         self.connect_timeout = connect_timeout
         self.table_name = table_name
-        self._connect: Callable[..., Any] = psycopg.connect
+        self._connect: Any = psycopg.connect
         with self._connect(dsn, connect_timeout=connect_timeout) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
