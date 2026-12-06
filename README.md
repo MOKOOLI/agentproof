@@ -1,52 +1,61 @@
 # AgentProof
 
-**The open-source trust and security layer for AI agents.**
+**Open-source runtime authorization and trust infrastructure for AI agents.**
 
-AgentProof is a model- and framework-independent execution control layer for AI agents. It evaluates tool actions against explicit policies before execution, supports human approval for sensitive actions, and produces verifiable audit evidence.
+AgentProof is building a framework-independent control layer that evaluates an agent's proposed tool action before execution. The goal is to make agent permissions explicit, bounded, reviewable, and portable across agent frameworks and tool protocols.
 
-> **Project status:** Early development. The public API and security guarantees are evolving. Do not use this version as the sole security boundary for production systems.
+> **Status: early development (0.1.x).** The current release is an authorization-core prototype, not a production security boundary. Read the [threat model](docs/THREAT_MODEL.md).
 
-## Why AgentProof?
+## The problem
 
-AI agents can call tools that read data, modify systems, send messages, or trigger financial and operational workflows. Prompt instructions are not an authorization boundary.
+AI agents are moving from generating answers to taking actions: querying customer data, changing cloud resources, sending messages, deploying code, and triggering business workflows. Authentication alone does not answer whether a particular agent, acting for a particular principal, should perform a particular action on a particular resource right now.
 
-AgentProof is designed to put deterministic, testable policy enforcement between an agent and the tools it can invoke.
+AgentProof focuses on that decision point.
 
-## Design goals
+## What makes this approach useful?
 
-- **Default deny:** an action is denied unless an applicable policy explicitly permits it.
-- **Action-level authorization:** evaluate the principal, agent, action, resource, and context for each tool call.
-- **Human approval:** sensitive actions can require an explicit approval decision.
-- **Framework independence:** keep the core usable without binding it to one agent framework or model provider.
-- **Auditable decisions:** record why an action was allowed, denied, or held for approval.
-- **Small and inspectable core:** prioritize a compact policy engine over a sprawling control plane.
+- **Default-deny authorization:** no matching allow rule means deny.
+- **Action-level scope:** evaluate agent, principal, action, resource, and roles.
+- **Explicit approval state:** high-impact actions can be held rather than treated as allowed.
+- **Deterministic decisions:** authorization is evaluated in trusted application code, not delegated to an LLM.
+- **Inspectable evidence:** record the decision and matched rules, with a verifiable in-process hash chain.
+- **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
 
-## Initial decision model
+## Current implementation
 
-| Decision | Meaning |
+| Capability | Status |
 | --- | --- |
-| `ALLOW` | Policy explicitly permits the action |
-| `DENY` | No policy permits the action, or a policy explicitly denies it |
-| `REQUIRE_APPROVAL` | The action is held for an external human approval workflow |
+| Typed principal, action, decision models | Implemented |
+| YAML/dict policy loading | Implemented |
+| Default deny and deny-overrides | Implemented |
+| Agent/principal/action/resource/role matching | Implemented |
+| In-process hash-chained audit events | Implemented |
+| Action-bound cryptographic approvals | Planned |
+| MCP enforcement adapter | Planned |
+| Durable audit storage and external checkpoints | Planned |
+| Agent identity federation and credential lifecycle | Planned |
 
-The first release focuses on deterministic authorization primitives. Tool execution, identity federation, remote approval services, and production-grade tamper-evident storage will be introduced only with explicit threat models and tests.
+## Competitive position
 
-## Planned architecture
+AgentProof is not intended to replace mature authorization engines such as [Open Policy Agent](https://github.com/open-policy-agent/OPA) or [OpenFGA](https://github.com/openfga/openfga). Those projects provide powerful general-purpose policy and relationship authorization primitives. Nor should AgentProof claim to be the first agent security gateway: projects such as [Microsoft Agent Governance Toolkit](https://github.com/microsoft/agent-governance-toolkit) and [TrapDefense](https://github.com/hellocosmos/ai-security-gateway) already cover substantial parts of this space.
 
-1. **Python SDK** — typed request and decision models.
-2. **Policy engine** — explicit rules, deterministic matching, default deny.
-3. **Enforcement interface** — a small API that integrations call before tool execution.
-4. **Approval workflow** — action-bound, expiring, single-use approvals.
-5. **Audit layer** — structured decision events and integrity verification.
-6. **Integrations** — MCP first, then selected agent frameworks and policy engines.
+Our product hypothesis is narrower and testable:
 
-## Quick start
+1. Make a proposed agent action a canonical, inspectable authorization object.
+2. Bind human approval to the exact action, identity, resource, policy version, and expiry.
+3. Produce portable, independently verifiable decision/approval receipts.
+4. Provide policy simulation and regression tests so teams can see what changed before deploying a policy.
+5. Integrate with existing policy engines and agent protocols instead of forcing a proprietary control plane.
 
-The package is under active development. Installation instructions will be published with the first tagged release.
+These are product hypotheses, not claims that all capabilities are implemented today. We will validate them against real developer workflows before expanding scope.
 
-## Development
+## First target users
 
-Requires Python 3.11 or newer.
+- Developers shipping MCP-connected agents that can mutate business data.
+- AI automation teams that need approval gates for payments, deployments, customer communications, or destructive operations.
+- Platform/security teams that need evidence of which agent performed which action and under what authority.
+
+## Quick start (development version)
 
 ```bash
 python -m venv .venv
@@ -55,21 +64,30 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
-## Security
+Example policy: [examples/policy.yaml](examples/policy.yaml).
 
-Please read [SECURITY.md](SECURITY.md) before reporting a vulnerability. The initial [threat model](docs/THREAT_MODEL.md) documents the intended security boundary and known limitations.
+## Product and business model hypothesis
+
+The core authorization SDK and protocol adapters should remain open source to earn developer adoption and trust. Potential paid offerings—only after validating demand—include a hosted policy control plane, team approval workflows, policy change history, centralized audit retention, compliance evidence exports, and enterprise identity integrations.
+
+We will not gate basic security fixes or core enforcement behind a paid tier. Revenue must come from operational value, not from weakening the open-source core.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for milestones and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+See [ROADMAP.md](ROADMAP.md). The immediate priorities are:
+1. Action canonicalization and immutable request digests.
+2. Expiring, single-use approvals bound to the exact request.
+3. A working MCP adapter with deny-by-default enforcement.
+4. Policy simulation and regression tests.
+5. External feedback from developers operating real agents.
 
-## Project principles
+## Security
 
-- Never treat an LLM response as an authorization decision.
-- Never silently broaden an agent's permissions.
-- Bind approvals to the exact action being approved.
-- Make security claims proportional to tested guarantees.
-- Clearly distinguish planned functionality from implemented functionality.
+Read [SECURITY.md](SECURITY.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Hash chaining in the current in-memory audit log is not immutable storage and does not protect against an attacker who can rewrite the entire log.
+
+## Contributing
+
+Issues, design feedback, threat-model review, and tested integrations are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

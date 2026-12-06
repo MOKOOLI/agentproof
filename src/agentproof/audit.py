@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from agentproof.models import Decision, ToolAction
 
@@ -44,7 +44,7 @@ class AuditLog:
         previous_hash = self._events[-1].event_hash if self._events else GENESIS_HASH
         payload = {
             "sequence": len(self._events) + 1,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "agent": request.agent,
             "principal_id": request.principal.id,
             "action": request.action,
