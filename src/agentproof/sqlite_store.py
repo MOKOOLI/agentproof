@@ -5,33 +5,36 @@ distributed database and should not be placed on an unreliable network share.
 """
 from __future__ import annotations
 
+import math
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from agentproof.approvals import (
-    ApprovalReceipt,
-    ApprovalStore,
-    _ApprovalRecord,
-)
+from agentproof.approvals import ApprovalReceipt, ApprovalStore, _ApprovalRecord
 
 
 class SQLiteApprovalStore:
     """Persist approval token digests and consume each grant exactly once.
 
-    Every operation opens its own connection. BEGIN IMMEDIATE serializes
-    competing consumers across threads and processes that share this database.
-    The database stores token digests, never the raw bearer tokens.
+    Every operation opens and closes its own connection. BEGIN IMMEDIATE
+    serializes competing consumers across threads and processes that share
+    this database. The database stores token digests, never raw bearer tokens.
     """
 
     def __init__(self, database: str | Path, *, timeout_seconds: float = 10.0) -> None:
         self.database = str(database)
         if self.database == ":memory:":
             raise ValueError("SQLiteApprovalStore requires a file-backed database")
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be greater than zero")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a finite number greater than zero")
         self.timeout_seconds = timeout_seconds
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS agentproof_approvals (
@@ -58,7 +61,7 @@ class SQLiteApprovalStore:
         return connection
 
     def put(self, token_digest: str, record: _ApprovalRecord) -> None:
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             connection.execute(
                 """
                 INSERT INTO agentproof_approvals (
@@ -82,7 +85,7 @@ class SQLiteApprovalStore:
         policy_version: str,
         now: datetime,
     ) -> ApprovalReceipt | None:
-        with self._connect() as connection:
+        with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute(
