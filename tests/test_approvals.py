@@ -39,6 +39,7 @@ def test_approval_is_bound_to_exact_action_and_policy_version():
         make_action(action="invoice.delete"),
         make_action(resource="invoice:9002"),
         make_action(principal=Principal("user-99", ("billing", "reviewer"))),
+        make_action(principal=Principal("user-42", ("billing",))),
         make_action(context={"amount": 126, "currency": "USD"}),
         make_action(agent="other-agent"),
         make_action(request_id="req-other"),
@@ -112,7 +113,7 @@ def test_non_json_context_is_rejected():
         action_digest(make_action(context={"unsafe": object()}), "policy-v7")
 
 
-@pytest.mark.parametrize("ttl", [0, -1, True])
+@pytest.mark.parametrize("ttl", [0, -1, True, float("nan"), float("inf")])
 def test_invalid_ttl_is_rejected(ttl):
     with pytest.raises(ValueError, match="ttl_seconds"):
         ApprovalManager().approve(

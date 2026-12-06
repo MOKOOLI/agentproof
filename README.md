@@ -2,9 +2,9 @@
 
 **Open-source runtime authorization and trust infrastructure for AI agents.**
 
-AgentProof is building a framework-independent control layer that evaluates an agent's proposed tool action before execution. The goal is to make agent permissions explicit, bounded, reviewable, and portable across agent frameworks and tool protocols.
+AgentProof is a framework-independent control layer that evaluates an agent's proposed tool action before execution. It aims to make agent permissions explicit, bounded, reviewable, and portable across agent frameworks and tool protocols.
 
-> **Status: early development (0.1.x).** The current release is an authorization-core prototype, not a production security boundary. Read the [threat model](docs/THREAT_MODEL.md).
+> **Status: early development (0.1.x).** This is an experimental SDK prototype, not a production security boundary. Read the [threat model](docs/THREAT_MODEL.md) and [approval limitations](docs/APPROVALS.md).
 
 ## The problem
 
@@ -12,28 +12,31 @@ AI agents are moving from generating answers to taking actions: querying custome
 
 AgentProof focuses on that decision point.
 
-## What makes this approach useful?
+## Current capabilities
 
 - **Default-deny authorization:** no matching allow rule means deny.
 - **Action-level scope:** evaluate agent, principal, action, resource, and roles.
 - **Explicit approval state:** high-impact actions can be held rather than treated as allowed.
-- **Deterministic decisions:** authorization is evaluated in trusted application code, not delegated to an LLM.
-- **Inspectable evidence:** record the decision and matched rules, with a verifiable in-process hash chain.
+- **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
+- **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
+- **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
 
-## Current implementation
+## Implementation status
 
 | Capability | Status |
 | --- | --- |
-| Typed principal, action, decision models | Implemented |
+| Typed principal, action, and decision models | Implemented |
 | YAML/dict policy loading | Implemented |
 | Default deny and deny-overrides | Implemented |
 | Agent/principal/action/resource/role matching | Implemented |
 | In-process hash-chained audit events | Implemented |
-| Action-bound cryptographic approvals | Planned |
+| Canonical action digest and one-time approval primitives | Implemented (in-memory prototype) |
 | MCP enforcement adapter | Planned |
-| Durable audit storage and external checkpoints | Planned |
+| Durable approval and audit storage | Planned |
+| External audit checkpoints and verifiable receipts | Planned |
 | Agent identity federation and credential lifecycle | Planned |
+| Policy simulation and regression testing | Planned |
 
 ## Competitive position
 
@@ -47,7 +50,7 @@ Our product hypothesis is narrower and testable:
 4. Provide policy simulation and regression tests so teams can see what changed before deploying a policy.
 5. Integrate with existing policy engines and agent protocols instead of forcing a proprietary control plane.
 
-These are product hypotheses, not claims that all capabilities are implemented today. We will validate them against real developer workflows before expanding scope.
+These are product hypotheses, not claims that all capabilities are implemented today. The current approval primitive does not yet provide human identity authentication, durable distributed replay protection, or a signed receipt. We will validate the workflow with developers before expanding scope.
 
 ## First target users
 
@@ -55,7 +58,7 @@ These are product hypotheses, not claims that all capabilities are implemented t
 - AI automation teams that need approval gates for payments, deployments, customer communications, or destructive operations.
 - Platform/security teams that need evidence of which agent performed which action and under what authority.
 
-## Quick start (development version)
+## Quick start
 
 ```bash
 python -m venv .venv
@@ -64,7 +67,9 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
-Example policy: [examples/policy.yaml](examples/policy.yaml).
+- Policy example: [examples/policy.yaml](examples/policy.yaml)
+- Approval API and security limitations: [docs/APPROVALS.md](docs/APPROVALS.md)
+- Threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
 
 ## Product and business model hypothesis
 
@@ -74,16 +79,16 @@ We will not gate basic security fixes or core enforcement behind a paid tier. Re
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). The immediate priorities are:
-1. Action canonicalization and immutable request digests.
-2. Expiring, single-use approvals bound to the exact request.
-3. A working MCP adapter with deny-by-default enforcement.
-4. Policy simulation and regression tests.
-5. External feedback from developers operating real agents.
+See [ROADMAP.md](ROADMAP.md). Immediate priorities:
+1. Connect approval consumption to a trusted enforcement adapter and re-check current policy.
+2. Implement a working MCP adapter with deny-by-default enforcement.
+3. Add a durable atomic approval store and external audit checkpoints.
+4. Build policy simulation and regression tests.
+5. Get feedback from developers operating real agents.
 
 ## Security
 
-Read [SECURITY.md](SECURITY.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Hash chaining in the current in-memory audit log is not immutable storage and does not protect against an attacker who can rewrite the entire log.
+Read [SECURITY.md](SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), and [docs/APPROVALS.md](docs/APPROVALS.md). The in-memory approval store is not distributed replay protection. Hash chaining in the in-memory audit log is not immutable storage and does not protect against an attacker who can rewrite the entire log.
 
 ## Contributing
 

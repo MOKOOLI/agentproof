@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from typing import Any
+
+from agentproof.models import ToolAction
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +46,7 @@ class _ApprovalRecord:
     consumed: bool = False
 
 
-def action_digest(action: Any, policy_version: str) -> str:
+def action_digest(action: ToolAction, policy_version: str) -> str:
     """Return a stable digest binding identity, action, context, and policy version."""
     if not isinstance(policy_version, str) or not policy_version.strip():
         raise ValueError("policy_version must be a non-empty string")
@@ -129,7 +131,7 @@ class ApprovalManager:
 
     def approve(
         self,
-        action: Any,
+        action: ToolAction,
         *,
         policy_version: str,
         approved_by: str,
@@ -138,8 +140,13 @@ class ApprovalManager:
     ) -> ApprovalGrant:
         if not isinstance(approved_by, str) or not approved_by.strip():
             raise ValueError("approved_by must be a non-empty identifier")
-        if isinstance(ttl_seconds, bool) or ttl_seconds <= 0:
-            raise ValueError("ttl_seconds must be greater than zero")
+        if (
+            isinstance(ttl_seconds, bool)
+            or not isinstance(ttl_seconds, (int, float))
+            or not math.isfinite(ttl_seconds)
+            or ttl_seconds <= 0
+        ):
+            raise ValueError("ttl_seconds must be a finite number greater than zero")
 
         issued_at = now if now is not None else datetime.now(UTC)
         if issued_at.tzinfo is None or issued_at.utcoffset() is None:
@@ -168,7 +175,7 @@ class ApprovalManager:
     def consume(
         self,
         token: str,
-        action: Any,
+        action: ToolAction,
         *,
         policy_version: str,
         now: datetime | None = None,

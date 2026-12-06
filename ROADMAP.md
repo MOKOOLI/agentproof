@@ -8,25 +8,30 @@ This roadmap describes intended work, not completed functionality.
 - [x] Default-deny behavior
 - [x] Deny-overrides precedence
 - [x] In-process audit events with hash-chain verification
-- [ ] CI validation and published test results
+- [x] CI validation on Python 3.11, 3.12, and 3.13
 - [ ] First developer feedback
 
 ## 0.2 — Approval primitives
-- [ ] Canonical action serialization and stable action digest
-- [ ] Expiring, single-use approval tokens
-- [ ] Approval state machine and replay tests
-- [ ] Separate approval decision from tool execution
+- [x] Canonical action serialization and stable SHA-256 action digest
+- [x] Expiring, single-use approval tokens
+- [x] Bind approvals to agent, principal, roles, action, resource, context, request ID, and policy version
+- [x] Replay and concurrent-consumption tests for the in-memory store
+- [x] Separate approval decision from tool execution
+- [ ] Durable store with atomic cross-process consumption
+- [ ] Authenticated approver identity and approval workflow integration
+- [ ] Signed, portable approval receipts
 
 ## 0.3 — Integration layer
 - [ ] MCP server/tool middleware example
 - [ ] Framework-neutral adapter protocol
 - [ ] Integration tests with a local MCP server
 - [ ] OPA integration
+- [ ] Re-authorize against current policy immediately before execution
 
 ## 0.4 — Audit and operations
 - [ ] Durable audit backend interface
 - [ ] External checkpoints and export format
-- [ ] Policy version metadata
+- [ ] Policy version metadata in decisions
 - [ ] Structured security events
 
 ## 0.5 — Developer experience
