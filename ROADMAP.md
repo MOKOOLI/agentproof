@@ -16,7 +16,7 @@ This roadmap describes intended work, not completed functionality.
 - [x] MCP server demo and OAuth resource-server integration
 - [x] SQLite durable store with transactional single-use consumption on one host
 - [x] Authenticated approver integration hooks with fail-closed identity and action authorization callbacks
-- [ ] Signed, portable approval receipts
+- [x] Signed, portable approval receipts (Ed25519; issuer/key ID, canonical payload, verifier and key-rotation registry support)
 - [x] PostgreSQL store for multi-host deployments (optional psycopg 3 adapter with transactional row locking and CI integration tests)
 - [ ] Approval UI and SSO/MFA integration examples
 

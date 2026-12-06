@@ -20,6 +20,7 @@ AgentProof focuses on that decision point.
 - **MCP server example:** a real MCP server demonstrates an allowed read tool and a delete tool held for approval.
 - **MCP OAuth identity mapping:** optional authenticated server resolves agent, issuer-namespaced principal, roles, and OAuth client separately from verifier-validated access-token claims.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
+- **Signed approval evidence:** optional Ed25519 receipts make consumed approvals independently verifiable across services; they do not claim that a tool executed.
 - **Durable approval storage:** SQLite supports same-host use; optional PostgreSQL backend uses row-level locking for multi-host single-use consumption.
 - **Authenticated approver integration:** injected identity-resolution and authorization callbacks issue grants only for verified, authorized humans and REQUIRE_APPROVAL decisions.
 - **Policy simulation:** compare old and proposed policies against an explicit action corpus; identify newly allowed, newly denied, and approval-requirement changes without executing tools or mutating audit logs.
@@ -86,7 +87,7 @@ For a host application with an established identity provider, `AuthenticatedAppr
 | MCP OAuth resource-server integration | Implemented (injectable verifier; not a turnkey IdP) |
 | Policy comparison and regression simulation | Implemented (only supplied action corpus) |
 | PostgreSQL multi-host approval store | Implemented (optional psycopg dependency; PostgreSQL integration-tested in CI) |
-| Approval UI, SSO/MFA integration, and signed receipts | Planned |
+| Approval UI and SSO/MFA integration | Planned |\n| Signed Ed25519 approval receipts | Implemented (optional cryptography dependency; key custody and trust distribution remain host responsibilities) |
 | Durable audit backend and external checkpoints | Planned |
 
 ## Competitive position
