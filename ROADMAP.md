@@ -26,11 +26,13 @@ This roadmap describes intended work, not completed functionality.
 - [ ] MCP integration for existing servers beyond the standalone example
 - [ ] OPA integration
 - [ ] Re-authorize against current policy immediately before execution
+- [x] Structured execution outcome evidence record with explicit host trust boundary
 
 ## 0.4 — Audit and operations
 - [ ] Durable audit backend
 - [ ] External checkpoints and export format
-- [ ] Structured security events
+- [x] Structured execution evidence schema (caller-emitted; not remote attestation)
+- [ ] Durable signed execution evidence and independently managed audit persistence
 
 ## 0.5 — Developer experience
 - [ ] CLI for policy validation and decision simulation
