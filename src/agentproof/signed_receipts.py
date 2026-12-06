@@ -66,6 +66,24 @@ class SignedApprovalReceipt:
         """Serialize the signed receipt as canonical JSON."""
         return _canonical_json(self.to_dict()).decode("utf-8")
 
+    @classmethod
+    def from_json(cls, value: str) -> SignedApprovalReceipt:
+        """Parse a portable receipt, rejecting unknown or missing fields."""
+        try:
+            payload = json.loads(value)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("receipt must be valid JSON") from exc
+        expected = {
+            "schema", "receipt_id", "key_id", "issuer", "action_digest",
+            "policy_version", "approved_by", "consumed_at", "expires_at",
+            "signature",
+        }
+        if not isinstance(payload, dict) or set(payload) != expected:
+            raise ValueError("receipt fields do not match the supported schema")
+        if not all(isinstance(item, str) for item in payload.values()):
+            raise ValueError("all receipt fields must be strings")
+        return cls(**payload)
+
 
 def sign_approval_receipt(
     receipt: ApprovalReceipt,
