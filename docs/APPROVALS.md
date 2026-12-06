@@ -85,7 +85,7 @@ The caller must re-evaluate the current policy immediately before execution and 
 - The caller is responsible for authenticating the approver and authorizing who may approve which actions.
 - The caller must re-evaluate the current policy immediately before execution.
 - The SDK does not execute tools and does not ensure every tool path is mediated.
-- The receipt is an in-process data object, not a signed, independently verifiable artifact.
+- The default receipt is an in-process data object. An optional Ed25519 wrapper is available for independently verifiable consumed-approval evidence; see SIGNED_RECEIPTS.md.
 - Principal and agent identifiers are input data; this module does not authenticate them.
 
 Treat this as an experimental SDK primitive, not a production security boundary.
