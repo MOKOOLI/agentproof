@@ -4,7 +4,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from agentproof.approvals import ApprovalReceipt
-from agentproof.signed_receipts import sign_approval_receipt, verify_signed_approval_receipt
+from agentproof.signed_receipts import (
+    SignedApprovalReceipt,
+    sign_approval_receipt,
+    verify_signed_approval_receipt,
+)
 
 def make_receipt() -> ApprovalReceipt:
     consumed = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
@@ -36,11 +40,20 @@ def test_signed_receipt_serializes_and_verifies():
         make_receipt(), private_key=private, key_id="signing-2026-01",
         issuer="https://agentproof.example",
     )
-    assert signed.to_json() == signed.to_json()
+    serialized = signed.to_json()
+    restored = SignedApprovalReceipt.from_json(serialized)
+    assert restored == signed
     assert verify_signed_approval_receipt(
-        signed, trusted_public_keys={"signing-2026-01": public},
+        restored, trusted_public_keys={"signing-2026-01": public},
         expected_issuer="https://agentproof.example",
     )
+
+
+def test_parser_rejects_malformed_or_unknown_fields():
+    with pytest.raises(ValueError, match="valid JSON"):
+        SignedApprovalReceipt.from_json("not-json")
+    with pytest.raises(ValueError, match="supported schema"):
+        SignedApprovalReceipt.from_json("{}")
 
 
 def test_tampering_with_action_policy_or_approver_invalidates_signature():
