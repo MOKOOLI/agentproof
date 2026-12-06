@@ -20,7 +20,7 @@ AgentProof focuses on that decision point.
 - **MCP server example:** a real MCP server demonstrates an allowed read tool and a delete tool held for approval.
 - **MCP OAuth identity mapping:** optional authenticated server resolves agent, issuer-namespaced principal, roles, and OAuth client separately from verifier-validated access-token claims.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
-- **Durable approval storage:** SQLite backend uses transactional single-use consumption across independent connections on one host.
+- **Durable approval storage:** SQLite supports same-host use; optional PostgreSQL backend uses row-level locking for multi-host single-use consumption.
 - **Authenticated approver integration:** injected identity-resolution and authorization callbacks issue grants only for verified, authorized humans and REQUIRE_APPROVAL decisions.
 - **Policy simulation:** compare old and proposed policies against an explicit action corpus; identify newly allowed, newly denied, and approval-requirement changes without executing tools or mutating audit logs.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
@@ -67,7 +67,7 @@ Simulation only covers the action corpus supplied by the caller. It is not proof
 
 ## Durable and authenticated approvals
 
-The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation, use `SQLiteApprovalStore`. SQLite uses transactional atomic consumption and stores only token digests; it is not a distributed database.
+The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation, use `SQLiteApprovalStore`. For multi-host deployments, install `agentproof[postgres]` and use `PostgresApprovalStore`; it uses PostgreSQL transactions and row-level locks. Both stores persist only token digests, not raw bearer tokens.
 
 For a host application with an established identity provider, `AuthenticatedApprovalService` accepts a trusted server-side identity resolver and an action-level authorization callback. It rejects missing identities, unauthorized approvers, and requests that do not have a `REQUIRE_APPROVAL` decision. It does not provide login, SSO, MFA, or an approval UI. See `docs/APPROVALS.md` and `docs/AUTHENTICATED_APPROVALS.md`.
 
@@ -85,7 +85,7 @@ For a host application with an established identity provider, `AuthenticatedAppr
 | MCP SDK v2 server example and protocol tests | Implemented |
 | MCP OAuth resource-server integration | Implemented (injectable verifier; not a turnkey IdP) |
 | Policy comparison and regression simulation | Implemented (only supplied action corpus) |
-| Multi-host durable approval store | Planned |
+| PostgreSQL multi-host approval store | Implemented (optional psycopg dependency; PostgreSQL integration-tested in CI) |
 | Approval UI, SSO/MFA integration, and signed receipts | Planned |
 | Durable audit backend and external checkpoints | Planned |
 

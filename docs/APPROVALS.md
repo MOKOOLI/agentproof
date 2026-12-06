@@ -29,7 +29,18 @@ approvals = ApprovalManager(
 
 The store uses a database transaction with `BEGIN IMMEDIATE` for consumption. This serializes competing consumers that share the same SQLite database and ensures that only one can consume a grant. Token digests—not raw bearer tokens—are stored. Expired grants are marked consumed; mismatched action or policy versions do not consume the grant.
 
-SQLite is appropriate for a single host or a reliable local volume. It is not a distributed database, and a network filesystem must not be assumed to provide safe SQLite locking. Multi-host deployments should implement the `ApprovalStore` contract using a database with atomic conditional updates/transactions, such as PostgreSQL.
+SQLite is appropriate for a single host or a reliable local volume. It is not a distributed database, and a network filesystem must not be assumed to provide safe SQLite locking. For multi-host deployments, use the optional PostgreSQL adapter. Install `agentproof[postgres]`, provision a PostgreSQL database, and configure a secure DSN through your secret manager:
+
+~~~python
+import os
+from agentproof import ApprovalManager, PostgresApprovalStore
+
+approvals = ApprovalManager(
+    store=PostgresApprovalStore(dsn=os.environ["AGENTPROOF_DATABASE_URL"])
+)
+~~~
+
+The adapter locks the matching grant row with `SELECT ... FOR UPDATE` inside a transaction before checking expiry/action/policy and marking it consumed. This coordinates independent application workers connected to the same PostgreSQL primary. Configure TLS, least-privilege credentials, backups, and connection pooling at the host-application layer. The adapter creates its table automatically; use a distinct table name for isolated test environments. The CI suite runs integration tests against PostgreSQL 17.
 
 ## Example approval flow
 
@@ -70,7 +81,7 @@ The caller must re-evaluate the current policy immediately before execution and 
 
 ## Important limitations
 
-- SQLite provides durable, same-host coordination; it is not a multi-host distributed store.
+- SQLite provides durable, same-host coordination; it is not a multi-host distributed store. PostgreSQL coordination assumes all workers use the same authoritative database and transaction semantics.
 - The caller is responsible for authenticating the approver and authorizing who may approve which actions.
 - The caller must re-evaluate the current policy immediately before execution.
 - The SDK does not execute tools and does not ensure every tool path is mediated.
