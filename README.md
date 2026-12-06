@@ -21,6 +21,7 @@ AgentProof focuses on that decision point.
 - **MCP OAuth identity mapping:** optional authenticated server resolves agent, issuer-namespaced principal, roles, and OAuth client separately from verifier-validated access-token claims.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
 - **Durable approval storage:** SQLite backend uses transactional single-use consumption across independent connections on one host.
+- **Authenticated approver integration:** injected identity-resolution and authorization callbacks issue grants only for verified, authorized humans and REQUIRE_APPROVAL decisions.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
 - **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
@@ -45,20 +46,11 @@ The MCP demo exposes an allowed `read_document` tool and a `delete_document` too
 
 For a protected Streamable HTTP server, inject your own trusted OAuth TokenVerifier into `create_authenticated_server`. The verifier must validate token cryptography/introspection, issuer, expiry, audience/resource, and claim provenance. Read `docs/MCP_AUTHENTICATION.md`.
 
-## Durable approvals
+## Durable and authenticated approvals
 
-The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation:
+The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation, use `SQLiteApprovalStore`. SQLite uses transactional atomic consumption and stores only token digests; it is not a distributed database.
 
-~~~python
-from agentproof import ApprovalManager
-from agentproof.sqlite_store import SQLiteApprovalStore
-
-approvals = ApprovalManager(
-    store=SQLiteApprovalStore("/var/lib/agentproof/approvals.sqlite3")
-)
-~~~
-
-SQLite uses transactional atomic consumption and stores only token digests. It is not a distributed database; multi-host deployments need a shared database-backed implementation of the `ApprovalStore` contract. See `docs/APPROVALS.md`.
+For a host application with an established identity provider, `AuthenticatedApprovalService` accepts a trusted server-side identity resolver and an action-level authorization callback. It rejects missing identities, unauthorized approvers, and requests that do not have a `REQUIRE_APPROVAL` decision. It does not provide login, SSO, MFA, or an approval UI. See `docs/APPROVALS.md` and `docs/AUTHENTICATED_APPROVALS.md`.
 
 ## Implementation status
 
@@ -69,11 +61,12 @@ SQLite uses transactional atomic consumption and stores only token digests. It i
 | In-process hash-chained audit events | Implemented (not immutable storage) |
 | Action-bound, expiring one-time approvals | Implemented |
 | SQLite durable atomic approval store | Implemented (single-host) |
+| Authenticated approver integration hooks | Implemented (host supplies trusted identity and authorization callbacks) |
 | Framework-neutral fail-closed execution guard | Implemented |
 | MCP SDK v2 server example and protocol tests | Implemented |
 | MCP OAuth resource-server integration | Implemented (injectable verifier; not a turnkey IdP) |
 | Multi-host durable approval store | Planned |
-| Authenticated approver workflow and signed receipts | Planned |
+| Approval UI, SSO/MFA integration, and signed receipts | Planned |
 | Durable audit backend and external checkpoints | Planned |
 | Policy simulation and regression testing | Planned |
 
@@ -103,15 +96,14 @@ Keep the core authorization SDK and protocol adapters open source. Potential pai
 ## Roadmap
 
 See `ROADMAP.md`. Immediate priorities:
-1. Implement authenticated approver identity and authorization.
-2. Add a PostgreSQL-backed approval store for multi-host deployments.
-3. Add signed, portable approval receipts and durable audit checkpoints.
-4. Build policy simulation and regression tests.
-5. Get feedback from developers operating real agents.
+1. Add PostgreSQL-backed approval storage for multi-host deployments.
+2. Add signed, portable approval receipts and durable audit checkpoints.
+3. Build policy simulation and regression tests.
+4. Get feedback from developers operating real agents.
 
 ## Security
 
-Read `SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/APPROVALS.md`, and `docs/MCP_AUTHENTICATION.md`. Hash chaining in the in-memory audit log is not immutable storage.
+Read `SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/APPROVALS.md`, `docs/AUTHENTICATED_APPROVALS.md`, and `docs/MCP_AUTHENTICATION.md`. Hash chaining in the in-memory audit log is not immutable storage.
 
 ## Contributing
 
@@ -119,4 +111,4 @@ Issues, design feedback, threat-model review, and tested integrations are welcom
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`

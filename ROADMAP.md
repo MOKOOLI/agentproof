@@ -15,9 +15,10 @@ This roadmap describes intended work, not completed functionality.
 - [x] Framework-neutral fail-closed execution guard
 - [x] MCP server demo and OAuth resource-server integration
 - [x] SQLite durable store with transactional single-use consumption on one host
-- [ ] Authenticated human approver identity and authorization workflow
+- [x] Authenticated approver integration hooks with fail-closed identity and action authorization callbacks
 - [ ] Signed, portable approval receipts
 - [ ] PostgreSQL store for multi-host deployments
+- [ ] Approval UI and SSO/MFA integration examples
 
 ## 0.3 — Integration layer
 - [ ] MCP middleware for existing servers beyond the standalone example

@@ -12,6 +12,10 @@ from agentproof.middleware import EnforcementResult, authorize_and_execute
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
+from agentproof.approver import (
+    ApproverIdentity,
+    AuthenticatedApprovalService,
+)
 
 __all__ = [
     "AgentProof",
@@ -19,6 +23,8 @@ __all__ = [
     "ApprovalManager",
     "ApprovalReceipt",
     "ApprovalStore",
+    "ApproverIdentity",
+    "AuthenticatedApprovalService",
     "AuditEvent",
     "AuditLog",
     "Decision",
