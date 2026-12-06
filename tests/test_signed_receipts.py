@@ -6,11 +6,6 @@ import pytest
 from agentproof.approvals import ApprovalReceipt
 from agentproof.signed_receipts import sign_approval_receipt, verify_signed_approval_receipt
 
-pytest.importorskip("cryptography")
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-
 def make_receipt() -> ApprovalReceipt:
     consumed = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
     return ApprovalReceipt(
@@ -23,6 +18,10 @@ def make_receipt() -> ApprovalReceipt:
 
 
 def make_keys():
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     private = Ed25519PrivateKey.generate()
     public_bytes = private.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
