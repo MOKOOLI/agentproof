@@ -7,14 +7,16 @@ from agentproof.approvals import (
     InMemoryApprovalStore,
 )
 from agentproof.audit import AuditEvent, AuditLog
-from agentproof.engine import AgentProof
+from agentproof.engine import AgentProof, evaluate_policy
 from agentproof.middleware import EnforcementResult, authorize_and_execute
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
-from agentproof.approver import (
-    ApproverIdentity,
-    AuthenticatedApprovalService,
+from agentproof.approver import ApproverIdentity, AuthenticatedApprovalService
+from agentproof.simulation import (
+    PolicyChange,
+    PolicySimulationReport,
+    simulate_policy_change,
 )
 
 __all__ = [
@@ -32,11 +34,15 @@ __all__ = [
     "EnforcementResult",
     "InMemoryApprovalStore",
     "Policy",
+    "PolicyChange",
     "PolicyRule",
+    "PolicySimulationReport",
     "Principal",
     "RuleEffect",
     "SQLiteApprovalStore",
     "ToolAction",
     "authorize_and_execute",
+    "evaluate_policy",
+    "simulate_policy_change",
 ]
 __version__ = "0.1.0"

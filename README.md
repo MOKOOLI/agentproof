@@ -22,6 +22,7 @@ AgentProof focuses on that decision point.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
 - **Durable approval storage:** SQLite backend uses transactional single-use consumption across independent connections on one host.
 - **Authenticated approver integration:** injected identity-resolution and authorization callbacks issue grants only for verified, authorized humans and REQUIRE_APPROVAL decisions.
+- **Policy simulation:** compare old and proposed policies against an explicit action corpus; identify newly allowed, newly denied, and approval-requirement changes without executing tools or mutating audit logs.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
 - **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
@@ -42,9 +43,27 @@ python -m pip install -e ".[mcp]"
 python examples/mcp_server.py
 ~~~
 
-The MCP demo exposes an allowed `read_document` tool and a `delete_document` tool held for approval. The tests use the official MCP SDK's in-memory Client to exercise the protocol; separate HTTP tests exercise the OAuth bearer gate. In-memory MCP clients and stdio do not traverse HTTP authentication middleware.
+## Simulate a policy change
 
-For a protected Streamable HTTP server, inject your own trusted OAuth TokenVerifier into `create_authenticated_server`. The verifier must validate token cryptography/introspection, issuer, expiry, audience/resource, and claim provenance. Read `docs/MCP_AUTHENTICATION.md`.
+Before deploying a changed policy, compare it against representative actions from your tests or captured workload:
+
+~~~python
+from agentproof import Policy, ToolAction, simulate_policy_change
+
+current = Policy.from_yaml("policies/current.yaml")
+candidate = Policy.from_yaml("policies/candidate.yaml")
+representative_actions: list[ToolAction] = load_security_test_corpus()
+
+report = simulate_policy_change(current, candidate, representative_actions)
+for change in report.newly_allowed:
+    print("NEW ALLOW:", change.action.action, change.action.resource)
+for change in report.newly_denied:
+    print("NEW DENY:", change.action.action, change.action.resource)
+for change in report.approval_requirement_changes:
+    print("APPROVAL CHANGE:", change.action.action, change.action.resource)
+~~~
+
+Simulation only covers the action corpus supplied by the caller. It is not proof that all production traffic or possible actions have been tested. See `docs/POLICY_SIMULATION.md`.
 
 ## Durable and authenticated approvals
 
@@ -65,10 +84,10 @@ For a host application with an established identity provider, `AuthenticatedAppr
 | Framework-neutral fail-closed execution guard | Implemented |
 | MCP SDK v2 server example and protocol tests | Implemented |
 | MCP OAuth resource-server integration | Implemented (injectable verifier; not a turnkey IdP) |
+| Policy comparison and regression simulation | Implemented (only supplied action corpus) |
 | Multi-host durable approval store | Planned |
 | Approval UI, SSO/MFA integration, and signed receipts | Planned |
 | Durable audit backend and external checkpoints | Planned |
-| Policy simulation and regression testing | Planned |
 
 ## Competitive position
 
@@ -98,7 +117,7 @@ Keep the core authorization SDK and protocol adapters open source. Potential pai
 See `ROADMAP.md`. Immediate priorities:
 1. Add PostgreSQL-backed approval storage for multi-host deployments.
 2. Add signed, portable approval receipts and durable audit checkpoints.
-3. Build policy simulation and regression tests.
+3. Build real-world MCP integrations and expand policy simulation with corpus management.
 4. Get feedback from developers operating real agents.
 
 ## Security

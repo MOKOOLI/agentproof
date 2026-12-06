@@ -7,7 +7,7 @@ This roadmap describes intended work, not completed functionality.
 - [x] Deterministic policy matching
 - [x] Default-deny behavior and deny-overrides
 - [x] In-process hash-chained audit events
-- [x] CI validation on Python 3.11, 3.12, and 3.13
+- [x] CI validation on Python 3.11, Python 3.12, and Python 3.13
 
 ## 0.2 — Approval primitives and enforcement
 - [x] Canonical action digest bound to identity, action, context, request, and policy version
@@ -20,8 +20,10 @@ This roadmap describes intended work, not completed functionality.
 - [ ] PostgreSQL store for multi-host deployments
 - [ ] Approval UI and SSO/MFA integration examples
 
-## 0.3 — Integration layer
-- [ ] MCP middleware for existing servers beyond the standalone example
+## 0.3 — Policy safety and integration layer
+- [x] Side-effect-free policy comparison against caller-supplied action corpus
+- [ ] Versioned policy corpus and CI regression gates
+- [ ] MCP integration for existing servers beyond the standalone example
 - [ ] OPA integration
 - [ ] Re-authorize against current policy immediately before execution
 
