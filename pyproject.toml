@@ -13,6 +13,9 @@ keywords = ["ai-agents", "security", "authorization", "mcp", "policy-engine", "a
 classifiers = ["Development Status :: 3 - Alpha", "License :: OSI Approved :: MIT License", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Topic :: Security"]
 dependencies = ["PyYAML>=6.0.2"]
 
+[project.scripts]
+agentproof = "agentproof.cli:main"
+
 [project.optional-dependencies]
 mcp = ["mcp>=2,<3"]
 dev = ["pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.9", "mypy>=1.14", "hypothesis>=6.120", "types-PyYAML>=6.0.12", "mcp>=2,<3"]

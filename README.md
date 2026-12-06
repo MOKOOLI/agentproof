@@ -131,3 +131,19 @@ Issues, design feedback, threat-model review, and tested integrations are welcom
 ## License
 
 MIT. See `LICENSE`
+
+## Run policy checks in CI
+
+Validate a policy:
+
+~~~bash
+agentproof validate policies/current.yaml
+~~~
+
+Compare a candidate policy against a version-controlled action corpus:
+
+~~~bash
+agentproof simulate --current policies/current.yaml --proposed policies/candidate.yaml --actions tests/security_actions.yaml --fail-on-new-allow
+~~~
+
+The command exits with status 2 when the selected regression condition is met, making it suitable for a CI gate. The corpus should include representative roles, resources, destructive operations, and approval-required actions. Simulation only covers supplied actions.
