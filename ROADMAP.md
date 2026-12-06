@@ -19,14 +19,16 @@ This roadmap describes intended work, not completed functionality.
 - [x] Framework-neutral fail-closed execution guard
 - [x] Prove DENY and REQUIRE_APPROVAL never invoke the executor
 - [x] MCP SDK v2 demo with an allowed read and approval-held delete
+- [x] MCP OAuth resource-server integration with verifier-injected identity
+- [x] Issuer-namespaced subject, trusted agent claim, roles, and OAuth client separation
 - [ ] Durable store with atomic cross-process consumption
-- [ ] Authenticated principal and approver identity
+- [ ] Authenticated human approver identity and approval workflow
 - [ ] Signed, portable approval receipts
 
 ## 0.3 — Integration layer
 - [ ] Framework-neutral adapter protocol
 - [ ] MCP middleware for existing servers (beyond the standalone example)
-- [ ] Integration with trusted host identity and authorization context
+- [x] MCP authenticated server factory using the official SDK resource-server layer
 - [ ] OPA integration
 - [ ] Re-authorize against current policy immediately before execution
 
