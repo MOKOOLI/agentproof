@@ -16,11 +16,42 @@ AgentProof focuses on that decision point.
 
 - **Default-deny authorization:** no matching allow rule means deny.
 - **Action-level scope:** evaluate agent, principal, action, resource, and roles.
+- **Fail-closed execution guard:** the application executor is called only after an ALLOW decision; DENY and REQUIRE_APPROVAL never execute the tool.
 - **Explicit approval state:** high-impact actions can be held rather than treated as allowed.
 - **Action-bound approvals:** opaque, expiring, single-use tokens are bound to a canonical SHA-256 digest of the request and policy version.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
 - **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
+
+## Quick enforcement example
+
+~~~python
+from agentproof import AgentProof, Policy, ToolAction, Principal, authorize_and_execute
+
+policy = Policy.from_yaml("examples/policy.yaml")
+guard = AgentProof(policy)
+
+action = ToolAction(
+    agent="support-agent",
+    principal=Principal("support-user-17", ("support",)),
+    action="customer.read",
+    resource="customer:123",
+    request_id="req-001",
+)
+
+result = authorize_and_execute(
+    guard,
+    action,
+    lambda approved_action: customer_api.read(approved_action.resource),
+)
+
+if not result.executed:
+    print("Tool call held:", result.decision.status, result.decision.reason)
+else:
+    print("Tool result:", result.output)
+~~~
+
+The executor is application-owned. AgentProof does not discover or intercept arbitrary tool calls: every relevant execution path must explicitly pass through the guard. REQUIRE_APPROVAL is held, not automatically approved. A production integration must connect it to an authenticated approval workflow and re-authorize immediately before execution.
 
 ## Implementation status
 
@@ -32,6 +63,7 @@ AgentProof focuses on that decision point.
 | Agent/principal/action/resource/role matching | Implemented |
 | In-process hash-chained audit events | Implemented |
 | Canonical action digest and one-time approval primitives | Implemented (in-memory prototype) |
+| Framework-neutral fail-closed execution guard | Implemented |
 | MCP enforcement adapter | Planned |
 | Durable approval and audit storage | Planned |
 | External audit checkpoints and verifiable receipts | Planned |
@@ -58,19 +90,6 @@ These are product hypotheses, not claims that all capabilities are implemented t
 - AI automation teams that need approval gates for payments, deployments, customer communications, or destructive operations.
 - Platform/security teams that need evidence of which agent performed which action and under what authority.
 
-## Quick start
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-pytest
-```
-
-- Policy example: [examples/policy.yaml](examples/policy.yaml)
-- Approval API and security limitations: [docs/APPROVALS.md](docs/APPROVALS.md)
-- Threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
-
 ## Product and business model hypothesis
 
 The core authorization SDK and protocol adapters should remain open source to earn developer adoption and trust. Potential paid offerings—only after validating demand—include a hosted policy control plane, team approval workflows, policy change history, centralized audit retention, compliance evidence exports, and enterprise identity integrations.
@@ -80,11 +99,10 @@ We will not gate basic security fixes or core enforcement behind a paid tier. Re
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md). Immediate priorities:
-1. Connect approval consumption to a trusted enforcement adapter and re-check current policy.
-2. Implement a working MCP adapter with deny-by-default enforcement.
-3. Add a durable atomic approval store and external audit checkpoints.
-4. Build policy simulation and regression tests.
-5. Get feedback from developers operating real agents.
+1. Implement and validate an MCP adapter with deny-by-default enforcement.
+2. Add a durable atomic approval store and external audit checkpoints.
+3. Build policy simulation and regression tests.
+4. Get feedback from developers operating real agents.
 
 ## Security
 

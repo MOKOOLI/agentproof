@@ -11,12 +11,13 @@ This roadmap describes intended work, not completed functionality.
 - [x] CI validation on Python 3.11, 3.12, and 3.13
 - [ ] First developer feedback
 
-## 0.2 — Approval primitives
+## 0.2 — Approval primitives and enforcement
 - [x] Canonical action serialization and stable SHA-256 action digest
 - [x] Expiring, single-use approval tokens
 - [x] Bind approvals to agent, principal, roles, action, resource, context, request ID, and policy version
 - [x] Replay and concurrent-consumption tests for the in-memory store
-- [x] Separate approval decision from tool execution
+- [x] Framework-neutral fail-closed execution guard
+- [x] Prove DENY and REQUIRE_APPROVAL never invoke the executor
 - [ ] Durable store with atomic cross-process consumption
 - [ ] Authenticated approver identity and approval workflow integration
 - [ ] Signed, portable approval receipts
