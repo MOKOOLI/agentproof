@@ -6,9 +6,9 @@ agent/tool argument or a caller-provided approver identifier.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable
 
 from agentproof.approvals import ApprovalGrant, ApprovalManager
 from agentproof.models import Decision, DecisionStatus, ToolAction
