@@ -51,7 +51,7 @@ If the policy revision changed since the approval request, the implementation mu
 - Queue delivery is at-least-once. A unique resume-attempt ID and a database uniqueness constraint must make processing idempotent.
 - A stale worker lease must be fenced from acknowledging, failing, or changing the state of a newer attempt.
 - A fresh policy decision must still be REQUIRE_APPROVAL for the exact action; explicit DENY always wins. The approval binding is validated against the current tenant/run/step/action/resource/plan/manifest/policy revision.
-- Before a browser side effect, the authorization must be consumed once under the exact active queue lease. The immutable execution-grant row is an at-most-once authorization claim, not proof that the external action completed. A crash after consumption intentionally prevents replay and may require a new run; this favors safety over automatic retry.
+- Before a browser side effect, the authorization must be consumed once under the exact active queue lease. The immutable execution-grant row is an at-most-once authorization claim, not proof that the external action completed. It is bound to the exact queue worker identity and lease token; a replacement lease, even for the same worker ID, cannot reuse it. A crash after consumption intentionally prevents replay and may require a new run; this favors safety over automatic retry.
 
 ## Browser continuity
 
