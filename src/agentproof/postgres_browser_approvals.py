@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from agentproof.browser_approvals import BrowserApproval
 from agentproof.browser_runs import BrowserRunStatus
