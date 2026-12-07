@@ -343,18 +343,18 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             "tenant-a", resumed.attempt_id
         ) == cursor_evidence
         approval_binding = ApprovalBinding(
-            tenant_id=approval.tenant_id,
-            run_id=approval.run_id,
+            tenant_id=decided.tenant_id,
+            run_id=decided.run_id,
             attempt_id=resumed.attempt_id,
-            requested_by=approval.requested_by,
-            decided_by=approval.decided_by or "",
-            status=approval.status,
-            step_index=approval.step_index,
-            action=approval.action,
-            resource=approval.resource,
-            plan_digest=approval.plan_digest or "",
-            manifest_digest=approval.manifest_digest or "",
-            policy_revision=approval.policy_revision or "",
+            requested_by=decided.requested_by,
+            decided_by=decided.decided_by or "",
+            status=decided.status,
+            step_index=decided.step_index,
+            action=decided.action,
+            resource=decided.resource,
+            plan_digest=decided.plan_digest or "",
+            manifest_digest=decided.manifest_digest or "",
+            policy_revision=decided.policy_revision or "",
         )
         current_action = CurrentBrowserAction(
             tenant_id="tenant-a",
