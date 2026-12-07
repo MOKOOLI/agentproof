@@ -25,6 +25,8 @@ class BrowserJob:
     lease_token: str | None
     lease_expires_at: datetime | None
     last_error: str | None
+    job_kind: str = "run"
+    attempt_id: str | None = None
 
 
 class PostgresBrowserJobQueue:
@@ -75,9 +77,13 @@ class PostgresBrowserJobQueue:
                         lease_token TEXT,
                         lease_expires_at TIMESTAMPTZ,
                         last_error TEXT,
+                        job_kind TEXT NOT NULL DEFAULT 'run'
+                            CHECK (job_kind IN ('run', 'resume')),
+                        attempt_id TEXT,
                         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        UNIQUE (tenant_id, run_id),
+                        CHECK ((job_kind = 'run' AND attempt_id IS NULL)
+                            OR (job_kind = 'resume' AND attempt_id IS NOT NULL)),
                         CHECK (
                             (status = 'leased' AND lease_owner IS NOT NULL
                              AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL)
@@ -86,6 +92,31 @@ class PostgresBrowserJobQueue:
                              AND lease_token IS NULL AND lease_expires_at IS NULL)
                         )
                     )
+                    """
+                )
+                cursor.execute(
+                    f"ALTER TABLE {self.table_name} ADD COLUMN IF NOT EXISTS "
+                    "job_kind TEXT NOT NULL DEFAULT 'run'"
+                )
+                cursor.execute(
+                    f"ALTER TABLE {self.table_name} ADD COLUMN IF NOT EXISTS attempt_id TEXT"
+                )
+                cursor.execute(
+                    f"ALTER TABLE {self.table_name} DROP CONSTRAINT IF EXISTS "
+                    f"{self.table_name}_tenant_id_run_id_key"
+                )
+                cursor.execute(
+                    f"""
+                    CREATE UNIQUE INDEX IF NOT EXISTS {table_name}_run_unique_idx
+                    ON {self.table_name} (tenant_id, run_id)
+                    WHERE job_kind = 'run'
+                    """
+                )
+                cursor.execute(
+                    f"""
+                    CREATE UNIQUE INDEX IF NOT EXISTS {table_name}_resume_unique_idx
+                    ON {self.table_name} (tenant_id, attempt_id)
+                    WHERE job_kind = 'resume'
                     """
                 )
                 cursor.execute(
@@ -139,24 +170,73 @@ class PostgresBrowserJobQueue:
                 cursor.execute(
                     f"""
                     INSERT INTO {self.table_name}
-                        (job_id, tenant_id, run_id, status, max_attempts, available_at)
-                    VALUES (%s, %s, %s, 'pending', %s, COALESCE(%s, NOW()))
-                    ON CONFLICT (tenant_id, run_id) DO NOTHING
+                        (job_id, tenant_id, run_id, status, max_attempts, available_at, job_kind)
+                    VALUES (%s, %s, %s, 'pending', %s, COALESCE(%s, NOW()), 'run')
+                    ON CONFLICT (tenant_id, run_id) WHERE job_kind = 'run' DO NOTHING
                     """,
                     (job_id, tenant_id, run_id, max_attempts, available_at),
                 )
                 cursor.execute(
                     f"""
                     SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
-                           available_at, lease_owner, lease_token, lease_expires_at, last_error
+                           available_at, lease_owner, lease_token, lease_expires_at, last_error,
+                           job_kind, attempt_id
                     FROM {self.table_name}
-                    WHERE tenant_id = %s AND run_id = %s
+                    WHERE tenant_id = %s AND run_id = %s AND job_kind = 'run'
                     """,
                     (tenant_id, run_id),
                 )
                 row = cursor.fetchone()
         if row is None:
             raise RuntimeError("enqueued browser job could not be retrieved")
+        return self._from_row(row)
+
+    def enqueue_resume(
+        self,
+        tenant_id: str,
+        run_id: str,
+        attempt_id: str,
+        *,
+        max_attempts: int = 3,
+        available_at: datetime | None = None,
+    ) -> BrowserJob:
+        """Enqueue one distinct job per immutable approved resume attempt."""
+        for name, value in (
+            ("tenant_id", tenant_id), ("run_id", run_id), ("attempt_id", attempt_id)
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        self._positive_int("max_attempts", max_attempts, 100)
+        if available_at is not None and (
+            available_at.tzinfo is None or available_at.utcoffset() is None
+        ):
+            raise ValueError("available_at must be timezone-aware")
+        job_id = uuid.uuid4().hex
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.table_name} (
+                        job_id, tenant_id, run_id, status, max_attempts,
+                        available_at, job_kind, attempt_id
+                    ) VALUES (%s, %s, %s, 'pending', %s, COALESCE(%s, NOW()), 'resume', %s)
+                    ON CONFLICT (tenant_id, attempt_id) WHERE job_kind = 'resume' DO NOTHING
+                    """,
+                    (job_id, tenant_id, run_id, max_attempts, available_at, attempt_id),
+                )
+                cursor.execute(
+                    f"""
+                    SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
+                           available_at, lease_owner, lease_token, lease_expires_at,
+                           last_error, job_kind, attempt_id
+                    FROM {self.table_name}
+                    WHERE tenant_id = %s AND attempt_id = %s AND job_kind = 'resume'
+                    """,
+                    (tenant_id, attempt_id),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            raise RuntimeError("enqueued browser resume job could not be retrieved")
         return self._from_row(row)
 
     def claim(self, worker_id: str, *, lease_seconds: int = 60) -> BrowserJob | None:
@@ -188,7 +268,8 @@ class PostgresBrowserJobQueue:
                     RETURNING jobs.job_id, jobs.tenant_id, jobs.run_id, jobs.status,
                               jobs.attempts, jobs.max_attempts, jobs.available_at,
                               jobs.lease_owner, jobs.lease_token,
-                              jobs.lease_expires_at, jobs.last_error
+                              jobs.lease_expires_at, jobs.last_error,
+                              jobs.job_kind, jobs.attempt_id
                     """,
                     (worker_id, lease_token, lease_seconds),
                 )
@@ -307,11 +388,32 @@ class PostgresBrowserJobQueue:
                 cursor.execute(
                     f"""
                     SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
-                           available_at, lease_owner, lease_token, lease_expires_at, last_error
+                           available_at, lease_owner, lease_token, lease_expires_at, last_error,
+                           job_kind, attempt_id
                     FROM {self.table_name}
-                    WHERE tenant_id = %s AND run_id = %s
+                    WHERE tenant_id = %s AND run_id = %s AND job_kind = 'run'
                     """,
                     (tenant_id, run_id),
+                )
+                row = cursor.fetchone()
+        return self._from_row(row) if row else None
+
+    def get_resume(self, tenant_id: str, attempt_id: str) -> BrowserJob | None:
+        """Fetch a resume job by its tenant-scoped immutable attempt ID."""
+        for name, value in (("tenant_id", tenant_id), ("attempt_id", attempt_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
+                           available_at, lease_owner, lease_token, lease_expires_at,
+                           last_error, job_kind, attempt_id
+                    FROM {self.table_name}
+                    WHERE tenant_id = %s AND attempt_id = %s AND job_kind = 'resume'
+                    """,
+                    (tenant_id, attempt_id),
                 )
                 row = cursor.fetchone()
         return self._from_row(row) if row else None
