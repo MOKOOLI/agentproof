@@ -210,3 +210,23 @@ def test_resume_cursor_rejects_plan_with_missing_or_invalid_typed_fields() -> No
             checkpoint=cp,
             events=history(cp),
         )
+
+
+
+def test_resume_cursor_rejects_progress_event_action_not_matching_plan() -> None:
+    plan = make_plan()
+    cp = checkpoint(plan)
+    events = history(cp)
+    events[0] = {
+        "event_type": "worker.step_started",
+        "payload": {"index": 0, "action": "read_page"},
+    }
+    with pytest.raises(PermissionError, match="action does not match"):
+        build_trusted_resume_cursor(
+            tenant_id="tenant-a",
+            run_id="run-a",
+            attempt_id="attempt-wrong-progress-action",
+            plan=plan,
+            checkpoint=cp,
+            events=events,
+        )
