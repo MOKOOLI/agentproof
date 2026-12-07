@@ -160,7 +160,7 @@ def test_worker_pauses_when_policy_requires_approval(tmp_path) -> None:
     assert len(approval_events) == 1
     checkpoint = approval_events[0].payload
     assert checkpoint["index"] == 0
-    assert checkpoint["action"] == "navigate"
+    assert checkpoint["action"] == "browser.navigate"
     assert checkpoint["resource"] == "www.example.com"
     assert checkpoint["plan_digest"] == "a" * 64
     assert checkpoint["manifest_digest"] == "b" * 64
