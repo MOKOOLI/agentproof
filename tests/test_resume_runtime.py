@@ -396,7 +396,7 @@ async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
     await runtime.start()
     with pytest.raises(RuntimeError, match="cancellation"):
         await runtime.execute_resume_instruction(
-            authorization, expected_lease_owner="worker-a"
+            authorization, expected_lease_owner="worker-a",
             expected_lease_token="lease-token-a",
         )
 
@@ -452,7 +452,7 @@ async def test_resume_runtime_rejects_different_authoritative_run_creator() -> N
     await runtime.start()
     with pytest.raises(PermissionError, match="run creator"):
         await runtime.execute_resume_instruction(
-            authorization, expected_lease_owner="worker-a"
+            authorization, expected_lease_owner="worker-a",
             expected_lease_token="lease-token-a",
         )
 
