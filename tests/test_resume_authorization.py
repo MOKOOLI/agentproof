@@ -376,3 +376,24 @@ def test_approval_attempt_must_match_the_resume_attempt() -> None:
             current_policy_revision=policy_revision_digest(engine.policy),
             approval_binding=wrong_attempt,
         )
+
+
+def test_resume_gate_rejects_caller_supplied_policy_revision_not_from_engine() -> None:
+    instruction = ResumeInstruction(
+        purpose="continuation",
+        step_index=5,
+        action="read_page",
+        resource="example.com",
+    )
+    engine = make_engine(RuleEffect.ALLOW, "browser.read")
+
+    with pytest.raises(PermissionError, match="active policy engine"):
+        authorize_resume_instruction(
+            resume_plan=make_plan(instruction),
+            instruction=instruction,
+            engine=engine,
+            agent_id="read-only-helper",
+            principal=Principal("user-a"),
+            requester_id="user-a",
+            current_policy_revision="d" * 64,
+        )
