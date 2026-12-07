@@ -90,6 +90,8 @@ class IsolatedPlaywrightRuntimeFactory:
                     raise PermissionError("runtime builder returned a mismatched run identity")
                 yield runtime
             finally:
-                if context is not None:
-                    await context.close()
-                await browser.close()
+                try:
+                    if context is not None:
+                        await context.close()
+                finally:
+                    await browser.close()
