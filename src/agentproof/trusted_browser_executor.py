@@ -33,6 +33,7 @@ class TrustedRegistry(Protocol):
 
 class TrustedPlan(Protocol):
     manifest_digest: str
+    plan_digest: str
     steps: tuple[BrowserStep, ...]
 
 
@@ -113,6 +114,12 @@ class TrustedBrowserExecutor:
         plan = self.plan_store.load_plan(job.tenant_id, job.run_id)
         if plan.manifest_digest != published.manifest_digest:
             raise PermissionError("browser plan is bound to a different manifest digest")
+        if (
+            not isinstance(plan.plan_digest, str)
+            or len(plan.plan_digest) != 64
+            or any(char not in "0123456789abcdef" for char in plan.plan_digest)
+        ):
+            raise PermissionError("browser plan digest is missing or malformed")
         steps = plan.steps
         if not isinstance(steps, tuple) or not steps:
             raise ValueError("trusted browser plan is missing or malformed")
@@ -138,7 +145,11 @@ class TrustedBrowserExecutor:
                 tenant_id=job.tenant_id,
                 run_id=job.run_id,
             )
-            result = await worker.execute(steps)
+            result = await worker.execute(
+                steps,
+                plan_digest=plan.plan_digest,
+                manifest_digest=published.manifest_digest,
+            )
             self.run_store.append_event(
                 job.tenant_id,
                 job.run_id,
