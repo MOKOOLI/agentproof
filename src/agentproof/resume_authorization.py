@@ -54,6 +54,10 @@ def authorize_resume_instruction(
         raise TypeError("engine must enforce the pinned manifest permission ceiling")
     if not isinstance(resume_plan, TrustedResumePlan):
         raise TypeError("resume_plan must be a TrustedResumePlan")
+    if not isinstance(instruction, ResumeInstruction):
+        raise TypeError("instruction must be a ResumeInstruction")
+    if not isinstance(principal, Principal):
+        raise TypeError("principal must be an authenticated Principal")
     for name, value in (
         ("plan_digest", resume_plan.plan_digest),
         ("manifest_digest", resume_plan.manifest_digest),
@@ -67,6 +71,10 @@ def authorize_resume_instruction(
             raise ValueError(f"{name} must be a lowercase SHA-256 digest")
     if engine.manifest_digest != resume_plan.manifest_digest:
         raise PermissionError("resume runtime is not bound to the pinned plan manifest")
+    if engine.manifest_slug != agent_id:
+        raise PermissionError("runtime agent identity does not match the pinned manifest slug")
+    if principal.id != requester_id:
+        raise PermissionError("runtime principal does not match the original run requester")
     if instruction not in resume_plan.instructions:
         raise PermissionError("instruction is not part of the trusted resume blueprint")
     if (
