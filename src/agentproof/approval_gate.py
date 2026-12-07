@@ -109,9 +109,28 @@ def validate_approved_browser_action(
         if not isinstance(value, str) or not _SHA256.fullmatch(value):
             raise ValueError(f"{name} must be a lowercase SHA-256 digest")
 
+    # Validate the stored approval identity fields before hashing them. In
+    # particular, bool is an int subclass, so reject it as a step index.
+    for name, value in (
+        ("approval.tenant_id", approval.tenant_id),
+        ("approval.run_id", approval.run_id),
+        ("approval.attempt_id", approval.attempt_id),
+        ("approval.requested_by", approval.requested_by),
+        ("approval.decided_by", approval.decided_by),
+        ("approval.action", approval.action),
+        ("approval.resource", approval.resource),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    if (
+        isinstance(approval.step_index, bool)
+        or not isinstance(approval.step_index, int)
+        or approval.step_index < 0
+    ):
+        raise ValueError("approval.step_index must be a non-negative integer")
     if approval.status != "approved":
         raise PermissionError("browser approval is not approved")
-    if not approval.decided_by or approval.decided_by == approval.requested_by:
+    if approval.decided_by == approval.requested_by:
         raise PermissionError("browser approval lacks an independent approver")
     if approval.requested_by != current.requester_id:
         raise PermissionError("approval requester does not match the browser run")
