@@ -161,10 +161,15 @@ class PostgresBrowserApprovalStore:
                 for field, value in bindings.items():
                     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
                         raise ValueError(f"checkpoint {field} is missing or malformed")
+                plan_digest = bindings["plan_digest"]
+                manifest_digest = bindings["manifest_digest"]
+                policy_revision = bindings["policy_revision"]
+                assert isinstance(plan_digest, str)
+                assert isinstance(manifest_digest, str)
+                assert isinstance(policy_revision, str)
                 digest = self._digest(
                     tenant_id, run_id, requested_by, step_index, action, resource,
-                    bindings["plan_digest"], bindings["manifest_digest"],
-                    bindings["policy_revision"],
+                    plan_digest, manifest_digest, policy_revision,
                 )
                 cursor.execute(
                     self._select_sql(self.table_name)
