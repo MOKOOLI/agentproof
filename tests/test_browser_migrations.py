@@ -9,6 +9,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
+from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
@@ -51,29 +52,12 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                     )
                     """
                 )
-        with psycopg.connect(scoped_dsn) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO agentproof_browser_runs (
-                        tenant_id, run_id, created_by, agent_slug, agent_version,
-                        status, max_actions, max_duration_seconds, max_page_chars
-                    ) VALUES
-                        ('tenant-a', 'run-1', 'user-1', 'research', '1.0.0',
-                         'queued', 10, 300, 12000),
-                        ('tenant-b', 'run-2', 'user-2', 'research', '1.0.0',
-                         'queued', 10, 300, 12000)
-                    """
-                )
-                cursor.execute(
-                    """
-                    INSERT INTO agentproof_browser_outbox (
-                        outbox_id, tenant_id, run_id, event_type
-                    ) VALUES
-                        ('outbox-1', 'tenant-a', 'run-1', 'browser.run.requested'),
-                        ('outbox-2', 'tenant-b', 'run-2', 'browser.run.requested')
-                    """
-                )
+
+        run_store = PostgresBrowserRunStore(scoped_dsn)
+        run_a = run_store.create_run("tenant-a", "user-1", "research", "1.0.0")
+        run_b = run_store.create_run("tenant-b", "user-2", "research", "1.0.0")
+        assert run_a.status.value == "queued"
+        assert run_b.status.value == "queued"
 
         dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
         assert dispatcher.dispatch_pending("tenant-a") == 1
@@ -88,7 +72,9 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                     ORDER BY tenant_id
                     """
                 )
-                assert cursor.fetchall() == [("tenant-a", "run-1", "pending")]
+                jobs = cursor.fetchall()
+                assert len(jobs) == 1
+                assert jobs[0] == ("tenant-a", run_a.run_id, "pending")
                 cursor.execute(
                     """
                     SELECT tenant_id, run_id, status
@@ -97,9 +83,18 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                     """
                 )
                 assert cursor.fetchall() == [
-                    ("tenant-a", "run-1", "delivered"),
-                    ("tenant-b", "run-2", "pending"),
+                    ("tenant-a", run_a.run_id, "delivered"),
+                    ("tenant-b", run_b.run_id, "pending"),
                 ]
+                cursor.execute(
+                    """
+                    SELECT event_type, payload->>'agent_slug'
+                    FROM agentproof_browser_run_events
+                    WHERE tenant_id = %s AND run_id = %s
+                    """,
+                    ("tenant-a", run_a.run_id),
+                )
+                assert cursor.fetchone() == ("run.created", "research")
     finally:
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
