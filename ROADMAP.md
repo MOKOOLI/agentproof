@@ -71,7 +71,8 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Dispatch normal and approval-resume outbox rows atomically to distinct attempt-aware queue jobs (migration 0006; resume dispatch keyed by tenant + attempt ID)
 - [x] Bind durable resume attempts to exact active queue leases with worker/token/expiry fencing; a new active queue token supersedes an old fence after retry/release (migration 0007; execution remains disabled)
 - [x] Revalidate queue + attempt lease identity at action boundaries, including expiry checks (point-in-time check only; not atomic with browser side effects)
-- [ ] Preserve the approved step cursor in a trusted resume executor and fence duplicate/stale resume workers
+- [x] Derive a deterministic trusted resume cursor from the immutable plan, exact approval checkpoint, and contiguous completed-step event history (pure validation primitive only; not persisted or executable)
+- [ ] Preserve and persist the approved step cursor in a trusted resume executor and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
 - [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
