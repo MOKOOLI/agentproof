@@ -1067,8 +1067,8 @@ class PostgresBrowserApprovalResumeStore:
                 run = db.fetchone()
                 if run is None:
                     raise KeyError("browser run not found")
-                if run[0] != "queued" or bool(run[1]):
-                    raise PermissionError("cancelled or non-queued run cannot consume an execution grant")
+                if run[0] not in {"queued", "running"} or bool(run[1]):
+                    raise PermissionError("cancelled or inactive run cannot consume an execution grant")
 
                 db.execute(
                     f"""
