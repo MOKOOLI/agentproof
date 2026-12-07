@@ -32,6 +32,9 @@ class BrowserResumeAttempt:
     resumed_by: str
     created_at: datetime
     updated_at: datetime
+    lease_owner: str | None = None
+    lease_token: str | None = None
+    lease_expires_at: datetime | None = None
 
 
 class PostgresBrowserApprovalResumeStore:
@@ -44,11 +47,13 @@ class PostgresBrowserApprovalResumeStore:
         attempts_table: str = "agentproof_browser_resume_attempts",
         outbox_table: str = "agentproof_browser_resume_outbox",
         approvals_table: str = "agentproof_browser_approvals",
+        jobs_table: str = "agentproof_browser_jobs",
     ) -> None:
         for name, value in (
             ("attempts_table", attempts_table),
             ("outbox_table", outbox_table),
             ("approvals_table", approvals_table),
+            ("jobs_table", jobs_table),
         ):
             if not isinstance(value, str) or not re.fullmatch(
                 r"agentproof_[a-z0-9_]{1,40}", value
@@ -62,6 +67,7 @@ class PostgresBrowserApprovalResumeStore:
         self.attempts_table = attempts_table
         self.outbox_table = outbox_table
         self.approvals_table = approvals_table
+        self.jobs_table = jobs_table
 
     @staticmethod
     def _identity(name: str, value: str) -> None:
@@ -99,7 +105,7 @@ class PostgresBrowserApprovalResumeStore:
 
     @staticmethod
     def _from_row(row: tuple[Any, ...]) -> BrowserResumeAttempt:
-        if len(row) != 15:
+        if len(row) not in {15, 18}:
             raise ValueError("stored browser resume attempt has an invalid shape")
         if isinstance(row[5], bool) or not isinstance(row[5], int) or row[5] < 0:
             raise ValueError("stored browser resume step index is invalid")
@@ -286,6 +292,88 @@ class PostgresBrowserApprovalResumeStore:
             raise RuntimeError("created browser resume attempt could not be retrieved")
         return result
 
+
+    def claim_for_lease(
+        self,
+        tenant_id: str,
+        attempt_id: str,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+    ) -> BrowserResumeAttempt:
+        """Bind an attempt to a currently active, fenced resume-job lease.
+
+        Rebinding is allowed only after the previous attempt lease has expired,
+        which lets the queue retry after a worker crash without accepting a
+        stale worker. This method does not authorize or execute browser actions.
+        """
+        for name, value in (
+            ("tenant_id", tenant_id), ("attempt_id", attempt_id),
+            ("job_id", job_id), ("worker_id", worker_id),
+            ("lease_token", lease_token),
+        ):
+            self._identity(name, value)
+
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT run_id, job_kind, attempt_id, lease_owner,
+                           lease_token, lease_expires_at
+                    FROM {self.jobs_table}
+                    WHERE tenant_id = %s AND job_id = %s
+                      AND status = 'leased' AND lease_expires_at > NOW()
+                    FOR UPDATE
+                    """,
+                    (tenant_id, job_id),
+                )
+                job = cursor.fetchone()
+                if job is None:
+                    raise PermissionError("resume queue lease is missing or expired")
+                run_id, job_kind, job_attempt_id, owner, token, expires_at = job
+                if (
+                    job_kind != "resume" or job_attempt_id != attempt_id
+                    or owner != worker_id or token != lease_token
+                ):
+                    raise PermissionError("resume queue lease identity does not match")
+
+                cursor.execute(
+                    f"""
+                    SELECT run_id, status, lease_expires_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    FOR UPDATE
+                    """,
+                    (tenant_id, attempt_id),
+                )
+                attempt = cursor.fetchone()
+                if attempt is None:
+                    raise KeyError("browser resume attempt not found")
+                attempt_run_id, status, previous_expiry = attempt
+                if attempt_run_id != run_id:
+                    raise PermissionError("resume attempt is bound to a different run")
+                if status not in {"queued", "claimed"}:
+                    raise ValueError("browser resume attempt is not claimable")
+                if status == "claimed" and previous_expiry is not None:
+                    cursor.execute("SELECT %s <= NOW()", (previous_expiry,))
+                    if not bool(cursor.fetchone()[0]):
+                        raise PermissionError("browser resume attempt is already leased")
+
+                cursor.execute(
+                    f"""
+                    UPDATE {self.attempts_table}
+                    SET status = 'claimed', lease_owner = %s, lease_token = %s,
+                        lease_expires_at = %s, updated_at = NOW()
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    """,
+                    (worker_id, lease_token, expires_at, tenant_id, attempt_id),
+                )
+
+        result = self.get(tenant_id, attempt_id)
+        if result is None:
+            raise RuntimeError("claimed browser resume attempt could not be retrieved")
+        return result
+
     def get(self, tenant_id: str, attempt_id: str) -> BrowserResumeAttempt | None:
         self._identity("tenant_id", tenant_id)
         self._identity("attempt_id", attempt_id)
@@ -295,7 +383,8 @@ class PostgresBrowserApprovalResumeStore:
                     f"""
                     SELECT tenant_id, attempt_id, approval_id, run_id, request_digest,
                            step_index, action, resource, plan_digest, manifest_digest,
-                           policy_revision, status, resumed_by, created_at, updated_at
+                           policy_revision, status, resumed_by, created_at, updated_at,
+                           lease_owner, lease_token, lease_expires_at
                     FROM {self.attempts_table}
                     WHERE tenant_id = %s AND attempt_id = %s
                     """,
