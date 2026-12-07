@@ -67,6 +67,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] PostgreSQL one-time approval consumption with immutable checkpoint revalidation and atomic resume-attempt/outbox creation (queue dispatch and execution remain disabled)
 - [x] Bind approval records to tenant, requester, run, exact checkpoint step/action/resource, plan digest, manifest digest, and deterministic policy snapshot revision (SQLite schema upgrade + PostgreSQL migration 0004)
 - [x] Atomically consume an approved PostgreSQL record once, revalidate its checkpoint digest, transition the run to queued, and write a unique resume-attempt + tenant-scoped resume-outbox record (migration 0005)
+- [x] Add attempt-aware queue identity: one normal run job per tenant/run plus distinct idempotent resume jobs per tenant/resume-attempt (migration 0006)
 - [ ] Dispatch resume outbox to attempt-aware queue jobs; preserve step cursor and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
