@@ -10,7 +10,7 @@
 - Append-only, monotonically sequenced run events.
 - Atomic action-count budget consumption.
 - Wall-clock duration budget checked before each action slot is consumed.
-- Per-run page-text budget recorded for the worker to enforce.
+- Per-run page-text budget; the connected browser runtime automatically caps visible text to this value.
 - Cancellation requests are durable; queued runs become cancelled immediately, while active workers must observe the flag and transition to cancelled.
 - Event payloads are JSON-only and capped at 64 KiB.
 - Cross-tenant reads and mutations are scoped by the authenticated tenant ID.
