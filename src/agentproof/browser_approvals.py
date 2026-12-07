@@ -101,14 +101,23 @@ class SQLiteBrowserApprovalStore:
                 raise ValueError(f"{name} must be a non-empty string")
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("step_index must be a non-negative integer")
-        run = self.run_store.get_run(tenant_id, run_id)
-        if run is None:
-            raise KeyError("browser run not found")
-        if run.status is not BrowserRunStatus.AWAITING_APPROVAL:
-            raise ValueError("browser run must be awaiting approval")
         digest = self._digest(run_id, step_index, action, resource)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            run_row = connection.execute(
+                """SELECT status, cancel_requested FROM agentproof_browser_runs
+                   WHERE tenant_id = ? AND run_id = ?""",
+                (tenant_id, run_id),
+            ).fetchone()
+            if run_row is None:
+                connection.rollback()
+                raise KeyError("browser run not found")
+            if (
+                BrowserRunStatus(run_row[0]) is not BrowserRunStatus.AWAITING_APPROVAL
+                or bool(run_row[1])
+            ):
+                connection.rollback()
+                raise ValueError("browser run must be awaiting approval and not cancelled")
             existing = connection.execute(
                 """SELECT approval_id, tenant_id, run_id, requested_by, step_index,
                           action, resource, request_digest, status, created_at,
@@ -201,6 +210,18 @@ class SQLiteBrowserApprovalStore:
             if approval.request_digest != expected_request_digest:
                 connection.rollback()
                 raise ValueError("approval request digest does not match")
+            run_row = connection.execute(
+                """SELECT status, cancel_requested FROM agentproof_browser_runs
+                   WHERE tenant_id = ? AND run_id = ?""",
+                (tenant_id, approval.run_id),
+            ).fetchone()
+            if (
+                run_row is None
+                or BrowserRunStatus(run_row[0]) is not BrowserRunStatus.AWAITING_APPROVAL
+                or bool(run_row[1])
+            ):
+                connection.rollback()
+                raise ValueError("browser run is no longer awaiting approval")
             if approval.requested_by == decided_by:
                 connection.rollback()
                 raise PermissionError("requester cannot approve their own browser action")
