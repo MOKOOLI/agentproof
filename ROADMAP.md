@@ -77,12 +77,14 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Add a fresh per-instruction resume authorization gate: exact approved action may use matching REQUIRE_APPROVAL evidence; bootstrap and continuation require ordinary ALLOW; current DENY, stale policy revision, manifest mismatch, and identity mismatch fail closed (no browser side effects)
 - [x] Add a single-instruction resume execution primitive to the policy-gated browser runtime: recheck active policy and run cancellation, validate exact page/URL hostname, require the consumed one-time grant for the approved step, enforce worker lease-owner binding, consume action budget, and record bounded step events (not yet a complete resume executor)
 - [x] Derive, persist, and reload immutable PostgreSQL resume cursor evidence from the authoritative plan + ordered event history under the exact active queue lease; reject cancelled runs, stale leases, invalid digests, and cursor mutation (migration 0008; not executable)
-- [ ] Derive and persist the cursor from authoritative plan + event history inside a dedicated resume executor, and fence duplicate/stale resume workers
-- [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
+- [x] Dedicated `TrustedBrowserResumeExecutor` claims attempt-bound jobs, derives/loads the authoritative cursor, verifies approval/manifest/consent/plan bindings, checks the exact lease before each instruction, and finalizes only under the active fence
+- [x] Resume executor reauthorizes each supported read-only browser instruction against current manifest-bound tenant policy; the exact approved checkpoint consumes a one-time grant bound to the exact worker + lease token; later REQUIRE_APPROVAL fails closed pending a separate reapproval flow
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
 - [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
 See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.
 
-- [x] Add an atomic PostgreSQL `finish_attempt` transition: exact live resume lease + claimed attempt + running run are locked together; completion/failure/cancellation state and audit events commit atomically, and stale workers cannot finalize.
+- [x] Add an atomic PostgreSQL `finish_attempt` transition: exact live resume lease + claimed attempt + queued/running run are locked together; pre-start failures and post-start completion/failure/cancellation are finalized atomically with audit events, and stale workers cannot finalize.
+
+- [x] Add `TrustedBrowserResumeExecutor` composition and unit coverage for approved-step execution, one-time grant consumption, preflight failure finalization, and browser-action failure finalization; production service wiring, PostgreSQL end-to-end execution validation, approval renewal, and hosted sandbox deployment remain open.
