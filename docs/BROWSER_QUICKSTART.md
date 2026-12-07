@@ -59,7 +59,8 @@ Stop the relay with Ctrl+C. The token is regenerated on every launch.
 - `GET /v1/read-page`: authenticated visible page text only.
 - `POST /v1/navigate`: authenticated navigation restricted to `linkedin.com` HTTPS.
 - No arbitrary JavaScript, cookie export, credential collection, message sending, post publishing, bulk actions, or account changes.
-- Requests are loopback-only, require a random bearer token, reject non-local origins, and send no-store response headers.\n- The CLI supplies a narrow AgentProof policy allowing only LinkedIn navigation and visible-page reads; programmatic `create_app()` defaults to deny unless an explicit policy engine is injected. Each operation is separately authorized and appended to the in-memory audit log.
+- Requests are loopback-only, require a random bearer token, reject non-local origins, and send no-store response headers.
+- The CLI supplies a narrow AgentProof policy allowing only LinkedIn navigation and visible-page reads; programmatic `create_app()` defaults to deny unless an explicit policy engine is injected. Each operation is separately authorized and appended to the in-memory audit log.
 - CAPTCHA, MFA, and anti-bot controls are not bypassed.
 
 ## Latency benchmark
