@@ -117,3 +117,32 @@ def test_postgres_queue_reaps_expired_lease() -> None:
         assert queue.claim("worker-recovered") is not None
     finally:
         drop_table(table)
+
+def test_postgres_queue_keeps_resume_attempts_distinct_and_idempotent() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        original = queue.enqueue("tenant-a", "same-run")
+        resume = queue.enqueue_resume("tenant-a", "same-run", "attempt-1")
+        duplicate = queue.enqueue_resume("tenant-a", "same-run", "attempt-1")
+        second_resume = queue.enqueue_resume("tenant-a", "same-run", "attempt-2")
+
+        assert original.job_id != resume.job_id
+        assert duplicate.job_id == resume.job_id
+        assert resume.job_kind == "resume"
+        assert resume.attempt_id == "attempt-1"
+        assert second_resume.job_id != resume.job_id
+        assert queue.get("tenant-a", "same-run").job_kind == "run"  # type: ignore[union-attr]
+        assert queue.get_resume("tenant-a", "attempt-1").job_id == resume.job_id  # type: ignore[union-attr]
+        assert queue.get_resume("tenant-b", "attempt-1") is None
+
+        claimed = [queue.claim("resume-worker") for _ in range(3)]
+        jobs = [job for job in claimed if job is not None]
+        assert len(jobs) == 3
+        assert {job.job_kind for job in jobs} == {"run", "resume"}
+        assert {job.attempt_id for job in jobs if job.job_kind == "resume"} == {
+            "attempt-1", "attempt-2"
+        }
+    finally:
+        drop_table(table)
+
