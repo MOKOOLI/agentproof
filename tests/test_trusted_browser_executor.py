@@ -78,6 +78,7 @@ class FakeRegistry:
 
 class FakePlan:
     manifest_digest = manifest().content_digest()
+    plan_digest = "a" * 64
     steps = (BrowserStep("navigate", "https://example.com"),)
 
 
@@ -152,6 +153,7 @@ def test_executor_rejects_plan_bound_to_different_manifest_before_runtime_creati
         def load_plan(self, tenant_id: str, run_id: str):
             class Plan:
                 manifest_digest = "f" * 64
+                plan_digest = "a" * 64
                 steps = (BrowserStep("navigate", "https://example.com"),)
             return Plan()
 
