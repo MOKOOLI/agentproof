@@ -91,3 +91,12 @@ def test_request_requires_run_to_be_awaiting_approval(tmp_path):
             "tenant-a", run.run_id, "requester",
             step_index=0, action="browser.read", resource="https://example.com/",
         )
+
+
+def test_only_run_creator_can_open_approval_request(tmp_path):
+    _, run, approvals = setup(tmp_path)
+    with pytest.raises(PermissionError, match="run creator"):
+        approvals.request(
+            "tenant-a", run.run_id, "different-tenant-member",
+            step_index=0, action="browser.navigate", resource="https://example.com/",
+        )
