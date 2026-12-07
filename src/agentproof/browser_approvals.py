@@ -82,11 +82,31 @@ class SQLiteBrowserApprovalStore:
 
     @staticmethod
     def _from_row(row: tuple[object, ...]) -> BrowserApproval:
+        if len(row) != 13:
+            raise ValueError("stored browser approval row has an invalid shape")
+        if not isinstance(row[4], int):
+            raise ValueError("stored browser approval step index is invalid")
+        required = (0, 1, 2, 3, 5, 6, 7, 9)
+        if any(not isinstance(row[index], str) for index in required):
+            raise ValueError("stored browser approval row contains invalid text fields")
+        if row[8] not in ("pending", "approved", "denied"):
+            raise ValueError("stored browser approval status is invalid")
+        if any(value is not None and not isinstance(value, str) for value in row[10:13]):
+            raise ValueError("stored browser approval decision fields are invalid")
         return BrowserApproval(
-            approval_id=str(row[0]), tenant_id=str(row[1]), run_id=str(row[2]),
-            requested_by=str(row[3]), step_index=int(row[4]), action=str(row[5]),
-            resource=str(row[6]), request_digest=str(row[7]), status=row[8],  # type: ignore[arg-type]
-            created_at=str(row[9]), decided_at=row[10], decided_by=row[11], reason=row[12],
+            approval_id=row[0],
+            tenant_id=row[1],
+            run_id=row[2],
+            requested_by=row[3],
+            step_index=row[4],
+            action=row[5],
+            resource=row[6],
+            request_digest=row[7],
+            status=row[8],
+            created_at=row[9],
+            decided_at=row[10],
+            decided_by=row[11],
+            reason=row[12],
         )
 
     def request(
