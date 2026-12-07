@@ -305,6 +305,7 @@ class PolicyGatedBrowserRuntime:
         from agentproof.policy import policy_revision_digest
         from agentproof.postgres_browser_resume import ConsumedBrowserExecutionGrant
         from agentproof.resume_authorization import ResumeInstructionAuthorization
+        from agentproof.resume_plan import ResumeInstruction
 
         if not isinstance(authorization, ResumeInstructionAuthorization):
             raise TypeError("authorization must be a ResumeInstructionAuthorization")
@@ -313,6 +314,17 @@ class PolicyGatedBrowserRuntime:
         if not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip():
             raise ValueError("expected_lease_owner must be a non-empty worker identity")
         instruction = authorization.instruction
+        if not isinstance(instruction, ResumeInstruction):
+            raise TypeError("resume authorization contains an invalid instruction")
+        if (
+            instruction.purpose not in {"bootstrap", "approved_action", "continuation"}
+            or isinstance(instruction.step_index, bool)
+            or not isinstance(instruction.step_index, int)
+            or instruction.step_index < 0
+            or not isinstance(instruction.resource, str)
+            or not instruction.resource
+        ):
+            raise ValueError("resume instruction identity or purpose is malformed")
         action = (
             "browser.navigate" if instruction.action == "navigate" else
             "browser.read" if instruction.action == "read_page" else None
