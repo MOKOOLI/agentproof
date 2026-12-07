@@ -302,6 +302,7 @@ class PolicyGatedBrowserRuntime:
         """
         from agentproof.approval_gate import ApprovalAuthorization
         from agentproof.models import DecisionStatus
+        from agentproof.manifest_policy import ManifestBoundAgentProof
         from agentproof.policy import policy_revision_digest
         from agentproof.postgres_browser_resume import ConsumedBrowserExecutionGrant
         from agentproof.resume_authorization import ResumeInstructionAuthorization
@@ -311,6 +312,11 @@ class PolicyGatedBrowserRuntime:
             raise TypeError("authorization must be a ResumeInstructionAuthorization")
         if self.run_store is None or self.tenant_id is None or self.run_id is None:
             raise RuntimeError("resume execution requires a durable tenant-scoped run store")
+        if (
+            not isinstance(self.engine, ManifestBoundAgentProof)
+            or self.engine.manifest_slug != self.agent_id
+        ):
+            raise PermissionError("resume runtime must enforce the pinned agent manifest identity")
         if not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip():
             raise ValueError("expected_lease_owner must be a non-empty worker identity")
         instruction = authorization.instruction
@@ -371,6 +377,12 @@ class PolicyGatedBrowserRuntime:
         current = self.run_store.get_run(self.tenant_id, self.run_id)
         if current is None:
             raise RuntimeError("browser run no longer exists")
+        if (
+            current.tenant_id != self.tenant_id
+            or current.run_id != self.run_id
+            or current.created_by != self.principal.id
+        ):
+            raise PermissionError("resume runtime identity does not match the authoritative browser run")
         if current.status.value != "running" or current.cancel_requested:
             raise RuntimeError("browser run is not active or cancellation was requested")
         if not self._guard_installed:
