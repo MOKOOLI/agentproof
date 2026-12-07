@@ -178,7 +178,12 @@ class SQLiteAgentRegistry:
         return PublishedAgent(*row) if row else None
 
     def list_versions(
-        self, *, slug: str | None = None, publisher_id: str | None = None, limit: int = 50
+        self,
+        *,
+        slug: str | None = None,
+        publisher_id: str | None = None,
+        query: str | None = None,
+        limit: int = 50,
     ) -> tuple[PublishedAgent, ...]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ValueError("limit must be an integer between 1 and 200")
@@ -190,6 +195,11 @@ class SQLiteAgentRegistry:
         if publisher_id is not None:
             clauses.append("publisher_id = ?")
             values.append(publisher_id)
+        if query is not None:
+            if not isinstance(query, str) or not query.strip() or len(query) > 100:
+                raise ValueError("query must contain 1 to 100 non-whitespace characters")
+            clauses.append("LOWER(manifest_json) LIKE ?")
+            values.append(f"%{query.strip().lower()}%")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         query = (
             "SELECT slug, version, publisher_id, manifest_json, manifest_digest, "
