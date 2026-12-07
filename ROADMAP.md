@@ -57,7 +57,8 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Tenant-scoped transactional outbox dispatcher that atomically inserts queue references and marks outbox events delivered
 - [x] Browser API router supports explicit PostgreSQL run/approval store injection (Marketplace registry remains SQLite)
 - [x] Trusted executor composition boundary: authoritative tenant/run lookup, immutable pinned manifest digest, exact-version tenant consent, server-controlled plan loading, runtime identity binding (injected runtime isolation factory remains deployment-specific)
-- [ ] Production executor adapter that composes PostgreSQL run/approval stores, durable plan storage, policy reauthorization, and isolated Playwright contexts
+- [x] Durable PostgreSQL browser plan store with immutable plan digest, tenant RLS, run-creator binding, and exact manifest-digest verification in trusted executor
+- [ ] Production executor adapter that composes PostgreSQL run/approval stores, policy reauthorization, approval resume, and isolated Playwright contexts
 - [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
