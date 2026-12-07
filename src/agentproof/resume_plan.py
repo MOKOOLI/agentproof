@@ -29,6 +29,7 @@ class ResumeInstruction:
     purpose: InstructionPurpose
     step_index: int
     action: Literal["navigate", "read_page"]
+    resource: str
     url: str | None = None
 
 
@@ -41,6 +42,7 @@ class TrustedResumePlan:
     attempt_id: str
     plan_digest: str
     manifest_digest: str
+    policy_revision: str
     instructions: tuple[ResumeInstruction, ...]
 
 
@@ -128,6 +130,7 @@ def build_resume_instructions(
             purpose="bootstrap",
             step_index=prior_index,
             action="navigate",
+            resource=cursor.resource,
             url=prior_url,
         )
 
@@ -154,18 +157,36 @@ def build_resume_instructions(
             purpose="approved_action",
             step_index=index,
             action=step.action,
+            resource=cursor.resource,
             url=step.url,
         )
     )
-    instructions.extend(
-        ResumeInstruction(
-            purpose="continuation",
-            step_index=later_index,
-            action=later.action,
-            url=later.url,
+    for later_index, later in enumerate(steps[index + 1 :], start=index + 1):
+        if later.action == "navigate":
+            if not isinstance(later.url, str):
+                raise ValueError("continuation navigation is missing its URL")
+            later_resource = canonical_resource(later.url)
+        else:
+            previous_navigation = next(
+                (
+                    candidate.url
+                    for candidate in reversed(steps[:later_index])
+                    if candidate.action == "navigate" and isinstance(candidate.url, str)
+                ),
+                None,
+            )
+            if previous_navigation is None:
+                raise ValueError("continuation read_page has no navigation context")
+            later_resource = canonical_resource(previous_navigation)
+        instructions.append(
+            ResumeInstruction(
+                purpose="continuation",
+                step_index=later_index,
+                action=later.action,
+                resource=later_resource,
+                url=later.url,
+            )
         )
-        for later_index, later in enumerate(steps[index + 1 :], start=index + 1)
-    )
 
     return TrustedResumePlan(
         tenant_id=cursor.tenant_id,
@@ -173,5 +194,6 @@ def build_resume_instructions(
         attempt_id=cursor.attempt_id,
         plan_digest=cursor.plan_digest,
         manifest_digest=cursor.manifest_digest,
+        policy_revision=cursor.policy_revision,
         instructions=tuple(instructions),
     )
