@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 
@@ -148,12 +148,7 @@ def test_resume_rejects_forged_cursor_digest() -> None:
     cursor = cursor_for(
         plan, index=0, action="browser.navigate", resource="example.com"
     )
-    forged = TrustedResumeCursor(
-        **{
-            **cursor.__dict__,
-            "checkpoint_digest": "0" * 64,
-        }
-    )
+    forged = replace(cursor, checkpoint_digest="0" * 64)
 
     with pytest.raises(PermissionError, match="integrity digest"):
         build_resume_instructions(plan=plan, cursor=forged)
