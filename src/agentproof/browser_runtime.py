@@ -288,6 +288,7 @@ class PolicyGatedBrowserRuntime:
         authorization: Any,
         *,
         expected_lease_owner: str,
+        expected_lease_token: str | None = None,
         execution_grant: Any | None = None,
     ) -> BrowserActionResult:
         """Execute one freshly authorized resume instruction in this run context.
@@ -297,8 +298,9 @@ class PolicyGatedBrowserRuntime:
         and continuation instructions require a fresh ordinary ALLOW and must
         not receive approval evidence or an execution grant. Lease fencing is
         checked by the resume executor immediately before this method; this
-        method independently rechecks run state, policy revision, decision,
-        exact hostname, network guard, and action budget.
+        method independently rechecks the grant's exact worker + lease token,
+        run state, policy revision, decision, exact hostname, network guard,
+        and action budget.
         """
         from agentproof.approval_gate import ApprovalAuthorization
         from agentproof.models import DecisionStatus
@@ -365,7 +367,10 @@ class PolicyGatedBrowserRuntime:
                 or grant.approval_digest != approved.approval_digest
                 or not isinstance(grant.checkpoint_digest, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", grant.checkpoint_digest)
+                or not isinstance(expected_lease_token, str)
+                or not expected_lease_token.strip()
                 or grant.lease_owner != expected_lease_owner
+                or grant.lease_token != expected_lease_token
             ):
                 raise PermissionError("consumed execution grant does not match the approved resume action")
         else:
