@@ -77,7 +77,7 @@ Run a periodic reaper (or call reap_expired from a supervised scheduler). Monito
 
 ## PostgreSQL control-plane schema
 
-A tenant-scoped schema foundation and transactional-outbox design are documented in [BROWSER_POSTGRES_SCHEMA.md](BROWSER_POSTGRES_SCHEMA.md). The normal run outbox dispatcher is wired to normal run jobs. The dedicated approval-resume outbox is not yet dispatched; the queue can now represent attempt-specific resume jobs, but no worker execution path consumes them yet.
+A tenant-scoped schema foundation and transactional-outbox design are documented in [BROWSER_POSTGRES_SCHEMA.md](BROWSER_POSTGRES_SCHEMA.md). The transactional outbox dispatcher now handles both normal run requests and the dedicated approval-resume outbox. Resume rows become queue jobs keyed by `(tenant_id, attempt_id)` in the same transaction that marks the outbox row delivered. The queue can represent and lease these jobs, but no trusted worker execution path consumes them yet; dispatching a resume job is not permission to execute it.
 
 ## Current limitations and next integration steps
 
