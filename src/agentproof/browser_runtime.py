@@ -290,6 +290,7 @@ class PolicyGatedBrowserRuntime:
         expected_lease_owner: str,
         expected_lease_token: str | None = None,
         execution_grant: Any | None = None,
+        lease_guard: Any | None = None,
     ) -> BrowserActionResult:
         """Execute one freshly authorized resume instruction in this run context.
 
@@ -300,7 +301,8 @@ class PolicyGatedBrowserRuntime:
         checked by the resume executor immediately before this method; this
         method independently rechecks the grant's exact worker + lease token,
         run state, policy revision, decision, exact hostname, network guard,
-        and action budget.
+        and action budget. When supplied, lease_guard is rechecked immediately
+        before the browser operation to reduce the stale-worker side-effect window.
         """
         from agentproof.approval_gate import ApprovalAuthorization
         from agentproof.models import DecisionStatus
@@ -429,6 +431,12 @@ class PolicyGatedBrowserRuntime:
             },
         )
         self.run_store.consume_action_budget(self.tenant_id, self.run_id)
+        if lease_guard is not None:
+            if not callable(lease_guard) or lease_guard() is not True:
+                raise PermissionError("resume queue lease is no longer active")
+        latest = self.run_store.get_run(self.tenant_id, self.run_id)
+        if latest is None or latest.status.value != "running" or latest.cancel_requested:
+            raise RuntimeError("browser run is no longer active at the side-effect boundary")
         self._record_event(
             "worker.resume_step_started",
             {"index": instruction.step_index, "action": instruction.action,
