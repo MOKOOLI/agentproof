@@ -32,9 +32,14 @@ class PostgresBrowserApprovalStore:
         self.table_name = table_name
 
     @staticmethod
-    def _digest(run_id: str, step_index: int, action: str, resource: str) -> str:
+    def _digest(
+        run_id: str, step_index: int, action: str, resource: str,
+        plan_digest: str, manifest_digest: str, policy_revision: str,
+    ) -> str:
         value = json.dumps(
-            {"run_id": run_id, "step_index": step_index, "action": action, "resource": resource},
+            {"run_id": run_id, "step_index": step_index, "action": action,
+             "resource": resource, "plan_digest": plan_digest,
+             "manifest_digest": manifest_digest, "policy_revision": policy_revision},
             sort_keys=True,
             separators=(",", ":"),
         )
@@ -42,7 +47,7 @@ class PostgresBrowserApprovalStore:
 
     @staticmethod
     def _from_row(row: tuple[object, ...]) -> BrowserApproval:
-        if len(row) != 13:
+        if len(row) != 16:
             raise ValueError("stored browser approval row has an invalid shape")
         if isinstance(row[4], bool) or not isinstance(row[4], int):
             raise ValueError("stored browser approval step index is invalid")
@@ -73,6 +78,9 @@ class PostgresBrowserApprovalStore:
             decided_at=row[10].isoformat() if isinstance(row[10], datetime) else None,
             decided_by=row[11],
             reason=row[12],
+            plan_digest=cast(str | None, row[13]),
+            manifest_digest=cast(str | None, row[14]),
+            policy_revision=cast(str | None, row[15]),
         )
 
     @staticmethod
@@ -80,7 +88,8 @@ class PostgresBrowserApprovalStore:
         return f"""
             SELECT approval_id, tenant_id, run_id, requested_by, step_index,
                    action, resource, request_digest, status, created_at,
-                   decided_at, decided_by, reason
+                   decided_at, decided_by, reason, plan_digest,
+                   manifest_digest, policy_revision
             FROM {table_name}
         """
 
@@ -102,7 +111,6 @@ class PostgresBrowserApprovalStore:
                 raise ValueError(f"{name} must be a non-empty string")
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("step_index must be a non-negative integer")
-        digest = self._digest(run_id, step_index, action, resource)
         with self.run_store._tenant_connection(tenant_id) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -122,6 +130,36 @@ class PostgresBrowserApprovalStore:
                 ):
                     raise ValueError("browser run must be awaiting approval and not cancelled")
                 cursor.execute(
+                    f"SELECT payload FROM {self.run_store.events_table} "
+                    "WHERE tenant_id = %s AND run_id = %s "
+                    "AND event_type = 'worker.approval_required' "
+                    "ORDER BY sequence DESC LIMIT 1",
+                    (tenant_id, run_id),
+                )
+                checkpoint_row = cursor.fetchone()
+                if checkpoint_row is None:
+                    raise ValueError("durable browser approval checkpoint is missing")
+                checkpoint = checkpoint_row[0]
+                if isinstance(checkpoint, str):
+                    checkpoint = json.loads(checkpoint)
+                if not isinstance(checkpoint, dict):
+                    raise ValueError("durable browser approval checkpoint is malformed")
+                if checkpoint.get("index") != step_index or checkpoint.get("action") != action or checkpoint.get("resource") != resource:
+                    raise ValueError("approval request does not match the durable browser checkpoint")
+                bindings = {
+                    "plan_digest": checkpoint.get("plan_digest"),
+                    "manifest_digest": checkpoint.get("manifest_digest"),
+                    "policy_revision": checkpoint.get("policy_revision"),
+                }
+                for field, value in bindings.items():
+                    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                        raise ValueError(f"checkpoint {field} is missing or malformed")
+                digest = self._digest(
+                    run_id, step_index, action, resource,
+                    bindings["plan_digest"], bindings["manifest_digest"],
+                    bindings["policy_revision"],
+                )
+                cursor.execute(
                     self._select_sql(self.table_name)
                     + " WHERE tenant_id = %s AND run_id = %s AND request_digest = %s "
                     "ORDER BY created_at DESC LIMIT 1",
@@ -136,12 +174,14 @@ class PostgresBrowserApprovalStore:
                     f"""
                     INSERT INTO {self.table_name} (
                         tenant_id, approval_id, run_id, requested_by, step_index,
-                        action, resource, request_digest, status, created_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s)
+                        action, resource, request_digest, status, created_at,
+                        plan_digest, manifest_digest, policy_revision
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s)
                     """,
                     (
                         tenant_id, approval_id, run_id, requested_by, step_index,
-                        action, resource, digest, now,
+                        action, resource, digest, now, bindings["plan_digest"],
+                        bindings["manifest_digest"], bindings["policy_revision"],
                     ),
                 )
                 self.run_store._append_event(
