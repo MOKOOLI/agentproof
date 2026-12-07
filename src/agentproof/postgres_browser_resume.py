@@ -360,13 +360,11 @@ class PostgresBrowserApprovalResumeStore:
                 if status == "claimed":
                     if previous_expiry is None or not previous_owner or not previous_token:
                         raise ValueError("claimed browser resume attempt has incomplete lease identity")
-                    # Re-presenting the same fence is never a new claim, even if
-                    # the attempt's cached expiry lagged a queue heartbeat.
+                    # The locked queue row is the fencing authority. A different
+                    # active queue token supersedes the old attempt token, including
+                    # when the queue released/retried the job before its old expiry.
                     if previous_owner == worker_id and previous_token == lease_token:
                         raise PermissionError("browser resume attempt is already claimed by this lease")
-                    cursor.execute("SELECT %s <= NOW()", (previous_expiry,))
-                    if not bool(cursor.fetchone()[0]):
-                        raise PermissionError("browser resume attempt is already leased")
 
                 cursor.execute(
                     f"""
