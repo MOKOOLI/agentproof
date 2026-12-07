@@ -225,6 +225,7 @@ async def test_approved_action_without_grant_fails_before_budget_or_page_read() 
     with pytest.raises(PermissionError, match="consumed durable execution grant"):
         await runtime.execute_resume_instruction(
             authorization, expected_lease_owner="worker-a"
+            expected_lease_token="lease-token-a",
         )
 
     assert store.actions_used == 0
@@ -261,6 +262,7 @@ async def test_mismatched_grant_cannot_authorize_another_action() -> None:
         await runtime.execute_resume_instruction(
             authorization,
             expected_lease_owner="worker-a",
+            expected_lease_token="lease-token-a",
             execution_grant=forged
         )
 
@@ -289,6 +291,7 @@ async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
     await runtime.start()
     result = await runtime.execute_resume_instruction(
         authorization, expected_lease_owner="worker-a"
+        expected_lease_token="lease-token-a",
     )
 
     assert result.executed is True
@@ -332,6 +335,7 @@ async def test_continuation_cannot_reuse_approval_or_grant() -> None:
         await runtime.execute_resume_instruction(
             authorization,
             expected_lease_owner="worker-a",
+            expected_lease_token="lease-token-a",
             execution_grant=make_grant(authorization),
         )
 
@@ -364,6 +368,7 @@ async def test_runtime_rejects_policy_change_after_authorization() -> None:
         await runtime.execute_resume_instruction(
             authorization,
             expected_lease_owner="worker-a",
+            expected_lease_token="lease-token-a",
             execution_grant=make_grant(authorization),
         )
 
@@ -392,13 +397,14 @@ async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
     with pytest.raises(RuntimeError, match="cancellation"):
         await runtime.execute_resume_instruction(
             authorization, expected_lease_owner="worker-a"
+            expected_lease_token="lease-token-a",
         )
 
     assert store.actions_used == 0
 
 
 @async_test
-async def test_consumed_grant_is_bound_to_the_current_worker_identity() -> None:
+async def test_consumed_grant_is_bound_to_the_exact_queue_lease_token() -> None:
     runtime, store, _, engine, _, manifest = make_runtime(
         RuleEffect.REQUIRE_APPROVAL, "browser.read"
     )
@@ -410,7 +416,7 @@ async def test_consumed_grant_is_bound_to_the_current_worker_identity() -> None:
     )
     authorization = make_approved_authorization(instruction, engine, manifest)
     stale_worker_grant = replace(
-        make_grant(authorization), lease_owner="worker-from-expired-lease"
+        make_grant(authorization), lease_token="expired-lease-token"
     )
 
     await runtime.start()
@@ -418,6 +424,7 @@ async def test_consumed_grant_is_bound_to_the_current_worker_identity() -> None:
         await runtime.execute_resume_instruction(
             authorization,
             expected_lease_owner="worker-a",
+            expected_lease_token="lease-token-a",
             execution_grant=stale_worker_grant,
         )
 
@@ -446,6 +453,7 @@ async def test_resume_runtime_rejects_different_authoritative_run_creator() -> N
     with pytest.raises(PermissionError, match="run creator"):
         await runtime.execute_resume_instruction(
             authorization, expected_lease_owner="worker-a"
+            expected_lease_token="lease-token-a",
         )
 
     assert store.actions_used == 0
