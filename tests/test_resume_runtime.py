@@ -203,7 +203,7 @@ async def test_approved_read_executes_only_with_matching_consumed_grant() -> Non
     assert any(event == "worker.resume_step_completed" for event, _ in store.events)
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_approved_action_without_grant_fails_before_budget_or_page_read() -> None:
     runtime, store, _, engine, _, manifest = make_runtime(
         RuleEffect.REQUIRE_APPROVAL, "browser.read"
@@ -225,7 +225,7 @@ async def test_approved_action_without_grant_fails_before_budget_or_page_read() 
     assert store.actions_used == 0
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_mismatched_grant_cannot_authorize_another_action() -> None:
     runtime, store, _, engine, _, manifest = make_runtime(
         RuleEffect.REQUIRE_APPROVAL, "browser.read"
@@ -261,7 +261,7 @@ async def test_mismatched_grant_cannot_authorize_another_action() -> None:
     assert store.actions_used == 0
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
     runtime, store, page, _engine, policy, _ = make_runtime(
         RuleEffect.ALLOW, "browser.navigate"
@@ -290,7 +290,7 @@ async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
     assert store.actions_used == 1
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_continuation_cannot_reuse_approval_or_grant() -> None:
     runtime, store, _, _engine, policy, manifest = make_runtime(
         RuleEffect.ALLOW, "browser.read"
@@ -332,7 +332,7 @@ async def test_continuation_cannot_reuse_approval_or_grant() -> None:
     assert store.actions_used == 0
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_runtime_rejects_policy_change_after_authorization() -> None:
     runtime, store, _, engine, _, manifest = make_runtime(
         RuleEffect.REQUIRE_APPROVAL, "browser.read"
@@ -364,7 +364,7 @@ async def test_runtime_rejects_policy_change_after_authorization() -> None:
     assert store.actions_used == 0
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
     runtime, store, _, _engine, policy, _ = make_runtime(
         RuleEffect.ALLOW, "browser.read"
@@ -391,7 +391,7 @@ async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
     assert store.actions_used == 0
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_consumed_grant_is_bound_to_the_current_worker_identity() -> None:
     runtime, store, _, engine, _, manifest = make_runtime(
         RuleEffect.REQUIRE_APPROVAL, "browser.read"
