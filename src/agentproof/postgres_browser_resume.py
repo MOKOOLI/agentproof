@@ -465,7 +465,11 @@ class PostgresBrowserApprovalResumeStore:
         immutable cursor is not an execution grant; the future executor must
         revalidate policy, manifest consent, cancellation, deadline and budgets.
         """
-        from agentproof.resume_cursor import TrustedResumeCursor
+        from agentproof.resume_cursor import (
+            TrustedResumeCursor,
+            canonical_resource,
+            compute_resume_cursor_digest,
+        )
 
         if not isinstance(cursor_value, TrustedResumeCursor):
             raise ValueError("cursor_value must be a TrustedResumeCursor")
@@ -483,6 +487,34 @@ class PostgresBrowserApprovalResumeStore:
         ):
             if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+
+        self._identity("tenant_id", cursor_value.tenant_id)
+        self._identity("run_id", cursor_value.run_id)
+        self._identity("attempt_id", cursor_value.attempt_id)
+        if cursor_value.action == "browser.navigate":
+            if cursor_value.bootstrap_url is not None:
+                raise ValueError("navigation resume cursors cannot have a bootstrap URL")
+        elif cursor_value.action == "browser.read":
+            if (
+                not isinstance(cursor_value.bootstrap_url, str)
+                or canonical_resource(cursor_value.bootstrap_url) != cursor_value.resource
+            ):
+                raise ValueError("read-page resume cursor requires matching HTTPS bootstrap context")
+        else:
+            raise ValueError("resume cursor action is unsupported")
+        expected_checkpoint_digest = compute_resume_cursor_digest(
+            tenant_id=cursor_value.tenant_id,
+            run_id=cursor_value.run_id,
+            attempt_id=cursor_value.attempt_id,
+            step_index=cursor_value.step_index,
+            action=cursor_value.action,
+            resource=cursor_value.resource,
+            plan_digest=cursor_value.plan_digest,
+            manifest_digest=cursor_value.manifest_digest,
+            policy_revision=cursor_value.policy_revision,
+        )
+        if cursor_value.checkpoint_digest != expected_checkpoint_digest:
+            raise PermissionError("resume cursor checkpoint digest is invalid")
 
         with self.run_store._tenant_connection(cursor_value.tenant_id) as connection:
             with connection.cursor() as db:
