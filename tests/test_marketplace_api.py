@@ -140,9 +140,9 @@ def test_consent_uses_authenticated_tenant_and_user(client) -> None:
 
 
 def test_download_requires_consent_and_returns_digest_header(client) -> None:
-    test_client, _, _ = client
+    publisher_client, registry, _ = client
     manifest = make_manifest()
-    published = test_client.post(
+    published = publisher_client.post(
         "/v1/marketplace/agents",
         content=package_bytes(manifest),
         headers={
@@ -150,17 +150,28 @@ def test_download_requires_consent_and_returns_digest_header(client) -> None:
             "X-AgentProof-Manifest": manifest.canonical_json(),
         },
     ).json()
+
+    consumer_app = FastAPI()
+    consumer_app.include_router(
+        create_marketplace_router(
+            registry,
+            lambda request: MarketplaceIdentity(
+                user_id="consumer-1", tenant_id="tenant-one", roles=("viewer",)
+            ),
+        )
+    )
+    consumer = TestClient(consumer_app)
     artifact_url = "/v1/marketplace/agents/web-research/versions/1.0.0/artifact"
-    denied = test_client.get(artifact_url)
+    denied = consumer.get(artifact_url)
     assert denied.status_code == 403
 
-    consent = test_client.post(
+    consent = consumer.post(
         "/v1/marketplace/agents/web-research/versions/1.0.0/consent",
         json={"manifest_digest": published["manifest_digest"]},
     )
     assert consent.status_code == 200
 
-    response = test_client.get(artifact_url)
+    response = consumer.get(artifact_url)
     assert response.status_code == 200
     assert response.headers["x-agentproof-sha256"]
     assert response.headers["x-content-type-options"] == "nosniff"
