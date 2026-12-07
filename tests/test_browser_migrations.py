@@ -232,7 +232,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 "tenant-a", resumed.attempt_id, claimed_job.job_id,
                 "stale-worker", "wrong-token",
             )
-        with pytest.raises(PermissionError, match="already leased"):
+        with pytest.raises(PermissionError, match="already claimed by this lease"):
             resume_store.claim_for_lease(
                 "tenant-a", resumed.attempt_id, claimed_job.job_id,
                 "resume-worker", claimed_job.lease_token,
