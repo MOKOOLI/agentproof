@@ -1,6 +1,6 @@
 # Approval Resume Protocol (design contract)
 
-**Status: atomic approval consumption, durable resume-outbox creation, attempt-aware queue dispatch, lease fencing, trusted cursor persistence, and a pure identity-bound resume instruction planner are implemented; browser execution resume remains disabled.** The current implementation creates a one-time resume attempt and returns the run to queued in the same transaction as the outbox event. The dispatcher can create a distinct resume job, but the normal trusted executor rejects that job kind until a dedicated resume-aware executor is complete.
+**Status: atomic approval consumption, durable resume-outbox creation, attempt-aware queue dispatch, lease fencing, trusted cursor persistence, a pure identity-bound resume instruction planner, and a fresh per-instruction policy/approval gate are implemented; browser execution resume remains disabled.** The current implementation creates a one-time resume attempt and returns the run to queued in the same transaction as the outbox event. The dispatcher can create a distinct resume job, but the normal trusted executor rejects that job kind until a dedicated resume-aware executor is complete.
 
 ## Security invariant
 
