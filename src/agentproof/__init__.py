@@ -10,6 +10,7 @@ from agentproof.audit import AuditEvent, AuditLog
 from agentproof.engine import AgentProof, evaluate_policy
 from agentproof.middleware import EnforcementResult, authorize_and_execute
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
+from agentproof.manifest import AgentManifest, AgentPermissions
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
 from agentproof.signed_receipts import (
@@ -27,6 +28,8 @@ from agentproof.simulation import (
 
 __all__ = [
     "AgentProof",
+    "AgentManifest",
+    "AgentPermissions",
     "ApprovalGrant",
     "ApprovalManager",
     "ApprovalReceipt",
