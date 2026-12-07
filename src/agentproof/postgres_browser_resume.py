@@ -910,9 +910,9 @@ class PostgresBrowserApprovalResumeStore:
 
                 db.execute(
                     f"""
-                    SELECT run_id, step_index, action, resource, plan_digest,
-                           manifest_digest, policy_revision, status, lease_owner,
-                           lease_token, lease_expires_at
+                    SELECT approval_id, request_digest, run_id, step_index, action,
+                           resource, plan_digest, manifest_digest, policy_revision,
+                           status, lease_owner, lease_token, lease_expires_at
                     FROM {self.attempts_table}
                     WHERE tenant_id = %s AND attempt_id = %s
                     FOR UPDATE
@@ -923,9 +923,9 @@ class PostgresBrowserApprovalResumeStore:
                 if attempt is None:
                     raise KeyError("browser resume attempt not found")
                 (
-                    attempt_run_id, step_index, action, resource, plan_digest,
-                    manifest_digest, policy_revision, status, attempt_owner,
-                    attempt_token, attempt_expires_at,
+                    approval_id, request_digest, attempt_run_id, step_index, action,
+                    resource, plan_digest, manifest_digest, policy_revision, status,
+                    attempt_owner, attempt_token, attempt_expires_at,
                 ) = attempt
                 if (
                     attempt_run_id != authorization.run_id
@@ -941,6 +941,85 @@ class PostgresBrowserApprovalResumeStore:
                     or attempt_expires_at is None
                 ):
                     raise PermissionError("resume attempt does not match authorization or lease")
+
+                # Do not trust a caller-constructed ApprovalAuthorization. Re-read
+                # the immutable decision and bind its digest to the actual attempt.
+                db.execute(
+                    f"""
+                    SELECT run_id, requested_by, step_index, action, resource,
+                           request_digest, status, decided_by, plan_digest,
+                           manifest_digest, policy_revision
+                    FROM {self.approvals_table}
+                    WHERE tenant_id = %s AND approval_id = %s
+                    FOR UPDATE
+                    """,
+                    (authorization.tenant_id, approval_id),
+                )
+                approval = db.fetchone()
+                if approval is None:
+                    raise PermissionError("authoritative approved checkpoint is missing")
+                (
+                    approval_run_id, requested_by, approval_step_index, approval_action,
+                    approval_resource, approval_request_digest, approval_status,
+                    decided_by, approval_plan_digest, approval_manifest_digest,
+                    approval_policy_revision,
+                ) = approval
+                if (
+                    approval_run_id != authorization.run_id
+                    or not isinstance(requested_by, str)
+                    or not requested_by.strip()
+                    or not isinstance(decided_by, str)
+                    or not decided_by.strip()
+                    or decided_by == requested_by
+                    or approval_step_index != authorization.step_index
+                    or approval_action != authorization.action
+                    or approval_resource != authorization.resource
+                    or approval_status != "approved"
+                    or not isinstance(approval_request_digest, str)
+                    or approval_request_digest.strip() != request_digest.strip()
+                    or not isinstance(approval_plan_digest, str)
+                    or approval_plan_digest.strip() != authorization.plan_digest
+                    or not isinstance(approval_manifest_digest, str)
+                    or approval_manifest_digest.strip() != authorization.manifest_digest
+                    or not isinstance(approval_policy_revision, str)
+                    or approval_policy_revision.strip() != authorization.policy_revision
+                ):
+                    raise PermissionError("authoritative approval does not match the execution grant")
+
+                expected_request_digest = self._digest(
+                    authorization.tenant_id,
+                    authorization.run_id,
+                    requested_by,
+                    authorization.step_index,
+                    authorization.action,
+                    authorization.resource,
+                    authorization.plan_digest,
+                    authorization.manifest_digest,
+                    authorization.policy_revision,
+                )
+                if request_digest.strip() != expected_request_digest:
+                    raise PermissionError("authoritative approval request digest is invalid")
+                approval_body = json.dumps(
+                    {
+                        "tenant_id": authorization.tenant_id,
+                        "run_id": authorization.run_id,
+                        "attempt_id": authorization.attempt_id,
+                        "step_index": authorization.step_index,
+                        "action": authorization.action,
+                        "resource": authorization.resource,
+                        "plan_digest": authorization.plan_digest,
+                        "manifest_digest": authorization.manifest_digest,
+                        "policy_revision": authorization.policy_revision,
+                        "decided_by": decided_by,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                expected_approval_digest = hashlib.sha256(
+                    approval_body.encode("utf-8")
+                ).hexdigest()
+                if authorization.approval_digest != expected_approval_digest:
+                    raise PermissionError("approval authorization digest is not backed by the stored decision")
                 db.execute("SELECT %s > NOW()", (attempt_expires_at,))
                 if not bool(db.fetchone()[0]):
                     raise PermissionError("resume execution attempt lease is expired")
