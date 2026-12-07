@@ -219,7 +219,7 @@ class PostgresBrowserJobQueue:
                     """,
                     (lease_seconds, job_id, worker_id, lease_token),
                 )
-                return cursor.rowcount == 1
+                return int(cursor.rowcount) == 1
 
     def acknowledge(self, job_id: str, worker_id: str, lease_token: str) -> bool:
         self._validate_lease_identity(job_id, worker_id, lease_token)
@@ -300,7 +300,7 @@ class PostgresBrowserJobQueue:
                     WHERE status = 'leased' AND lease_expires_at <= NOW()
                     """
                 )
-                return cursor.rowcount
+                return int(cursor.rowcount)
 
     def get(self, tenant_id: str, run_id: str) -> BrowserJob | None:
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
