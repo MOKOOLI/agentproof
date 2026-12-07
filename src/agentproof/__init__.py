@@ -29,6 +29,11 @@ from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_plans import BrowserPlan, PostgresBrowserPlanStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
+from agentproof.resume_plan import (
+    ResumeInstruction,
+    TrustedResumePlan,
+    build_resume_instructions,
+)
 from agentproof.postgres_browser_resume import (
     BrowserResumeAttempt,
     PostgresBrowserApprovalResumeStore,
