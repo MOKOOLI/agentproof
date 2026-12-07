@@ -165,3 +165,25 @@ def test_executor_rejects_plan_bound_to_different_manifest_before_runtime_creati
     with pytest.raises(PermissionError, match="different manifest digest"):
         asyncio.run(executor(job()))
     assert not created
+
+
+def test_executor_rejects_runtime_without_manifest_bound_policy() -> None:
+    runs = FakeRuns(run())
+    registry = FakeRegistry(consent=True)
+    created = False
+
+    class UnboundRuntime:
+        tenant_id = "tenant-a"
+        run_id = "run-1"
+        engine = object()
+
+    @asynccontextmanager
+    async def factory(_job, _run, _manifest):
+        nonlocal created
+        created = True
+        yield UnboundRuntime()
+
+    executor = TrustedBrowserExecutor(runs, registry, FakePlans(), factory)
+    with pytest.raises(PermissionError, match="manifest permission ceiling"):
+        asyncio.run(executor(job()))
+    assert created
