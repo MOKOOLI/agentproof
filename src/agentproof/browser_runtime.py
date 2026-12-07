@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from datetime import UTC, datetime
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -199,6 +200,20 @@ class PolicyGatedBrowserRuntime:
                 self.tenant_id, self.run_id, event_type, payload
             )
 
+    def _bounded_timeout_ms(self, configured_timeout_ms: int) -> int:
+        """Cap each Playwright operation by the run's remaining wall-clock budget."""
+        if self.run_store is None or self.tenant_id is None or self.run_id is None:
+            return configured_timeout_ms
+        run = self.run_store.get_run(self.tenant_id, self.run_id)
+        if run is None:
+            raise RuntimeError("browser run no longer exists")
+        created_at = datetime.fromisoformat(run.created_at)
+        elapsed_seconds = (datetime.now(UTC) - created_at).total_seconds()
+        remaining_ms = int((run.max_duration_seconds - elapsed_seconds) * 1000)
+        if remaining_ms <= 0:
+            raise TimeoutError("browser run duration budget exhausted")
+        return min(configured_timeout_ms, remaining_ms)
+
     def _authorize_and_budget(self, action: str, host: str) -> Decision:
         decision = self._authorize(action, host)
         self._record_event(
@@ -227,7 +242,7 @@ class PolicyGatedBrowserRuntime:
         await self.page.goto(
             url,
             wait_until="domcontentloaded",
-            timeout=self.navigation_timeout_ms,
+            timeout=self._bounded_timeout_ms(self.navigation_timeout_ms),
         )
         final_host = self._validate_url(self.page.url)
         if final_host != host:
@@ -251,7 +266,7 @@ class PolicyGatedBrowserRuntime:
         if decision.status is not DecisionStatus.ALLOW:
             return BrowserActionResult(decision=decision, executed=False)
         visible_text = await self.page.locator("body").inner_text(
-            timeout=self.read_timeout_ms
+            timeout=self._bounded_timeout_ms(self.read_timeout_ms)
         )
         self._record_event(
             "browser.page_read",
