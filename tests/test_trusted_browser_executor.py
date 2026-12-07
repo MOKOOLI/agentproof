@@ -47,8 +47,10 @@ class FakeRuns:
     def __init__(self, current: BrowserRun) -> None:
         self.current = current
         self.events: list[tuple[str, dict[str, object]]] = []
+        self.lookup_calls = 0
 
     def get_run(self, tenant_id: str, run_id: str):
+        self.lookup_calls += 1
         assert tenant_id == self.current.tenant_id
         assert run_id == self.current.run_id
         return self.current
@@ -189,3 +191,32 @@ def test_executor_rejects_runtime_without_manifest_bound_policy() -> None:
     with pytest.raises(PermissionError, match="manifest permission ceiling"):
         asyncio.run(executor(job()))
     assert created
+
+
+
+def test_normal_executor_rejects_resume_job_before_loading_run_or_runtime() -> None:
+    runs = FakeRuns(run())
+    registry = FakeRegistry()
+    created = False
+
+    @asynccontextmanager
+    async def factory(_job, _run, _manifest):
+        nonlocal created
+        created = True
+        yield DummyRuntime()
+
+    resume_job = BrowserJob(
+        job_id="resume-job-1", tenant_id="tenant-a", run_id="run-1",
+        status="leased", attempts=1, max_attempts=3,
+        available_at=datetime.now(UTC), lease_owner="worker-a",
+        lease_token="lease-resume", lease_expires_at=datetime.now(UTC),
+        last_error=None, job_kind="resume", attempt_id="attempt-1",
+    )
+    executor = TrustedBrowserExecutor(runs, registry, FakePlans(), factory)
+
+    with pytest.raises(ValueError, match="dedicated resume-aware executor"):
+        asyncio.run(executor(resume_job))
+
+    assert runs.lookup_calls == 0
+    assert registry.consent_calls == 0
+    assert not created
