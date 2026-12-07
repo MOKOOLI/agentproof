@@ -41,6 +41,8 @@ store.append_event(
 )
 ```
 
+Pass the same `store`, `run.tenant_id`, and `run.run_id` into `PolicyGatedBrowserRuntime`. Each policy-allowed browser action then consumes one action-budget slot atomically. Policy decisions and redacted navigation/read summaries are appended to the run event stream; visible page text and URL query strings are not stored.
+
 ## Important boundaries
 
 - Never accept `tenant_id` or `created_by` from untrusted request bodies; resolve both from verified authentication and tenant membership.
