@@ -57,3 +57,10 @@ The injected runtime-context factory is responsible for a fresh isolated browser
 This class does not load a browser plan, create browser contexts, check Marketplace installation consent, resolve approvals, update PostgreSQL run lifecycle state, stream events, or enforce tenant concurrency. Those responsibilities belong in the next trusted executor adapter and hosted composition layer.
 
 Do not expose a worker endpoint publicly or deploy this primitive as a complete browser service.
+
+
+## Mandatory manifest permission ceiling
+
+A production runtime factory must construct \`ManifestBoundAgentProof(tenant_policy, pinned_manifest)\` and pass it as the \`PolicyGatedBrowserRuntime.engine\`. The trusted executor rejects a runtime that does not use this wrapper or whose manifest slug, version, or digest differs from the immutable registry version.
+
+This creates an intersection, not a union: the manifest must grant the exact action and hostname, and the tenant policy must independently allow the action. Tenant policy can deny or require approval; it cannot expand the publisher-declared permission ceiling.
