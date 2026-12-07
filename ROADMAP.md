@@ -49,9 +49,9 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] In-process typed read-only worker orchestrating run lifecycle, policy decisions, approval pauses, and cooperative cancellation
 - [x] Authenticated tenant-scoped Browser Run Control API prototype (consent-pinned run creation, state, events, and cancellation)
 - [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets
-- [ ] Isolated Playwright workers, remote event streaming, cancellation propagation, and hosted tenant/run orchestration
+- [x] PostgreSQL leased browser job queue primitive with SKIP LOCKED claims, fenced leases, heartbeat, retries, and dead-letter recovery (not yet connected to run creation)\n- [ ] Isolated Playwright workers, remote event streaming, cancellation propagation, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)\n- [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
-- [ ] Hosted PostgreSQL run store, artifact retention, metering, quotas, and live event streaming
+- [ ] Hosted PostgreSQL run/approval stores, transactional outbox integration, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
 See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.
