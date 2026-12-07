@@ -80,3 +80,28 @@ class Policy:
         if not isinstance(data, dict):
             raise ValueError("policy document must be a YAML mapping")
         return cls.from_dict(data)
+
+
+
+def policy_revision_digest(policy: Policy) -> str:
+    """Return the canonical SHA-256 revision used by browser checkpoints."""
+    import hashlib
+    import json
+
+    if not isinstance(policy, Policy):
+        raise TypeError("policy must be a Policy")
+    policy_rules = [
+        {
+            "id": rule.id,
+            "effect": rule.effect.value,
+            "action": rule.action,
+            "resource": rule.resource,
+            "agents": list(rule.agents),
+            "principals": list(rule.principals),
+            "roles": list(rule.roles),
+            "description": rule.description,
+        }
+        for rule in policy.rules
+    ]
+    canonical = json.dumps(policy_rules, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
