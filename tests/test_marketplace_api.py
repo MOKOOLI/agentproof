@@ -139,20 +139,28 @@ def test_consent_uses_authenticated_tenant_and_user(client) -> None:
     assert accepted.json()["granted_by"] == "user-1"
 
 
-def test_download_returns_digest_header(client) -> None:
+def test_download_requires_consent_and_returns_digest_header(client) -> None:
     test_client, _, _ = client
     manifest = make_manifest()
-    test_client.post(
+    published = test_client.post(
         "/v1/marketplace/agents",
         content=package_bytes(manifest),
         headers={
             "Content-Type": "application/zip",
             "X-AgentProof-Manifest": manifest.canonical_json(),
         },
+    ).json()
+    artifact_url = "/v1/marketplace/agents/web-research/versions/1.0.0/artifact"
+    denied = test_client.get(artifact_url)
+    assert denied.status_code == 403
+
+    consent = test_client.post(
+        "/v1/marketplace/agents/web-research/versions/1.0.0/consent",
+        json={"manifest_digest": published["manifest_digest"]},
     )
-    response = test_client.get(
-        "/v1/marketplace/agents/web-research/versions/1.0.0/artifact"
-    )
+    assert consent.status_code == 200
+
+    response = test_client.get(artifact_url)
     assert response.status_code == 200
     assert response.headers["x-agentproof-sha256"]
     assert response.headers["x-content-type-options"] == "nosniff"
