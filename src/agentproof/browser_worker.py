@@ -17,6 +17,8 @@ class BrowserStep:
     url: str | None = None
 
     def __post_init__(self) -> None:
+        if self.action not in {"navigate", "read_page"}:
+            raise ValueError("unsupported browser step action")
         if self.action == "navigate":
             if not isinstance(self.url, str) or not self.url.strip():
                 raise ValueError("navigate steps require a non-empty URL")
