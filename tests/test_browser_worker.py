@@ -164,6 +164,8 @@ def test_worker_pauses_when_policy_requires_approval(tmp_path) -> None:
     assert checkpoint["resource"] == "www.example.com"
     assert checkpoint["plan_digest"] == "a" * 64
     assert checkpoint["manifest_digest"] == "b" * 64
+    assert isinstance(checkpoint["policy_revision"], str)
+    assert len(checkpoint["policy_revision"]) == 64
 
 
 def test_worker_fails_closed_when_policy_denies_action(tmp_path) -> None:
