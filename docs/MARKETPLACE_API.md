@@ -1,97 +1,58 @@
-# Marketplace Registry API Contract (v1 draft)
+# Marketplace API (v1 prototype)
 
-**Status:** implementation contract for the next API layer. The current
-`SQLiteAgentRegistry` is a Python storage service, not an HTTP API.
+**Status:** authenticated FastAPI router implemented; hosted production controls remain incomplete.
 
 ## Trust boundaries
 
-- Authentication is performed by the platform identity provider.
-- The API derives `publisher_id`, `tenant_id`, and `user_id` from the
-  verified session/token. Request JSON must never choose these identities.
-- Every endpoint requires TLS in hosted deployments.
-- Marketplace metadata and package contents remain untrusted after publication.
+- The router requires an injected `identity_resolver` supplied by the host application. It has no anonymous/default identity.
+- The resolver must verify the session or token and return `MarketplaceIdentity`. It must derive user, publisher, tenant, and roles from trusted authentication state, never request JSON.
+- The host application must mount the router behind TLS and enforce gateway-level body limits, rate limits, CSRF controls where applicable, and tenant authorization.
 - Registry publication is not a security certification or permission grant.
 
-## Endpoints
+## Implemented routes
+
+The router is created with `create_marketplace_router(registry, identity_resolver)` and mounted on a FastAPI application.
 
 ### Publish immutable version
 
 `POST /v1/marketplace/agents`
 
-Authenticated role: publisher.
+- Requires the authenticated `publisher` role and a verified publisher ID.
+- Request body is the raw ZIP archive (`Content-Type: application/zip`).
+- The manifest is supplied in the `X-AgentProof-Manifest` header as YAML or JSON.
+- The embedded `agentproof.yaml` must match the submitted manifest.
+- Manifest publisher identity must match the identity returned by the trusted resolver.
+- Enforces a 50 MiB application body limit and a 16 KiB manifest-header limit. The hosting gateway must also reject oversized bodies before buffering.
+- Validates archive paths and metadata without extraction or code execution; stores an immutable version and complete artifact SHA-256 digest.
 
-Request: multipart upload containing `agentproof.yaml` and the package archive.
+Responses: `201` published, `400` malformed request, `401` authentication failure, `403` role/identity mismatch, `409` immutable version conflict, `413` upload too large, `415` wrong media type, `422` invalid manifest or archive.
 
-Processing:
-1. Enforce request, archive, file-count, and decompressed-size limits at gateway and service.
-2. Parse the manifest using safe YAML and strict schema validation.
-3. Require manifest publisher ID to equal the authenticated publisher ID.
-4. Inspect ZIP paths and metadata without extracting or executing files.
-5. Require embedded manifest to equal the submitted manifest.
-6. Calculate SHA-256 over the complete uploaded artifact.
-7. Insert the immutable `slug + version` record transactionally.
-8. Emit an audit event with publisher, package digest, manifest digest, and result.
+### List and inspect
 
-Responses:
-- `201`: immutable version published.
-- `409`: slug/version already exists.
-- `413`: package exceeds configured limits.
-- `422`: manifest or archive invalid.
-- `401/403`: unauthenticated or publisher not authorized.
+- `GET /v1/marketplace/agents?limit=50` (authenticated; limit 1–100)
+- `GET /v1/marketplace/agents/{slug}/versions/{version}` (authenticated)
 
-### List and inspect versions
-
-- `GET /v1/marketplace/agents?query=&category=&publisher=&limit=&cursor=`
-- `GET /v1/marketplace/agents/{slug}/versions/{version}`
-
-Only published, non-revoked versions are listed publicly. Detail responses
-include the exact manifest, requested permissions, package digest, publisher
-identity, publication time, and security-review state. Do not expose private
-artifact bytes through listing/detail endpoints.
+These return metadata only, never artifact bytes.
 
 ### Download a pinned artifact
 
 `GET /v1/marketplace/agents/{slug}/versions/{version}/artifact`
 
-The caller must be authenticated and authorized for the requested artifact.
-Return the immutable bytes with their SHA-256 digest and safe content headers.
-Never resolve a mutable `latest` alias for an execution request.
+Returns immutable ZIP bytes, `X-AgentProof-SHA256`, attachment disposition, `nosniff`, and private no-store headers. A mutable `latest` alias is not supported.
 
 ### Record installation consent
 
-`POST /v1/tenants/{tenant_id}/installations`
+`POST /v1/marketplace/agents/{slug}/versions/{version}/consent`
 
-The service derives tenant membership and user identity from the authenticated
-session, then records consent for an exact `slug`, `version`, and
-`manifest_digest`. A digest mismatch returns `409` and requires the user to
-review the changed permissions. Consent does not itself execute or activate
-the agent.
+Body: `{"manifest_digest":"<sha256>"}`
 
-### List tenant installations
+The tenant and user are taken from the authenticated identity. Extra body fields are rejected. Consent is pinned to the exact manifest digest; a mismatch returns `409`. Consent does not execute or activate the package.
 
-`GET /v1/tenants/{tenant_id}/installations`
+## Not implemented yet
 
-Returns only installations visible to the authenticated tenant. Every
-installation is pinned to an immutable version and manifest digest.
+- Hosted identity provider / OAuth / SSO integration and tenant membership administration.
+- Search, category/publisher filters, pagination cursors, creator console, and tenant installation listing.
+- Durable audit events, idempotency keys, quotas, malware/dependency scanning, sandbox evaluation, signature/provenance verification, revocation, moderation, and billing.
+- A PostgreSQL registry adapter for multi-host deployment.
 
-## Mandatory controls
-
-- Per-user, per-tenant, and per-publisher rate limits and upload quotas.
-- Request-size enforcement before buffering the upload.
-- Idempotency keys for publish and installation operations.
-- CSRF protection when cookie-based browser sessions are used.
-- Strict content types; no inline rendering of uploaded HTML or SVG.
-- Audit records for publish, download, consent, revoke, and review transitions.
-- Malware/dependency scanning and sandbox evaluation before a package is
-  marked eligible for public discovery.
-- Signed provenance attestations and key rotation for production release.
-- Revocation hides a version from new installs but never rewrites its bytes;
-  existing installations require an explicit tenant-visible update/revoke flow.
-- Search indexes contain sanitized metadata only, never executable package
-  content or secrets.
-
-## Release gates
-
-A hosted Marketplace API is not production-ready until authentication,
-authorization, tenant isolation, quotas, artifact scanning, signature
-verification, durable audit, revocation, and integration tests are implemented.
+The current router is a functional integration prototype, not a production-ready public Marketplace. Production release remains blocked until the controls above and security integration tests are complete.
