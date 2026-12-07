@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agentproof.manifest import AgentManifest
+from agentproof.package import inspect_agent_package
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -112,6 +113,8 @@ class SQLiteAgentRegistry:
         if not isinstance(artifact, bytes) or not artifact:
             raise ValueError("artifact must be non-empty bytes")
 
+        inspection = inspect_agent_package(artifact, expected_manifest=manifest)
+        manifest = inspection.manifest
         artifact_digest = hashlib.sha256(artifact).hexdigest()
         manifest_json = manifest.canonical_json()
         manifest_digest = manifest.content_digest()
