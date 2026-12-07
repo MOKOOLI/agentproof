@@ -83,7 +83,7 @@ def test_resume_cursor_for_approved_navigation_does_not_replay_prior_navigation(
         "policy_revision": "c" * 64,
     }
     events = [
-        {"event_type": "worker.step_started", "payload": {"index": 0}},
+        {"event_type": "worker.step_started", "payload": {"index": 0, "action": "navigate"}},
         {"event_type": "worker.approval_required", "payload": cp},
     ]
 
@@ -111,9 +111,9 @@ def test_resume_cursor_rejects_out_of_order_completed_steps() -> None:
     plan = make_plan()
     cp = checkpoint(plan)
     events = [
-        {"event_type": "worker.step_started", "payload": {"index": 1}},
-        {"event_type": "worker.step_completed", "payload": {"index": 0}},
-        {"event_type": "worker.step_started", "payload": {"index": 0}},
+        {"event_type": "worker.step_started", "payload": {"index": 1, "action": "read_page"}},
+        {"event_type": "worker.step_completed", "payload": {"index": 0, "action": "navigate"}},
+        {"event_type": "worker.step_started", "payload": {"index": 0, "action": "navigate"}},
         {"event_type": "worker.approval_required", "payload": cp},
     ]
     with pytest.raises(PermissionError, match="contiguous, ordered"):
