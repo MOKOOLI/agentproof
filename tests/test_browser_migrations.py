@@ -376,6 +376,12 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             approval_binding,
             current_action,
         )
+        # Resume bootstrap/context reconstruction runs while the run is active;
+        # the approved step's one-time grant is consumed at its later action boundary.
+        running_again = run_store.transition(
+            "tenant-a", run_a.run_id, BrowserRunStatus.RUNNING
+        )
+        assert running_again.status is BrowserRunStatus.RUNNING
         with pytest.raises(PermissionError, match="authorization digest"):
             from dataclasses import replace
             resume_store.consume_execution_grant(
@@ -434,10 +440,6 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 "tenant-a", resumed.attempt_id, retry_claim.job_id,
                 "resume-worker", claimed_job.lease_token,
             )
-        running_again = run_store.transition(
-            "tenant-a", run_a.run_id, BrowserRunStatus.RUNNING
-        )
-        assert running_again.status is BrowserRunStatus.RUNNING
         budgeted = run_store.consume_action_budget("tenant-a", run_a.run_id)
         assert budgeted.actions_used == 1
         run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
