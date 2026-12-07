@@ -89,8 +89,10 @@ events in the same transaction as the decision. The separate
 `PostgresBrowserApprovalResumeStore` atomically consumes an approved record,
 validates its durable checkpoint and request digest, transitions the run to
 `queued`, records a unique resume attempt, and writes a dedicated tenant-scoped
-resume-outbox row. This outbox is not yet dispatched to the browser queue; no
-resume endpoint or worker execution path is enabled. Approval requests now load the
+resume-outbox row. The `PostgresBrowserOutboxDispatcher` now publishes this
+resume outbox to attempt-aware queue jobs in the same transaction that marks
+each row delivered. It carries only tenant/run/attempt references and never
+executes browser work. No resume API endpoint or trusted resume worker is enabled. Approval requests now load the
 latest worker checkpoint inside the tenant transaction and bind the exact plan,
 manifest, and policy-revision digests; caller-supplied action/resource values
 must match that checkpoint.
