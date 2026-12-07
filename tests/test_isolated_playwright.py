@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import ModuleType
 
