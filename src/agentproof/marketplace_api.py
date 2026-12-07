@@ -123,13 +123,29 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
 
     @router.get("/agents/{slug}/versions/{version}/artifact")
     async def download_agent(slug: str, version: str, request: Request) -> Any:
-        await identity_for(request)
+        identity = await identity_for(request)
+        item = registry.get(slug, version)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Agent version not found")
+        is_publisher = (
+            "publisher" in identity.roles
+            and identity.publisher_id == item.publisher_id
+        )
+        has_consent = bool(
+            identity.tenant_id
+            and registry.has_installation_consent(
+                identity.tenant_id, slug, version, item.manifest_digest
+            )
+        )
+        if not (is_publisher or has_consent):
+            raise HTTPException(
+                status_code=403,
+                detail="Publisher ownership or tenant installation consent is required",
+            )
         try:
             artifact = registry.download_artifact(slug, version)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Agent version not found") from exc
-        item = registry.get(slug, version)
-        assert item is not None
         return Response(
             content=artifact,
             media_type="application/zip",
