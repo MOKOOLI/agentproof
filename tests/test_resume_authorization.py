@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from agentproof.approval_gate import ApprovalBinding
@@ -140,7 +142,9 @@ def test_explicit_deny_is_never_overridden_by_approval() -> None:
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.DENY, "browser.read")
+            ),
             approval_binding=make_approval(manifest),
         )
 
@@ -188,7 +192,9 @@ def test_bootstrap_requires_ordinary_allow_and_cannot_reuse_approval() -> None:
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.REQUIRE_APPROVAL, "browser.navigate")
+            ),
         )
 
     with pytest.raises(PermissionError, match="cannot be reused"):
@@ -199,7 +205,9 @@ def test_bootstrap_requires_ordinary_allow_and_cannot_reuse_approval() -> None:
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.ALLOW, "browser.navigate")
+            ),
             approval_binding=make_approval(manifest),
         )
 
@@ -219,7 +227,9 @@ def test_continuation_requires_fresh_allow_and_no_old_approval() -> None:
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.REQUIRE_APPROVAL, "browser.read")
+            ),
         )
 
     engine = make_engine(RuleEffect.ALLOW, "browser.read")
@@ -231,7 +241,7 @@ def test_continuation_requires_fresh_allow_and_no_old_approval() -> None:
         agent_id="read-only-helper",
         principal=Principal("user-a"),
         requester_id="user-a",
-        current_policy_revision=POLICY_REVISION,
+        current_policy_revision=policy_revision_digest(engine.policy),
     )
     assert result.decision.status is DecisionStatus.ALLOW
     assert result.approval is None
@@ -260,7 +270,9 @@ def test_instruction_must_be_part_of_trusted_resume_blueprint() -> None:
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.ALLOW, "browser.navigate")
+            ),
         )
 
 
@@ -281,7 +293,9 @@ def test_manifest_ceiling_rejects_resource_even_when_tenant_policy_allows() -> N
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.ALLOW, "*", "*")
+            ),
         )
 
 
@@ -302,7 +316,9 @@ def test_navigation_url_must_match_instruction_resource() -> None:
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.ALLOW, "browser.navigate")
+            ),
         )
 
 
@@ -324,7 +340,7 @@ def test_resume_gate_binds_runtime_agent_and_principal_to_pinned_identity() -> N
             agent_id="different-agent",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(engine.policy),
         )
     with pytest.raises(PermissionError, match="original run requester"):
         authorize_resume_instruction(
@@ -334,9 +350,8 @@ def test_resume_gate_binds_runtime_agent_and_principal_to_pinned_identity() -> N
             agent_id="read-only-helper",
             principal=Principal("attacker"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(engine.policy),
         )
-
 
 
 def test_approval_attempt_must_match_the_resume_attempt() -> None:
@@ -347,12 +362,7 @@ def test_approval_attempt_must_match_the_resume_attempt() -> None:
         resource="example.com",
     )
     manifest = make_manifest()
-    wrong_attempt = ApprovalBinding(
-        **{
-            **make_approval(manifest).__dict__,
-            "attempt_id": "different-attempt",
-        }
-    )
+    wrong_attempt = replace(make_approval(manifest), attempt_id="different-attempt")
     engine = make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read")
 
     with pytest.raises(PermissionError, match="attempt"):
