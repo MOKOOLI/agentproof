@@ -6,7 +6,6 @@ The API deliberately accepts an injected identity resolver. It has no insecure
 from __future__ import annotations
 
 import inspect
-import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from typing import Any
