@@ -1214,8 +1214,10 @@ class PostgresBrowserApprovalResumeStore:
                     raise KeyError("browser run not found")
                 current = BrowserRunStatus(run[0])
                 cancel_requested = bool(run[1])
-                if current is not BrowserRunStatus.RUNNING:
-                    raise ValueError("only a running browser run can finish a resume attempt")
+                if current not in {BrowserRunStatus.QUEUED, BrowserRunStatus.RUNNING}:
+                    raise ValueError("only a queued or running browser run can finish a resume attempt")
+                if target is BrowserRunStatus.SUCCEEDED and current is not BrowserRunStatus.RUNNING:
+                    raise ValueError("a resume attempt cannot succeed before execution starts")
                 if cancel_requested and target is not BrowserRunStatus.CANCELLED:
                     raise RuntimeError("run cancellation has been requested")
                 if target is BrowserRunStatus.CANCELLED and not cancel_requested:
@@ -1238,7 +1240,7 @@ class PostgresBrowserApprovalResumeStore:
                     f"""
                     UPDATE {self.run_store.runs_table}
                     SET status = %s, error = %s, updated_at = %s
-                    WHERE tenant_id = %s AND run_id = %s AND status = 'running'
+                    WHERE tenant_id = %s AND run_id = %s AND status = %s
                     """,
                     (
                         target.value,
@@ -1246,6 +1248,7 @@ class PostgresBrowserApprovalResumeStore:
                         now,
                         tenant_id,
                         run_id,
+                        current.value,
                     ),
                 )
                 if int(cursor.rowcount) != 1:
