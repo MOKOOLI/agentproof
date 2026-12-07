@@ -222,7 +222,7 @@ def test_runtime_records_redacted_events_and_consumes_durable_action_budget(tmp_
 
     store = SQLiteBrowserRunStore(tmp_path / "runtime-runs.sqlite")
     run = store.create_run(
-        "tenant-a", "user-1", "web-research", "1.0.0", max_actions=2
+        "tenant-a", "user-1", "web-research", "1.0.0", max_actions=2, max_page_chars=40
     )
     store.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
     page = FakePage()
@@ -253,7 +253,8 @@ def test_runtime_records_redacted_events_and_consumes_durable_action_budget(tmp_
     assert stored.actions_used == 2
     assert any(event.event_type == "browser.navigation_completed" for event in events)
     read_event = next(event for event in events if event.event_type == "browser.page_read")
-    assert read_event.payload["characters_returned"] == 80
+    assert read_event.payload["characters_returned"] == 40
+    assert len(reading.output["text"]) == 40
     assert "private/path" not in read_event.payload_json
     assert "visible page text" not in read_event.payload_json
 
