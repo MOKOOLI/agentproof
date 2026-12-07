@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -60,11 +61,7 @@ class _Runs:
 
     def transition(self, tenant_id, run_id, target, *, error=None):
         self.transitions.append(target)
-        self.run = self.run.__class__(**{
-            **{name: getattr(self.run, name) for name in self.run.__dataclass_fields__},
-            "status": target,
-            "error": error,
-        })
+        self.run = replace(self.run, status=target, error=error)
         return self.run
 
 
@@ -127,10 +124,7 @@ class _State:
             "failed": BrowserRunStatus.FAILED,
             "cancelled": BrowserRunStatus.CANCELLED,
         }[kwargs["outcome"]]
-        self.run_store.run = self.run_store.run.__class__(**{
-            **{name: getattr(self.run_store.run, name) for name in self.run_store.run.__dataclass_fields__},
-            "status": target,
-        })
+        self.run_store.run = replace(self.run_store.run, status=target)
         return self.run_store.run
 
 
