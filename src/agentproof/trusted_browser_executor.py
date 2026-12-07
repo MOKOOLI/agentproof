@@ -68,6 +68,10 @@ class TrustedBrowserExecutor:
         self.runtime_context_factory = runtime_context_factory
 
     async def __call__(self, job: BrowserJob) -> None:
+        # Resume jobs carry a distinct approval-attempt identity and must never
+        # fall through the normal executor, which starts plans at step zero.
+        if job.job_kind != "run" or job.attempt_id is not None:
+            raise ValueError("resume jobs require the dedicated resume-aware executor")
         run = self.run_store.get_run(job.tenant_id, job.run_id)
         if run is None:
             raise LookupError("browser run not found")
