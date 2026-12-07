@@ -376,6 +376,14 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             approval_binding,
             current_action,
         )
+        with pytest.raises(PermissionError, match="authorization digest"):
+            from dataclasses import replace
+            resume_store.consume_execution_grant(
+                replace(authorization, approval_digest="f" * 64),
+                job_id=retry_claim.job_id,
+                worker_id="resume-worker-retry",
+                lease_token=retry_claim.lease_token,
+            )
         consumed_grant = resume_store.consume_execution_grant(
             authorization,
             job_id=retry_claim.job_id,
