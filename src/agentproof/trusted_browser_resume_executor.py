@@ -271,6 +271,9 @@ class TrustedBrowserResumeExecutor:
                         expected_lease_owner=self.worker_id,
                         expected_lease_token=token,
                         execution_grant=grant,
+                        lease_guard=lambda: self.resume_store.assert_active_lease(
+                            tenant_id, attempt_id, job.job_id, self.worker_id, token
+                        ),
                     )
 
                 self.resume_store.assert_active_lease(
