@@ -25,6 +25,7 @@ from agentproof.distributed_worker import LeasedBrowserWorker, WorkerOutcome
 from agentproof.trusted_browser_executor import TrustedBrowserExecutor
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+from agentproof.postgres_browser_plans import BrowserPlan, PostgresBrowserPlanStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
@@ -52,6 +53,8 @@ __all__ = [
     "PostgresBrowserJobQueue",
     "PostgresBrowserOutboxDispatcher",
     "PostgresBrowserRunStore",
+    "BrowserPlan",
+    "PostgresBrowserPlanStore",
     "PostgresBrowserApprovalStore",
     "SQLiteBrowserApprovalStore",
     "BrowserStep",
