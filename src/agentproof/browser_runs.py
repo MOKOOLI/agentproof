@@ -299,6 +299,56 @@ class SQLiteBrowserRunStore:
             ).fetchone()
         return self._run_from_row(row) if row else None
 
+    def list_runs(
+        self,
+        tenant_id: str,
+        *,
+        created_by: str | None = None,
+        limit: int = 50,
+        before: tuple[str, str] | None = None,
+    ) -> tuple[BrowserRun, ...]:
+        """List tenant runs with optional creator scope and stable keyset pagination."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id must be a non-empty string")
+        if created_by is not None and (
+            not isinstance(created_by, str) or not created_by.strip()
+        ):
+            raise ValueError("created_by must be a non-empty string when supplied")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be an integer between 1 and 200")
+        if before is not None:
+            if (
+                not isinstance(before, tuple)
+                or len(before) != 2
+                or any(not isinstance(value, str) or not value.strip() for value in before)
+            ):
+                raise ValueError("before must contain a timestamp and run ID")
+        clauses = ["tenant_id = ?"]
+        parameters: list[Any] = [tenant_id]
+        if created_by is not None:
+            clauses.append("created_by = ?")
+            parameters.append(created_by)
+        if before is not None:
+            clauses.append("(created_at < ? OR (created_at = ? AND run_id < ?))")
+            parameters.extend((before[0], before[0], before[1]))
+        where = " AND ".join(clauses)
+        parameters.append(limit)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                f"""
+                SELECT run_id, tenant_id, created_by, agent_slug, agent_version,
+                       status, created_at, updated_at, max_actions,
+                       max_duration_seconds, max_page_chars, actions_used,
+                       cancel_requested, error
+                FROM agentproof_browser_runs
+                WHERE {where}
+                ORDER BY created_at DESC, run_id DESC
+                LIMIT ?
+                """,
+                parameters,
+            ).fetchall()
+        return tuple(self._run_from_row(row) for row in rows)
+
     def transition(
         self,
         tenant_id: str,
