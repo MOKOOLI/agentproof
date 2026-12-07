@@ -57,6 +57,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Tenant-scoped transactional outbox dispatcher that atomically inserts queue references and marks outbox events delivered
 - [x] Browser API router supports explicit PostgreSQL run/approval store injection (Marketplace registry remains SQLite)
 - [x] Trusted executor composition boundary: authoritative tenant/run lookup, immutable pinned manifest digest, exact-version tenant consent, server-controlled plan loading, runtime identity binding (injected runtime isolation factory remains deployment-specific)
+- [x] Manifest-bound browser policy ceiling: tenant policy can restrict but never expand the exact actions and hostnames declared by the pinned manifest; explicit tenant DENY remains authoritative
 - [x] Durable PostgreSQL browser plan store with immutable plan digest, tenant RLS, run-creator binding, and exact manifest-digest verification in trusted executor
 - [ ] Production executor adapter that composes PostgreSQL run/approval stores, policy reauthorization, and approval resume
 - [x] Ephemeral per-run Playwright process/context factory with no persistent profile or cross-run storage reuse (runtime policy builder remains injected)
