@@ -1,6 +1,8 @@
 """Single-process browser worker orchestration for the local prototype."""
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Protocol, Literal
 from urllib.parse import urlparse
@@ -127,12 +129,22 @@ class BrowserWorker:
                     resource = urlparse(current_url or "").hostname
                     if not resource:
                         raise RuntimeError("approval checkpoint has no canonical browser resource")
+                    policy_rules = [
+                        {
+                            "id": rule.id, "effect": rule.effect.value,
+                            "action": rule.action, "resource": rule.resource,
+                            "agents": list(rule.agents), "principals": list(rule.principals),
+                            "roles": list(rule.roles), "description": rule.description,
+                        }
+                        for rule in self.runtime.engine.policy.rules
+                    ]
+                    policy_revision = hashlib.sha256(
+                        json.dumps(policy_rules, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    ).hexdigest()
                     checkpoint: dict[str, object] = {
-                        "index": index,
-                        "action": step.action,
-                        "resource": resource,
-                        "plan_digest": plan_digest,
-                        "manifest_digest": manifest_digest,
+                        "index": index, "action": step.action, "resource": resource,
+                        "plan_digest": plan_digest, "manifest_digest": manifest_digest,
+                        "policy_revision": policy_revision,
                     }
                     return self.run_store.pause_for_approval(
                         self.tenant_id, self.run_id, checkpoint
