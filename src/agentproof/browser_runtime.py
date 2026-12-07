@@ -389,7 +389,7 @@ class PolicyGatedBrowserRuntime:
             or current.run_id != self.run_id
             or current.created_by != self.principal.id
         ):
-            raise PermissionError("resume runtime identity does not match the authoritative browser run")
+            raise PermissionError("resume runtime run creator or identity does not match the authoritative browser run")
         if current.status.value != "running" or current.cancel_requested:
             raise RuntimeError("browser run is not active or cancellation was requested")
         if not self._guard_installed:
