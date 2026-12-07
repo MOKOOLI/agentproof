@@ -8,7 +8,6 @@ the uploaded manifest alone.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import sqlite3
 from contextlib import closing
