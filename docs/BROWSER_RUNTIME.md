@@ -9,7 +9,7 @@
 - `start()` installs a request interception guard before controlled navigation.
 - `navigate(url)` accepts HTTPS only, exact allowlisted hostnames, and ports 443/default only.
 - `read_page()` separately authorizes visible body-text extraction.
-- Every navigation and read produces an AgentProof policy decision and audit entry.
+- Every navigation and read produces an AgentProof policy decision and audit entry.\n- Optionally connect a tenant-scoped run store; allowed actions atomically consume run budget and policy/navigation/read summaries are appended as durable events. Event payloads omit page text and URL query strings.
 - Only an explicit `ALLOW` executes. `DENY` and `REQUIRE_APPROVAL` are fail-closed.
 - The outbound guard blocks redirects, subresources, and other requests whose scheme/hostname is outside the exact allowlist.
 - Read output is bounded; cookies, local storage, page scripts, arbitrary JavaScript, form submission, clicks, messages, and account changes are not exposed.
