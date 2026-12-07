@@ -232,14 +232,24 @@ def test_browser_approval_api_requires_tenant_admin_and_persists_decision(browse
     ).json()
     run_id = created["run_id"]
     run_store.transition("tenant-a", run_id, BrowserRunStatus.RUNNING)
-    run_store.transition("tenant-a", run_id, BrowserRunStatus.AWAITING_APPROVAL)
+    run_store.pause_for_approval(
+        "tenant-a", run_id,
+        {
+            "index": 0,
+            "action": "browser.navigate",
+            "resource": "docs.example.com",
+            "plan_digest": "a" * 64,
+            "manifest_digest": "b" * 64,
+            "policy_revision": "c" * 64,
+        },
+    )
 
     requested = client.post(
         f"/v1/browser/runs/{run_id}/approvals",
         json={
             "step_index": 0,
             "action": "browser.navigate",
-            "resource": "https://docs.example.com/",
+            "resource": "docs.example.com",
         },
     )
     assert requested.status_code == 201
