@@ -440,6 +440,25 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 "tenant-a", resumed.attempt_id, retry_claim.job_id,
                 "resume-worker", claimed_job.lease_token,
             )
+        with pytest.raises(PermissionError, match="queue lease identity"):
+            resume_store.finish_attempt(
+                "tenant-a",
+                resumed.attempt_id,
+                job_id=retry_claim.job_id,
+                worker_id="stale-worker",
+                lease_token="stale-token",
+                outcome="succeeded",
+            )
+        assert resume_store.get("tenant-a", resumed.attempt_id).status == "claimed"
+        with pytest.raises(ValueError, match="durable cancellation request"):
+            resume_store.finish_attempt(
+                "tenant-a",
+                resumed.attempt_id,
+                job_id=retry_claim.job_id,
+                worker_id="resume-worker-retry",
+                lease_token=retry_claim.lease_token,
+                outcome="cancelled",
+            )
         budgeted = run_store.consume_action_budget("tenant-a", run_a.run_id)
         assert budgeted.actions_used == 1
         run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
