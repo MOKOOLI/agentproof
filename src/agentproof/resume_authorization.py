@@ -27,6 +27,7 @@ class ResumeInstructionAuthorization:
 
     instruction: ResumeInstruction
     decision: Decision
+    policy_revision: str
     approval: ApprovalAuthorization | None = None
 
 
@@ -170,6 +171,7 @@ def authorize_resume_instruction(
         return ResumeInstructionAuthorization(
             instruction=instruction,
             decision=decision,
+            policy_revision=current_policy_revision,
             approval=authorization,
         )
 
@@ -179,4 +181,8 @@ def authorize_resume_instruction(
         raise PermissionError(
             "bootstrap and continuation instructions require a fresh ordinary ALLOW decision"
         )
-    return ResumeInstructionAuthorization(instruction=instruction, decision=decision)
+    return ResumeInstructionAuthorization(
+        instruction=instruction,
+        decision=decision,
+        policy_revision=current_policy_revision,
+    )
