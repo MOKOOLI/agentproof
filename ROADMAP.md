@@ -46,7 +46,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Agent Marketplace: v1 manifests, ZIP package safety inspection, immutable SQLite artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (single-host prototype)
 - [x] Embeddable read-only browser action runtime with per-action AgentProof authorization and exact-host egress guard
 - [x] Optional browser runtime integration with durable tenant-scoped run events, action budgets, and per-run page-text limits
-- [x] In-process typed read-only worker orchestrating run lifecycle, policy decisions, approval pauses, and cooperative cancellation
+- [x] Typed read-only browser executor supports SQLite and PostgreSQL run stores; lifecycle, policy decisions, approval pauses, and cooperative cancellation
 - [x] Authenticated tenant-scoped Browser Run Control API prototype (consent-pinned run creation, state, events, and cancellation)
 - [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets
 - [x] PostgreSQL leased browser job queue with SKIP LOCKED claims, fenced leases, heartbeat, retries, and dead-letter recovery
