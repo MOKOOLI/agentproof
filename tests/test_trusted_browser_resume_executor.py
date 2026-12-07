@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from agentproof.browser_queue import BrowserJob
+from agentproof.browser_runs import BrowserRun, BrowserRunStatus
+from agentproof.browser_worker import BrowserStep
+from agentproof.manifest import AgentManifest
+from agentproof.manifest_policy import ManifestBoundAgentProof
+from agentproof.models import Principal
+from agentproof.policy import Policy, PolicyRule, RuleEffect, policy_revision_digest
+from agentproof.registry import PublishedAgent
+from agentproof.resume_cursor import TrustedResumeCursor, canonical_plan_digest, compute_resume_cursor_digest
+from agentproof.trusted_browser_resume_executor import TrustedBrowserResumeExecutor
+
+
+def _manifest() -> AgentManifest:
+    return AgentManifest.from_dict({
+        "schema_version": 1, "slug": "read-only-helper", "name": "Read only helper",
+        "version": "1.0.0", "description": "test", "publisher_id": "publisher_a",
+        "runtime": "python3.12", "entrypoint": "agent.main:run",
+        "permissions": {"actions": ["browser.navigate", "browser.read"],
+                        "domains": ["example.com"], "data_access": []},
+    })
+
+
+def _run() -> BrowserRun:
+    return BrowserRun(
+        run_id="run-1", tenant_id="tenant-a", created_by="user-a",
+        agent_slug="read-only-helper", agent_version="1.0.0",
+        status=BrowserRunStatus.QUEUED, created_at=datetime.now(UTC).isoformat(),
+        updated_at=datetime.now(UTC).isoformat(), max_actions=10,
+        max_duration_seconds=60, max_page_chars=1000, actions_used=1,
+        cancel_requested=False, error=None,
+    )
+
+
+def _job(kind: str = "resume") -> BrowserJob:
+    return BrowserJob(
+        job_id="job-resume", tenant_id="tenant-a", run_id="run-1",
+        status="leased", attempts=1, max_attempts=3,
+        available_at=datetime.now(UTC), lease_owner="worker-a",
+        lease_token="lease-token", lease_expires_at=datetime.now(UTC),
+        last_error=None, job_kind=kind, attempt_id="attempt-1" if kind == "resume" else None,
+    )
+
+
+class _Runs:
+    def __init__(self) -> None:
+        self.run = _run()
+        self.transitions = []
+
+    def get_run(self, tenant_id, run_id):
+        return self.run
+
+    def transition(self, tenant_id, run_id, target, *, error=None):
+        self.transitions.append(target)
+        self.run = self.run.__class__(**{
+            **{name: getattr(self.run, name) for name in self.run.__dataclass_fields__},
+            "status": target,
+            "error": error,
+        })
+        return self.run
+
+
+class _Registry:
+    def __init__(self, *, consent=True):
+        self.manifest = _manifest()
+        self.published = PublishedAgent(
+            slug=self.manifest.slug, version=self.manifest.version,
+            publisher_id=self.manifest.publisher_id,
+            manifest_json=self.manifest.canonical_json(),
+            manifest_digest=self.manifest.content_digest(),
+            artifact_digest="a" * 64, artifact_size=12,
+            published_at=datetime.now(UTC).isoformat(),
+        )
+        self.consent = consent
+
+    def get(self, slug, version):
+        return self.published
+
+    def has_installation_consent(self, tenant_id, slug, version, manifest_digest):
+        return self.consent
+
+
+class _State:
+    def __init__(self, attempt, cursor):
+        self.attempt = attempt
+        self.cursor = cursor
+        self.claimed = False
+        self.grants = []
+        self.finished = []
+
+    def claim_for_lease(self, tenant_id, attempt_id, job_id, worker_id, lease_token):
+        self.claimed = True
+        return self.attempt
+
+    def assert_active_lease(self, *args):
+        return True
+
+    def load_cursor(self, tenant_id, attempt_id):
+        return self.cursor
+
+    def derive_and_persist_cursor(self, *args, **kwargs):
+        raise AssertionError("existing durable cursor should be loaded")
+
+    def consume_execution_grant(self, authorization, **kwargs):
+        self.grants.append((authorization, kwargs))
+        return SimpleNamespace(
+            tenant_id="tenant-a", attempt_id="attempt-1", run_id="run-1",
+            step_index=0, action="browser.navigate", resource="example.com",
+            approval_digest=authorization.approval_digest,
+            checkpoint_digest="c" * 64, lease_owner="worker-a",
+            lease_token="lease-token", consumed_at=datetime.now(UTC),
+        )
+
+    def finish_attempt(self, tenant_id, attempt_id, **kwargs):
+        self.finished.append(kwargs)
+        target = {
+            "succeeded": BrowserRunStatus.SUCCEEDED,
+            "failed": BrowserRunStatus.FAILED,
+            "cancelled": BrowserRunStatus.CANCELLED,
+        }[kwargs["outcome"]]
+        runs.run = runs.run.__class__(**{
+            **{name: getattr(runs.run, name) for name in runs.run.__dataclass_fields__},
+            "status": target,
+        })
+        return runs.run
+
+
+class _Approvals:
+    def __init__(self, approval):
+        self.approval = approval
+
+    def get(self, tenant_id, approval_id):
+        return self.approval
+
+
+class _Runtime:
+    def __init__(self, manifest, policy, *, fail=False):
+        self.tenant_id = "tenant-a"
+        self.run_id = "run-1"
+        self.engine = ManifestBoundAgentProof(policy, manifest)
+        self.principal = Principal("user-a")
+        self.started = False
+        self.executed = []
+        self.fail = fail
+
+    async def start(self):
+        self.started = True
+
+    async def execute_resume_instruction(self, authorization, **kwargs):
+        self.executed.append((authorization, kwargs))
+        if self.fail:
+            raise RuntimeError("simulated browser failure")
+
+
+def _build(*, consent=True, fail=False):
+    global runs
+    runs = _Runs()
+    manifest = _manifest()
+    steps = (BrowserStep("navigate", "https://example.com"),)
+    plan_digest = canonical_plan_digest(steps)
+    policy = Policy(rules=(PolicyRule(
+        id="approval", effect=RuleEffect.REQUIRE_APPROVAL,
+        action="browser.navigate", resource="example.com",
+    ),))
+    revision = policy_revision_digest(policy)
+    attempt = SimpleNamespace(
+        tenant_id="tenant-a", attempt_id="attempt-1", approval_id="approval-1",
+        run_id="run-1", request_digest="b" * 64, step_index=0,
+        action="browser.navigate", resource="example.com",
+        plan_digest=plan_digest, manifest_digest=manifest.content_digest(),
+        policy_revision=revision, status="claimed", resumed_by="admin-a",
+    )
+    checkpoint = compute_resume_cursor_digest(
+        tenant_id="tenant-a", run_id="run-1", attempt_id="attempt-1",
+        step_index=0, action="browser.navigate", resource="example.com",
+        plan_digest=plan_digest, manifest_digest=manifest.content_digest(),
+        policy_revision=revision,
+    )
+    cursor = TrustedResumeCursor(
+        tenant_id="tenant-a", run_id="run-1", attempt_id="attempt-1",
+        step_index=0, action="browser.navigate", resource="example.com",
+        bootstrap_url=None, plan_digest=plan_digest,
+        manifest_digest=manifest.content_digest(), policy_revision=revision,
+        checkpoint_digest=checkpoint,
+    )
+    approval = SimpleNamespace(
+        approval_id="approval-1", tenant_id="tenant-a", run_id="run-1",
+        requested_by="user-a", decided_by="admin-a", status="approved",
+        step_index=0, action="browser.navigate", resource="example.com",
+        request_digest="b" * 64, plan_digest=plan_digest,
+        manifest_digest=manifest.content_digest(), policy_revision=revision,
+    )
+    plan = SimpleNamespace(
+        tenant_id="tenant-a", run_id="run-1", created_by="user-a",
+        plan_digest=plan_digest, manifest_digest=manifest.content_digest(),
+        steps=steps,
+    )
+    runtime = _Runtime(manifest, policy, fail=fail)
+
+    @asynccontextmanager
+    async def factory(_job, _run, _manifest):
+        yield runtime
+
+    class Plans:
+        def load_plan(self, tenant_id, run_id):
+            return plan
+
+    state = _State(attempt, cursor)
+    executor = TrustedBrowserResumeExecutor(
+        runs, _Registry(consent=consent), Plans(), _Approvals(approval),
+        state, factory, worker_id="worker-a",
+    )
+    return executor, state, runtime, runs
+
+
+def test_resume_executor_rejects_normal_job_before_claiming_attempt():
+    executor, state, _, _ = _build()
+    with pytest.raises(ValueError, match="attempt-bound resume"):
+        asyncio.run(executor(_job("run")))
+    assert not state.claimed
+
+
+def test_resume_executor_runs_approved_instruction_with_one_time_grant():
+    executor, state, runtime, runs = _build()
+    asyncio.run(executor(_job()))
+    assert state.claimed
+    assert runtime.started
+    assert len(runtime.executed) == 1
+    assert len(state.grants) == 1
+    assert state.finished[0]["outcome"] == "succeeded"
+    assert runs.run.status is BrowserRunStatus.SUCCEEDED
+    assert runs.transitions == [BrowserRunStatus.RUNNING]
+
+
+def test_resume_executor_finalizes_preflight_failure_while_run_is_queued():
+    executor, state, runtime, runs = _build(consent=False)
+    with pytest.raises(PermissionError, match="has not consented"):
+        asyncio.run(executor(_job()))
+    assert not runtime.started
+    assert state.finished[0]["outcome"] == "failed"
+    assert runs.run.status is BrowserRunStatus.FAILED
+
+
+def test_resume_executor_fails_run_when_browser_action_fails_after_grant():
+    executor, state, runtime, runs = _build(fail=True)
+    with pytest.raises(RuntimeError, match="simulated browser failure"):
+        asyncio.run(executor(_job()))
+    assert len(state.grants) == 1
+    assert state.finished[0]["outcome"] == "failed"
+    assert runs.run.status is BrowserRunStatus.FAILED
