@@ -58,6 +58,6 @@ Resume starts in a new isolated browser process and context. It does not restore
 
 ## Current implementation boundary
 
-Currently implemented: tenant-scoped approval records, immutable one-time decisions, requester/approver separation, audit events, an atomic durable pause checkpoint containing the step index/action/canonical hostname/plan/manifest/policy revision, and approval request digests bound to those exact checkpoint values. SQLite upgrades existing approval tables in place; PostgreSQL uses migration `0004_browser_approval_binding.sql`. Legacy approval rows without checkpoint bindings remain readable but are not resume-eligible.
+Currently implemented: tenant-scoped approval records, immutable one-time decisions, requester/approver separation, audit events, an atomic durable pause checkpoint containing the step index/action/canonical hostname/plan/manifest/policy revision, and approval request digests bound to tenant, requester, run, and those exact checkpoint values. SQLite upgrades existing approval tables in place; PostgreSQL uses migration `0004_browser_approval_binding.sql`. Legacy approval rows without checkpoint bindings remain readable but are not resume-eligible.
 
 Not yet implemented: atomic approval consumption plus resume outbox, resume queue scheduling, one-time execution evidence, and executor revalidation. Do not expose a resume endpoint or automatically requeue approved runs until all of these are implemented and integration-tested.
