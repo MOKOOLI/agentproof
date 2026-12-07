@@ -68,7 +68,8 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Bind approval records to tenant, requester, run, exact checkpoint step/action/resource, plan digest, manifest digest, and deterministic policy snapshot revision (SQLite schema upgrade + PostgreSQL migration 0004)
 - [x] Atomically consume an approved PostgreSQL record once, revalidate its checkpoint digest, transition the run to queued, and write a unique resume-attempt + tenant-scoped resume-outbox record (migration 0005)
 - [x] Add attempt-aware queue identity: one normal run job per tenant/run plus distinct idempotent resume jobs per tenant/resume-attempt (migration 0006)
-- [ ] Dispatch resume outbox to attempt-aware queue jobs; preserve step cursor and fence duplicate/stale resume workers
+- [x] Dispatch normal and approval-resume outbox rows atomically to distinct attempt-aware queue jobs (migration 0006; resume dispatch keyed by tenant + attempt ID)
+- [ ] Preserve the approved step cursor in a trusted resume executor and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
 - [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
