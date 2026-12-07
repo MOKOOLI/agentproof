@@ -58,7 +58,7 @@ Queued runs are marked cancelled immediately. Running or approval-paused runs re
 
 `POST /v1/browser/runs/{run_id}/approvals`
 
-Creates (or returns the existing idempotent record for) an approval request while the run is `awaiting_approval`. The run creator supplies exactly `step_index`, `action`, and `resource`. The store binds these fields and the run ID into a SHA-256 request digest.
+Creates (or returns the existing idempotent record for) an approval request while the run is `awaiting_approval`. The run creator supplies exactly `step_index`, `action`, and `resource`; the store compares them with the latest durable worker checkpoint rather than trusting client-supplied values. The checkpoint must contain valid plan, manifest, and policy-revision SHA-256 digests. The approval digest binds all of these fields, and the approval record stores the three immutable digests.
 
 `GET /v1/browser/runs/{run_id}/approvals`
 
@@ -66,7 +66,7 @@ Lists approval records scoped to the authenticated tenant and run.
 
 `POST /v1/browser/approvals/{approval_id}/decision`
 
-Only principals with the trusted `tenant_admin` or `admin` role may decide. The request must include `decision` (`approved` or `denied`) and the exact `request_digest`; `reason` is optional. The requester cannot approve their own action. A decision is immutable and appended to the run's ordered audit events.
+Only principals with the trusted `tenant_admin` or `admin` role may decide. The request must include `decision` (`approved` or `denied`) and the exact `request_digest`; `reason` is optional. The requester cannot approve their own action. A decision is immutable and appended to the run's ordered audit events. Existing legacy approval records without the three checkpoint bindings remain readable but are not eligible for any future resume operation.
 
 **Important:** approval is durable evidence, not an execution bypass. An approved record does not resume a worker, change the policy engine's decision, or execute the requested action. A future worker-resume protocol must re-check the exact action/resource digest, cancellation state, run budgets, current policy, and approval expiry before execution. No side-effecting browser action is enabled by this prototype.
 
