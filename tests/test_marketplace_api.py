@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import AsyncIterator
 
 import pytest
 from fastapi import FastAPI
@@ -195,7 +196,7 @@ def test_upload_streaming_stops_at_size_limit_without_buffering_remaining_chunks
         def __init__(self) -> None:
             self.yielded = 0
 
-        async def stream(self):
+        async def stream(self) -> AsyncIterator[bytes]:
             for chunk in (b"1234", b"5678", b"remaining"):
                 self.yielded += 1
                 yield chunk
