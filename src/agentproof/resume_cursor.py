@@ -58,6 +58,11 @@ def _hostname(url: str) -> str:
     return parsed.hostname.lower()
 
 
+def canonical_resource(url: str) -> str:
+    """Return the canonical hostname for a credential-free HTTPS resource."""
+    return _hostname(url)
+
+
 def canonical_plan_digest(steps: tuple[BrowserStep, ...]) -> str:
     """Recompute the same canonical digest used by the immutable plan store."""
     if not isinstance(steps, tuple) or not 1 <= len(steps) <= 100:
