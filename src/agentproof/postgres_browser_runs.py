@@ -268,6 +268,8 @@ class PostgresBrowserRunStore:
                 before_time = datetime.fromisoformat(before[0])
             except ValueError as exc:
                 raise ValueError("before timestamp must be ISO 8601") from exc
+            if before_time.tzinfo is None or before_time.utcoffset() is None:
+                raise ValueError("before timestamp must include a timezone")
             clauses.append("(created_at < %s OR (created_at = %s AND run_id < %s))")
             params.extend((before_time, before_time, before[1]))
         params.append(limit)
