@@ -34,6 +34,9 @@ class BrowserApproval:
     decided_at: str | None
     decided_by: str | None
     reason: str | None
+    plan_digest: str | None = None
+    manifest_digest: str | None = None
+    policy_revision: str | None = None
 
 
 class SQLiteBrowserApprovalStore:
@@ -61,20 +64,38 @@ class SQLiteBrowserApprovalStore:
                     decided_at TEXT,
                     decided_by TEXT,
                     reason TEXT,
+                    plan_digest TEXT,
+                    manifest_digest TEXT,
+                    policy_revision TEXT,
                     FOREIGN KEY (run_id) REFERENCES agentproof_browser_runs(run_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_agentproof_approval_run
                     ON agentproof_browser_approvals(tenant_id, run_id, created_at);
                 """
             )
+            columns = {
+                row[1] for row in connection.execute(
+                    "PRAGMA table_info(agentproof_browser_approvals)"
+                ).fetchall()
+            }
+            for column in ("plan_digest", "manifest_digest", "policy_revision"):
+                if column not in columns:
+                    connection.execute(
+                        f"ALTER TABLE agentproof_browser_approvals ADD COLUMN {column} TEXT"
+                    )
 
     def _connect(self) -> sqlite3.Connection:
         return self.run_store._connect()
 
     @staticmethod
-    def _digest(run_id: str, step_index: int, action: str, resource: str) -> str:
+    def _digest(
+        run_id: str, step_index: int, action: str, resource: str,
+        plan_digest: str, manifest_digest: str, policy_revision: str,
+    ) -> str:
         value = json.dumps(
-            {"run_id": run_id, "step_index": step_index, "action": action, "resource": resource},
+            {"run_id": run_id, "step_index": step_index, "action": action,
+             "resource": resource, "plan_digest": plan_digest,
+             "manifest_digest": manifest_digest, "policy_revision": policy_revision},
             sort_keys=True,
             separators=(",", ":"),
         )
@@ -82,7 +103,7 @@ class SQLiteBrowserApprovalStore:
 
     @staticmethod
     def _from_row(row: tuple[object, ...]) -> BrowserApproval:
-        if len(row) != 13:
+        if len(row) != 16:
             raise ValueError("stored browser approval row has an invalid shape")
         if not isinstance(row[4], int):
             raise ValueError("stored browser approval step index is invalid")
@@ -107,6 +128,9 @@ class SQLiteBrowserApprovalStore:
             decided_at=cast(str | None, row[10]),
             decided_by=cast(str | None, row[11]),
             reason=cast(str | None, row[12]),
+            plan_digest=cast(str | None, row[13]),
+            manifest_digest=cast(str | None, row[14]),
+            policy_revision=cast(str | None, row[15]),
         )
 
     def request(
@@ -120,7 +144,6 @@ class SQLiteBrowserApprovalStore:
                 raise ValueError(f"{name} must be a non-empty string")
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("step_index must be a non-negative integer")
-        digest = self._digest(run_id, step_index, action, resource)
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             run_row = connection.execute(
@@ -140,10 +163,41 @@ class SQLiteBrowserApprovalStore:
             ):
                 connection.rollback()
                 raise ValueError("browser run must be awaiting approval and not cancelled")
+            checkpoint_row = connection.execute(
+                """SELECT payload_json FROM agentproof_browser_run_events
+                   WHERE tenant_id = ? AND run_id = ?
+                     AND event_type = 'worker.approval_required'
+                   ORDER BY sequence DESC LIMIT 1""",
+                (tenant_id, run_id),
+            ).fetchone()
+            if checkpoint_row is None:
+                connection.rollback()
+                raise ValueError("durable browser approval checkpoint is missing")
+            checkpoint = json.loads(checkpoint_row[0])
+            if checkpoint.get("index") != step_index or checkpoint.get("action") != action or checkpoint.get("resource") != resource:
+                connection.rollback()
+                raise ValueError("approval request does not match the durable browser checkpoint")
+            bindings = {
+                "plan_digest": checkpoint.get("plan_digest"),
+                "manifest_digest": checkpoint.get("manifest_digest"),
+                "policy_revision": checkpoint.get("policy_revision"),
+            }
+            for field, value in bindings.items():
+                if not isinstance(value, str) or len(value) != 64 or any(
+                    char not in "0123456789abcdef" for char in value
+                ):
+                    connection.rollback()
+                    raise ValueError(f"checkpoint {field} is missing or malformed")
+            digest = self._digest(
+                run_id, step_index, action, resource,
+                bindings["plan_digest"], bindings["manifest_digest"],
+                bindings["policy_revision"],
+            )
             existing = connection.execute(
                 """SELECT approval_id, tenant_id, run_id, requested_by, step_index,
                           action, resource, request_digest, status, created_at,
-                          decided_at, decided_by, reason
+                          decided_at, decided_by, reason, plan_digest,
+                          manifest_digest, policy_revision
                    FROM agentproof_browser_approvals
                    WHERE tenant_id = ? AND run_id = ? AND request_digest = ?
                    ORDER BY created_at DESC LIMIT 1""",
@@ -157,10 +211,12 @@ class SQLiteBrowserApprovalStore:
             connection.execute(
                 """INSERT INTO agentproof_browser_approvals
                    (approval_id, tenant_id, run_id, requested_by, step_index, action,
-                    resource, request_digest, status, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                    resource, request_digest, status, created_at, plan_digest,
+                    manifest_digest, policy_revision)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
                 (approval_id, tenant_id, run_id, requested_by, step_index,
-                 action, resource, digest, created_at),
+                 action, resource, digest, created_at, bindings["plan_digest"],
+                 bindings["manifest_digest"], bindings["policy_revision"]),
             )
             self.run_store._append_event(
                 connection, tenant_id, run_id, "approval.requested",
@@ -178,7 +234,8 @@ class SQLiteBrowserApprovalStore:
             row = connection.execute(
                 """SELECT approval_id, tenant_id, run_id, requested_by, step_index,
                           action, resource, request_digest, status, created_at,
-                          decided_at, decided_by, reason
+                          decided_at, decided_by, reason, plan_digest,
+                          manifest_digest, policy_revision
                    FROM agentproof_browser_approvals
                    WHERE tenant_id = ? AND approval_id = ?""",
                 (tenant_id, approval_id),
@@ -192,7 +249,8 @@ class SQLiteBrowserApprovalStore:
             rows = connection.execute(
                 """SELECT approval_id, tenant_id, run_id, requested_by, step_index,
                           action, resource, request_digest, status, created_at,
-                          decided_at, decided_by, reason
+                          decided_at, decided_by, reason, plan_digest,
+                          manifest_digest, policy_revision
                    FROM agentproof_browser_approvals
                    WHERE tenant_id = ? AND run_id = ? ORDER BY created_at, approval_id""",
                 (tenant_id, run_id),
@@ -217,7 +275,8 @@ class SQLiteBrowserApprovalStore:
             row = connection.execute(
                 """SELECT approval_id, tenant_id, run_id, requested_by, step_index,
                           action, resource, request_digest, status, created_at,
-                          decided_at, decided_by, reason
+                          decided_at, decided_by, reason, plan_digest,
+                          manifest_digest, policy_revision
                    FROM agentproof_browser_approvals
                    WHERE tenant_id = ? AND approval_id = ?""",
                 (tenant_id, approval_id),
