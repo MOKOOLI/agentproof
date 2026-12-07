@@ -1,8 +1,8 @@
 """Atomic one-time consumption of approved browser checkpoints.
 
 This store creates durable resume attempts and a transactional outbox entry.
-It deliberately does not dispatch jobs or execute browser actions; those remain
-disabled until queue fencing and executor revalidation are implemented.
+It deliberately does not execute browser actions; resume execution remains
+disabled until the dedicated executor revalidates every trusted boundary.
 """
 from __future__ import annotations
 
@@ -354,7 +354,9 @@ class PostgresBrowserApprovalResumeStore:
                     raise PermissionError("resume attempt is bound to a different run")
                 if status not in {"queued", "claimed"}:
                     raise ValueError("browser resume attempt is not claimable")
-                if status == "claimed" and previous_expiry is not None:
+                if status == "claimed":
+                    if previous_expiry is None:
+                        raise ValueError("claimed browser resume attempt has no lease expiry")
                     cursor.execute("SELECT %s <= NOW()", (previous_expiry,))
                     if not bool(cursor.fetchone()[0]):
                         raise PermissionError("browser resume attempt is already leased")
