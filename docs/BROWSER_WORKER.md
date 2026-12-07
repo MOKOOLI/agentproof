@@ -19,7 +19,7 @@ The first step must navigate. Plans are limited to 100 steps. Clicks, form submi
 3. Before each browser action, the runtime evaluates AgentProof policy and atomically consumes the run action budget only for an allowed action.
 4. Policy decisions, action-budget consumption, navigation summaries, and bounded read summaries are recorded as tenant-scoped events. Page text and URL query strings are not persisted.
 5. A deny transitions the run to failed. A require-approval decision pauses it in `awaiting_approval`; no browser action executes.
-6. The pause and its `worker.approval_required` checkpoint event commit atomically. In the trusted executor path, the checkpoint records the step index, action, canonical hostname, immutable plan digest, and pinned manifest digest.
+6. The pause and its `worker.approval_required` checkpoint event commit atomically. In the trusted executor path, the checkpoint records the step index, action, canonical hostname, immutable plan digest, pinned manifest digest, and deterministic SHA-256 policy snapshot revision.
 7. Cancellation is checked between steps and before each action budget is consumed.
 8. Successful completion transitions the run to succeeded.
 
