@@ -369,6 +369,8 @@ async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
 
     await runtime.start()
     with pytest.raises(RuntimeError, match="cancellation"):
-        await runtime.execute_resume_instruction(authorization)
+        await runtime.execute_resume_instruction(
+            authorization, expected_lease_owner="worker-a"
+        )
 
     assert store.actions_used == 0
