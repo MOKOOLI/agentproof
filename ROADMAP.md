@@ -64,7 +64,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
 - [x] Atomic durable browser pause checkpoint: exact step index, action, canonical hostname, plan digest, and manifest digest committed with the awaiting-approval transition
 - [x] Fail-closed approval-resume design contract documenting exact plan/manifest/policy binding, one-time consumption, transactional outbox, lease fencing, and mandatory revalidation (resume implementation remains unchecked)
-- [x] Bind approval records to the exact durable pause checkpoint: step/action/resource, plan digest, manifest digest, deterministic policy snapshot revision (SQLite schema upgrade + PostgreSQL migration 0004)
+- [x] Bind approval records to tenant, requester, run, exact checkpoint step/action/resource, plan digest, manifest digest, and deterministic policy snapshot revision (SQLite schema upgrade + PostgreSQL migration 0004)
 - [ ] Atomically consume an approved record once and transition the run with a resume outbox event
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
