@@ -28,6 +28,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(f'SET search_path TO "{schema}"')
                 cursor.execute(migration_sql)
                 cursor.execute(migration_sql)
+                connection.commit()
                 cursor.execute(
                     """
                     INSERT INTO agentproof_browser_runs (
