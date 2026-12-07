@@ -388,7 +388,8 @@ class SQLiteBrowserRunStore:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 """
-                SELECT status, cancel_requested, actions_used, max_actions
+                SELECT status, cancel_requested, actions_used, max_actions,
+                       created_at, max_duration_seconds
                 FROM agentproof_browser_runs
                 WHERE tenant_id = ? AND run_id = ?
                 """,
@@ -407,6 +408,11 @@ class SQLiteBrowserRunStore:
             if row[2] >= row[3]:
                 connection.rollback()
                 raise RuntimeError("browser run action budget exhausted")
+            created_at = datetime.fromisoformat(row[4])
+            elapsed = (datetime.now(UTC) - created_at).total_seconds()
+            if elapsed > row[5]:
+                connection.rollback()
+                raise RuntimeError("browser run duration budget exhausted")
             used = int(row[2]) + 1
             now = self._now()
             connection.execute(
