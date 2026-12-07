@@ -232,6 +232,7 @@ def test_runtime_records_redacted_events_and_consumes_durable_action_budget(tmp_
         agent_id="research-agent",
         principal=Principal("user-1"),
         allowed_domains=("www.example.com",),
+        max_text_chars=80,
         run_store=store,
         tenant_id="tenant-a",
         run_id=run.run_id,
