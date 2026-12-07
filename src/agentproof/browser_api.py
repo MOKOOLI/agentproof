@@ -111,7 +111,7 @@ def create_browser_router(
 
     @router.get("/runs/{run_id}")
     async def get_run(run_id: str, request: Request) -> dict[str, Any]:
-        identity = await resolve_identity(request)
+        _, tenant_id = await resolve_identity(request)
         run = run_store.get_run(tenant_id, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Browser run not found")
@@ -124,8 +124,8 @@ def create_browser_router(
         after_sequence: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
-        identity = await resolve_identity(request)
-        if run_store.get_run(identity.tenant_id, run_id) is None:
+        _, tenant_id = await resolve_identity(request)
+        if run_store.get_run(tenant_id, run_id) is None:
             raise HTTPException(status_code=404, detail="Browser run not found")
         try:
             events = run_store.list_events(
@@ -140,7 +140,7 @@ def create_browser_router(
 
     @router.post("/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
-        identity = await resolve_identity(request)
+        _, tenant_id = await resolve_identity(request)
         try:
             run = run_store.request_cancel(tenant_id, run_id)
         except KeyError as exc:
