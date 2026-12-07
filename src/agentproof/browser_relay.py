@@ -102,6 +102,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: Any) -> AsyncIterator[None]:
+        startup_decision = _authorize_local_browser_action(
+            engine,
+            local_principal,
+            "browser.navigate",
+            "https://www.linkedin.com/",
+        )
+        if not startup_decision.allowed:
+            raise RuntimeError("AgentProof policy denied initial LinkedIn navigation")
         playwright = await async_playwright().start()
         path = profile_dir.expanduser().resolve()
         path.mkdir(parents=True, exist_ok=True)
