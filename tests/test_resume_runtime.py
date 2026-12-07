@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import wraps
+from typing import Any
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +19,16 @@ from agentproof.policy import Policy, PolicyRule, RuleEffect, policy_revision_di
 from agentproof.postgres_browser_resume import ConsumedBrowserExecutionGrant
 from agentproof.resume_authorization import ResumeInstructionAuthorization
 from agentproof.resume_plan import ResumeInstruction
+
+
+def async_test(
+    function: Callable[..., Coroutine[Any, Any, None]],
+) -> Callable[..., None]:
+    @wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        asyncio.run(function(*args, **kwargs))
+
+    return wrapper
 
 
 class FakeBody:
@@ -160,7 +174,7 @@ def make_grant(authorization: ResumeInstructionAuthorization):
     )
 
 
-@pytest.mark.asyncio
+@async_test
 async def test_approved_read_executes_only_with_matching_consumed_grant() -> None:
     runtime, store, page, engine, _, manifest = make_runtime(
         RuleEffect.REQUIRE_APPROVAL, "browser.read"
