@@ -79,17 +79,22 @@ def create_app(profile_dir=DEFAULT_PROFILE, token: str | None = None):
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         peer = request.client.host if request.client else None
+        from fastapi.responses import JSONResponse
+
         if not _is_loopback_peer(peer):
-            raise HTTPException(status_code=403, detail="Loopback clients only")
+            return JSONResponse(status_code=403, content={"detail": "Loopback clients only"})
         host = request.headers.get("host", "").split(":")[0].strip("[]").lower()
         if host not in {"127.0.0.1", "localhost", "::1"}:
-            raise HTTPException(status_code=400, detail="Invalid Host header")
+            return JSONResponse(status_code=400, content={"detail": "Invalid Host header"})
         origin = request.headers.get("origin")
         if origin:
             parsed_origin = urlparse(origin)
             if parsed_origin.hostname not in {"127.0.0.1", "localhost", "::1"}:
-                raise HTTPException(status_code=403, detail="Cross-origin requests are blocked")
-        return await call_next(request)
+                return JSONResponse(status_code=403, content={"detail": "Cross-origin requests are blocked"})
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        return response
 
     async def require_token(authorization: str | None):
         supplied = ""
