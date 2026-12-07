@@ -180,3 +180,28 @@ def test_read_resume_requires_exact_prior_navigation_context() -> None:
 
     with pytest.raises(PermissionError, match="bootstrap"):
         build(plan, cursor)
+
+
+def test_continuation_reads_are_bound_to_the_most_recent_navigation_host() -> None:
+    plan = Plan((
+        BrowserStep("navigate", "https://example.com/start"),
+        BrowserStep("read_page"),
+        BrowserStep("navigate", "https://example.org/next"),
+        BrowserStep("read_page"),
+    ))
+    cursor = cursor_for(
+        plan,
+        index=1,
+        action="browser.read",
+        resource="example.com",
+        bootstrap_url="https://example.com/start",
+    )
+
+    resumed = build(plan, cursor)
+
+    assert [(item.step_index, item.action, item.resource) for item in resumed.instructions] == [
+        (0, "navigate", "example.com"),
+        (1, "read_page", "example.com"),
+        (2, "navigate", "example.org"),
+        (3, "read_page", "example.org"),
+    ]
