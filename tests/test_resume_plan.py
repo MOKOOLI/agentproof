@@ -103,7 +103,7 @@ def test_approved_read_bootstraps_context_once_but_does_not_replay_prior_logical
         bootstrap_url="https://example.com/context",
     )
 
-    resumed = build_resume_instructions(plan=plan, cursor=cursor)
+    resumed = build(plan, cursor)
 
     assert [(item.purpose, item.step_index, item.action, item.url) for item in resumed.instructions] == [
         ("bootstrap", 2, "navigate", "https://example.com/context"),
