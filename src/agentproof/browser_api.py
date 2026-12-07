@@ -18,10 +18,10 @@ BrowserIdentityResolver = Callable[
 
 
 def create_browser_router(
-    run_store: SQLiteBrowserRunStore,
+    run_store: Any,
     registry: SQLiteAgentRegistry,
     identity_resolver: BrowserIdentityResolver,
-    approval_store: SQLiteBrowserApprovalStore | None = None,
+    approval_store: Any | None = None,
 ) -> Any:
     """Create an authenticated browser-run API router.
 
@@ -37,7 +37,14 @@ def create_browser_router(
 
     globals()["Request"] = Request
     router = APIRouter(prefix="/v1/browser", tags=["browser-runs"])
-    approvals = approval_store or SQLiteBrowserApprovalStore(run_store)
+    if approval_store is None:
+        if not isinstance(run_store, SQLiteBrowserRunStore):
+            raise ValueError(
+                "A matching approval_store is required for non-SQLite browser run stores"
+            )
+        approvals = SQLiteBrowserApprovalStore(run_store)
+    else:
+        approvals = approval_store
     if approvals.run_store is not run_store:
         raise ValueError("approval_store must use the same run_store")
 
