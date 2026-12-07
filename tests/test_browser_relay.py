@@ -36,3 +36,43 @@ def test_allows_linkedin_navigation(url: str) -> None:
 def test_rejects_unsafe_navigation(url: str) -> None:
     with pytest.raises(ValueError):
         _safe_linkedin_url(url)
+
+
+def test_relay_actions_are_default_denied_without_an_explicit_policy() -> None:
+    from agentproof.engine import AgentProof
+    from agentproof.models import Principal
+    from agentproof.policy import Policy
+
+    from agentproof.browser_relay import _authorize_local_browser_action
+
+    decision = _authorize_local_browser_action(
+        AgentProof(Policy()),
+        Principal("local-browser-owner"),
+        "browser.navigate",
+        "https://www.linkedin.com/feed/",
+    )
+
+    assert decision.denied
+
+
+def test_cli_policy_explicitly_allows_only_linkedin_read_only_actions() -> None:
+    from agentproof.engine import AgentProof
+    from agentproof.models import Principal
+
+    from agentproof.browser_relay import (
+        _authorize_local_browser_action,
+        _local_linkedin_policy,
+    )
+
+    engine = AgentProof(_local_linkedin_policy())
+    principal = Principal("local-browser-owner")
+
+    navigation = _authorize_local_browser_action(
+        engine, principal, "browser.navigate", "https://www.linkedin.com/feed/"
+    )
+    reading = _authorize_local_browser_action(
+        engine, principal, "browser.read", "https://www.linkedin.com/feed/"
+    )
+
+    assert navigation.allowed
+    assert reading.allowed
