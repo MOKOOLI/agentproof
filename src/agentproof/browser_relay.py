@@ -16,6 +16,9 @@ from typing import Annotated, Any
 from urllib.parse import urlparse
 
 from agentproof.browser import DEFAULT_PROFILE, ALLOWED_HOSTS, _validate_url
+from agentproof.engine import AgentProof
+from agentproof.models import Decision, Principal, ToolAction
+from agentproof.policy import Policy, PolicyRule, RuleEffect
 
 
 def _is_loopback_peer(host: str | None) -> bool:
@@ -32,8 +35,54 @@ def _safe_linkedin_url(url: str) -> str:
     return url
 
 
-def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) -> Any:
-    """Create the local relay app. FastAPI is an optional dependency."""
+def _authorize_local_browser_action(
+    engine: AgentProof, principal: Principal, action: str, url: str
+) -> Decision:
+    """Authorize one local browser operation against the validated LinkedIn host."""
+    _safe_linkedin_url(url)
+    host = urlparse(url).hostname or ""
+    if action not in {"browser.navigate", "browser.read"}:
+        raise ValueError("unsupported local browser action")
+    return engine.authorize(
+        ToolAction(
+            agent="local-linkedin-browser",
+            principal=principal,
+            action=action,
+            resource=host,
+            context={"browser_mode": "read_only", "domain": host},
+        )
+    )
+
+
+def _local_linkedin_policy() -> Policy:
+    """Narrow local policy used by the interactive CLI, not a hosted default."""
+    return Policy(
+        rules=tuple(
+            PolicyRule(
+                id=f"{action.replace('.', '-')}-{host.replace('.', '-')}",
+                effect=RuleEffect.ALLOW,
+                action=action,
+                resource=host,
+                agents=("local-linkedin-browser",),
+                principals=("local-browser-owner",),
+            )
+            for action in ("browser.navigate", "browser.read")
+            for host in sorted(ALLOWED_HOSTS)
+        )
+    )
+
+
+def create_app(
+    profile_dir: Path = DEFAULT_PROFILE,
+    token: str | None = None,
+    *,
+    policy_engine: AgentProof | None = None,
+    principal: Principal | None = None,
+) -> Any:
+    """Create the local relay app. FastAPI is an optional dependency.
+
+    If no policy engine is supplied, browser operations are default-denied.
+    """
     try:
         from fastapi import FastAPI, Header, HTTPException
         from pydantic import BaseModel
@@ -44,6 +93,8 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         ) from exc
 
     secret = token or secrets.token_urlsafe(32)
+    engine = policy_engine if policy_engine is not None else AgentProof(Policy())
+    local_principal = principal if principal is not None else Principal("local-browser-owner")
     state: dict[str, Any] = {"playwright": None, "context": None, "page": None}
 
     class NavigateRequest(BaseModel):
@@ -116,6 +167,14 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         if page is None:
             raise HTTPException(status_code=503, detail="Browser is not ready")
         url = page.url
+        try:
+            decision = _authorize_local_browser_action(
+                engine, local_principal, "browser.read", url
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not decision.allowed:
+            raise HTTPException(status_code=403, detail=decision.reason)
         host = urlparse(url).hostname or ""
         signed_in_hint = host in ALLOWED_HOSTS and any(
             marker in url for marker in ("/feed", "/mynetwork", "/in/")
@@ -140,6 +199,11 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         page = state.get("page")
         if page is None:
             raise HTTPException(status_code=503, detail="Browser is not ready")
+        decision = _authorize_local_browser_action(
+            engine, local_principal, "browser.navigate", target
+        )
+        if not decision.allowed:
+            raise HTTPException(status_code=403, detail=decision.reason)
         await page.goto(target, wait_until="domcontentloaded", timeout=45000)
         if urlparse(page.url).hostname not in ALLOWED_HOSTS:
             raise HTTPException(status_code=400, detail="Navigation left the LinkedIn host allowlist")
@@ -151,8 +215,14 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         page = state.get("page")
         if page is None:
             raise HTTPException(status_code=503, detail="Browser is not ready")
-        if urlparse(page.url).hostname not in ALLOWED_HOSTS:
-            raise HTTPException(status_code=403, detail="Page inspection is restricted to LinkedIn")
+        try:
+            decision = _authorize_local_browser_action(
+                engine, local_principal, "browser.read", page.url
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not decision.allowed:
+            raise HTTPException(status_code=403, detail=decision.reason)
         # Return visible text only; never expose cookies, local storage, or page scripts.
         text = await page.locator("body").inner_text(timeout=10000)
         return {"url": page.url, "title": await page.title(), "text": text[:12000]}
@@ -172,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         import uvicorn
-        app = create_app(profile_dir=Path(args.profile_dir))
+        app = create_app(\n            profile_dir=Path(args.profile_dir),\n            policy_engine=AgentProof(_local_linkedin_policy()),\n        )
         token = app.state.relay_token
         print("AgentProof local relay starting.")
         print(f"Base URL: http://{args.host}:{args.port}")
