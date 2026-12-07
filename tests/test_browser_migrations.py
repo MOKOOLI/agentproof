@@ -237,6 +237,44 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 "tenant-a", resumed.attempt_id, claimed_job.job_id,
                 "resume-worker", claimed_job.lease_token,
             )
+        # Queue retry may replace a lease before its original expiry. The new
+        # active queue token must fence and replace the old attempt token.
+        run_job = (
+            first_claim
+            if first_claim is not None and first_claim.job_kind == "run"
+            else second_claim
+        )
+        assert run_job is not None and run_job.lease_token is not None
+        assert queue.acknowledge(
+            run_job.job_id, "resume-worker", run_job.lease_token
+        )
+        assert queue.fail(
+            claimed_job.job_id, "resume-worker", claimed_job.lease_token,
+            error="transient", retryable=True, retry_delay_seconds=1,
+        )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE agentproof_browser_jobs SET available_at = NOW() "
+                    "WHERE job_id = %s",
+                    (claimed_job.job_id,),
+                )
+        retry_claim = queue.claim("resume-worker-retry")
+        assert retry_claim is not None and retry_claim.job_kind == "resume"
+        assert retry_claim.lease_token is not None
+        assert retry_claim.lease_token != claimed_job.lease_token
+        rebound_attempt = resume_store.claim_for_lease(
+            "tenant-a", resumed.attempt_id, retry_claim.job_id,
+            "resume-worker-retry", retry_claim.lease_token,
+        )
+        assert rebound_attempt.status == "claimed"
+        assert rebound_attempt.lease_owner == "resume-worker-retry"
+        assert rebound_attempt.lease_token == retry_claim.lease_token
+        with pytest.raises(PermissionError, match="identity"):
+            resume_store.claim_for_lease(
+                "tenant-a", resumed.attempt_id, retry_claim.job_id,
+                "resume-worker", claimed_job.lease_token,
+            )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
