@@ -1,0 +1,318 @@
+"""PostgreSQL-backed leased queue for distributed browser-run workers.
+
+This queue stores only tenant/run references. Browser plans, credentials, and
+page content must remain in their dedicated stores and must never be queue data.
+"""
+from __future__ import annotations
+
+import math
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserJob:
+    job_id: str
+    tenant_id: str
+    run_id: str
+    status: str
+    attempts: int
+    max_attempts: int
+    available_at: datetime
+    lease_owner: str | None
+    lease_token: str | None
+    lease_expires_at: datetime | None
+    last_error: str | None
+
+
+class PostgresBrowserJobQueue:
+    """A PostgreSQL queue using row locks, SKIP LOCKED, and fenced leases."""
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        connect_timeout: int = 10,
+        table_name: str = "agentproof_browser_jobs",
+    ) -> None:
+        if not isinstance(dsn, str) or not dsn.strip():
+            raise ValueError("dsn must be a non-empty PostgreSQL connection string")
+        if (
+            isinstance(connect_timeout, bool)
+            or not isinstance(connect_timeout, int)
+            or connect_timeout <= 0
+        ):
+            raise ValueError("connect_timeout must be a positive integer")
+        if not isinstance(table_name, str) or not table_name.isidentifier():
+            raise ValueError("table_name must be a simple SQL identifier")
+        try:
+            import psycopg
+        except ImportError as exc:
+            raise ImportError(
+                "PostgresBrowserJobQueue requires psycopg; install agentproof[postgres]"
+            ) from exc
+        self.dsn = dsn
+        self.connect_timeout = connect_timeout
+        self.table_name = table_name
+        self._connect: Any = psycopg.connect
+        with self._connect(dsn, connect_timeout=connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    CREATE TABLE IF NOT EXISTS {self.table_name} (
+                        job_id TEXT PRIMARY KEY,
+                        tenant_id TEXT NOT NULL,
+                        run_id TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK (
+                            status IN ('pending', 'leased', 'succeeded', 'dead')
+                        ),
+                        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                        max_attempts INTEGER NOT NULL CHECK (max_attempts > 0),
+                        available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        lease_owner TEXT,
+                        lease_token TEXT,
+                        lease_expires_at TIMESTAMPTZ,
+                        last_error TEXT,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        UNIQUE (tenant_id, run_id),
+                        CHECK (
+                            (status = 'leased' AND lease_owner IS NOT NULL
+                             AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL)
+                            OR
+                            (status <> 'leased' AND lease_owner IS NULL
+                             AND lease_token IS NULL AND lease_expires_at IS NULL)
+                        )
+                    )
+                    """
+                )
+                cursor.execute(
+                    f"""
+                    CREATE INDEX IF NOT EXISTS {table_name}_claim_idx
+                    ON {table_name} (available_at, created_at)
+                    WHERE status = 'pending'
+                    """
+                )
+                cursor.execute(
+                    f"""
+                    CREATE INDEX IF NOT EXISTS {table_name}_lease_idx
+                    ON {table_name} (lease_expires_at)
+                    WHERE status = 'leased'
+                    """
+                )
+
+    @staticmethod
+    def _positive_int(name: str, value: int, maximum: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+            raise ValueError(f"{name} must be an integer between 1 and {maximum}")
+
+    @staticmethod
+    def _positive_seconds(name: str, value: float, maximum: float) -> None:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not 0 < value <= maximum
+        ):
+            raise ValueError(f"{name} must be greater than zero and at most {maximum}")
+
+    def _from_row(self, row: tuple[Any, ...]) -> BrowserJob:
+        return BrowserJob(*row)
+
+    def enqueue(
+        self,
+        tenant_id: str,
+        run_id: str,
+        *,
+        max_attempts: int = 3,
+        available_at: datetime | None = None,
+    ) -> BrowserJob:
+        for name, value in (("tenant_id", tenant_id), ("run_id", run_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        self._positive_int("max_attempts", max_attempts, 100)
+        if available_at is not None and (
+            available_at.tzinfo is None or available_at.utcoffset() is None
+        ):
+            raise ValueError("available_at must be timezone-aware")
+        job_id = uuid.uuid4().hex
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.table_name}
+                        (job_id, tenant_id, run_id, status, max_attempts, available_at)
+                    VALUES (%s, %s, %s, 'pending', %s, COALESCE(%s, NOW()))
+                    ON CONFLICT (tenant_id, run_id) DO NOTHING
+                    """,
+                    (job_id, tenant_id, run_id, max_attempts, available_at),
+                )
+                cursor.execute(
+                    f"""
+                    SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
+                           available_at, lease_owner, lease_token, lease_expires_at, last_error
+                    FROM {self.table_name}
+                    WHERE tenant_id = %s AND run_id = %s
+                    """,
+                    (tenant_id, run_id),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            raise RuntimeError("enqueued browser job could not be retrieved")
+        return self._from_row(row)
+
+    def claim(self, worker_id: str, *, lease_seconds: int = 60) -> BrowserJob | None:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be a non-empty string")
+        self._positive_int("lease_seconds", lease_seconds, 3600)
+        lease_token = uuid.uuid4().hex
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    WITH candidate AS (
+                        SELECT job_id
+                        FROM {self.table_name}
+                        WHERE status = 'pending' AND available_at <= NOW()
+                        ORDER BY available_at, created_at, job_id
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT 1
+                    )
+                    UPDATE {self.table_name} AS jobs
+                    SET status = 'leased',
+                        attempts = jobs.attempts + 1,
+                        lease_owner = %s,
+                        lease_token = %s,
+                        lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
+                        updated_at = NOW()
+                    FROM candidate
+                    WHERE jobs.job_id = candidate.job_id
+                    RETURNING jobs.job_id, jobs.tenant_id, jobs.run_id, jobs.status,
+                              jobs.attempts, jobs.max_attempts, jobs.available_at,
+                              jobs.lease_owner, jobs.lease_token,
+                              jobs.lease_expires_at, jobs.last_error
+                    """,
+                    (worker_id, lease_token, lease_seconds),
+                )
+                row = cursor.fetchone()
+        return self._from_row(row) if row else None
+
+    def heartbeat(
+        self,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+        *,
+        lease_seconds: int = 60,
+    ) -> bool:
+        self._positive_int("lease_seconds", lease_seconds, 3600)
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    UPDATE {self.table_name}
+                    SET lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
+                        updated_at = NOW()
+                    WHERE job_id = %s AND status = 'leased'
+                      AND lease_owner = %s AND lease_token = %s
+                      AND lease_expires_at > NOW()
+                    """,
+                    (lease_seconds, job_id, worker_id, lease_token),
+                )
+                return cursor.rowcount == 1
+
+    def acknowledge(self, job_id: str, worker_id: str, lease_token: str) -> bool:
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    UPDATE {self.table_name}
+                    SET status = 'succeeded', lease_owner = NULL, lease_token = NULL,
+                        lease_expires_at = NULL, updated_at = NOW()
+                    WHERE job_id = %s AND status = 'leased'
+                      AND lease_owner = %s AND lease_token = %s
+                      AND lease_expires_at > NOW()
+                    """,
+                    (job_id, worker_id, lease_token),
+                )
+                return cursor.rowcount == 1
+
+    def fail(
+        self,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+        *,
+        error: str,
+        retryable: bool = True,
+        retry_delay_seconds: int = 5,
+    ) -> bool:
+        if not isinstance(error, str) or not error.strip() or len(error) > 500:
+            raise ValueError("error must be a non-empty string of at most 500 characters")
+        if not isinstance(retryable, bool):
+            raise ValueError("retryable must be a boolean")
+        self._positive_int("retry_delay_seconds", retry_delay_seconds, 86_400)
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    UPDATE {self.table_name}
+                    SET status = CASE
+                            WHEN %s AND attempts < max_attempts THEN 'pending'
+                            ELSE 'dead'
+                        END,
+                        available_at = CASE
+                            WHEN %s AND attempts < max_attempts
+                            THEN NOW() + (%s * INTERVAL '1 second')
+                            ELSE available_at
+                        END,
+                        lease_owner = NULL, lease_token = NULL,
+                        lease_expires_at = NULL, last_error = %s, updated_at = NOW()
+                    WHERE job_id = %s AND status = 'leased'
+                      AND lease_owner = %s AND lease_token = %s
+                      AND lease_expires_at > NOW()
+                    """,
+                    (
+                        retryable, retryable, retry_delay_seconds, error,
+                        job_id, worker_id, lease_token,
+                    ),
+                )
+                return cursor.rowcount == 1
+
+    def reap_expired(self) -> int:
+        """Return expired leases to the queue or dead-letter exhausted jobs."""
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    UPDATE {self.table_name}
+                    SET status = CASE
+                            WHEN attempts < max_attempts THEN 'pending'
+                            ELSE 'dead'
+                        END,
+                        available_at = NOW(),
+                        lease_owner = NULL, lease_token = NULL,
+                        lease_expires_at = NULL,
+                        last_error = COALESCE(last_error, 'worker_lease_expired'),
+                        updated_at = NOW()
+                    WHERE status = 'leased' AND lease_expires_at <= NOW()
+                    """
+                )
+                return cursor.rowcount
+
+    def get(self, tenant_id: str, run_id: str) -> BrowserJob | None:
+        with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
+                           available_at, lease_owner, lease_token, lease_expires_at, last_error
+                    FROM {self.table_name}
+                    WHERE tenant_id = %s AND run_id = %s
+                    """,
+                    (tenant_id, run_id),
+                )
+                row = cursor.fetchone()
+        return self._from_row(row) if row else None
