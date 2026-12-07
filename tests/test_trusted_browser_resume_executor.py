@@ -89,9 +89,10 @@ class _Registry:
 
 
 class _State:
-    def __init__(self, attempt, cursor):
+    def __init__(self, attempt, cursor, run_store):
         self.attempt = attempt
         self.cursor = cursor
+        self.run_store = run_store
         self.claimed = False
         self.grants = []
         self.finished = []
@@ -126,11 +127,11 @@ class _State:
             "failed": BrowserRunStatus.FAILED,
             "cancelled": BrowserRunStatus.CANCELLED,
         }[kwargs["outcome"]]
-        runs.run = runs.run.__class__(**{
-            **{name: getattr(runs.run, name) for name in runs.run.__dataclass_fields__},
+        self.run_store.run = self.run_store.run.__class__(**{
+            **{name: getattr(self.run_store.run, name) for name in self.run_store.run.__dataclass_fields__},
             "status": target,
         })
-        return runs.run
+        return self.run_store.run
 
 
 class _Approvals:
@@ -161,7 +162,6 @@ class _Runtime:
 
 
 def _build(*, consent=True, fail=False):
-    global runs
     runs = _Runs()
     manifest = _manifest()
     steps = (BrowserStep("navigate", "https://example.com"),)
@@ -213,7 +213,7 @@ def _build(*, consent=True, fail=False):
         def load_plan(self, tenant_id, run_id):
             return plan
 
-    state = _State(attempt, cursor)
+    state = _State(attempt, cursor, runs)
     executor = TrustedBrowserResumeExecutor(
         runs, _Registry(consent=consent), Plans(), _Approvals(approval),
         state, factory, worker_id="worker-a",
