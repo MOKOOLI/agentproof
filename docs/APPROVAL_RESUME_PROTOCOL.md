@@ -1,6 +1,6 @@
 # Approval Resume Protocol (design contract)
 
-**Status: design specified; execution resume is not implemented.** Existing approval records are durable evidence only. This document defines the conditions that must be met before a future implementation may resume a paused browser run.
+**Status: atomic approval consumption and durable resume-outbox creation are implemented for PostgreSQL; queue dispatch and browser execution resume remain disabled.** The current implementation creates a one-time resume attempt and returns the run to `queued` in the same transaction as the outbox event. It does not yet dispatch or execute that attempt.
 
 ## Security invariant
 
@@ -23,9 +23,9 @@ The approval record must be immutable after its single decision. Repeated decisi
 
 1. `RUNNING`: worker evaluates the next step.
 2. `AWAITING_APPROVAL`: policy returns `REQUIRE_APPROVAL`; the worker atomically records the exact step index, action, canonical hostname, plan digest, manifest digest, and deterministic policy snapshot revision with the state transition. The action is not executed. The approval store derives these values from that checkpoint and binds them into the request digest.
-3. `APPROVED`: a different authenticated tenant administrator records a one-time decision against the exact request digest. This is evidence only; it does not itself execute or enqueue work.
-4. `RESUME_QUEUED`: a transaction atomically consumes the approval for resume, transitions the run back to `QUEUED`, writes an outbox event, and records the resume attempt ID. The approval may not be consumed twice.
-5. `RUNNING`: a new worker lease loads all authoritative data again and validates the resume attempt before opening a fresh isolated browser context.
+3. `APPROVED`: a different authenticated tenant administrator records a one-time decision against the exact request digest. This is evidence only.
+4. `RESUME_QUEUED`: the PostgreSQL resume store locks the approval and run, verifies the stored checkpoint and digest, inserts a unique resume-attempt row, changes the run to `queued`, and inserts a tenant-scoped resume-outbox row in one transaction. Duplicate consumption returns the same attempt; it does not create another one.
+5. `RUNNING` (not yet enabled): a future queue dispatcher and trusted worker must validate the resume attempt before opening a fresh isolated browser context.
 
 A denied, cancelled, expired, malformed, mismatched, already-consumed, or stale approval must never produce a resume job.
 
@@ -58,6 +58,6 @@ Resume starts in a new isolated browser process and context. It does not restore
 
 ## Current implementation boundary
 
-Currently implemented: tenant-scoped approval records, immutable one-time decisions, requester/approver separation, audit events, an atomic durable pause checkpoint containing the step index/action/canonical hostname/plan/manifest/policy revision, and approval request digests bound to tenant, requester, run, and those exact checkpoint values. SQLite upgrades existing approval tables in place; PostgreSQL uses migration `0004_browser_approval_binding.sql`. Legacy approval rows without checkpoint bindings remain readable but are not resume-eligible.
+Currently implemented: tenant-scoped approval records, immutable decisions, requester/approver separation, atomic pause checkpoints, checkpoint-bound request digests, and PostgreSQL one-time approval consumption. Migrations `0004_browser_approval_binding.sql` and `0005_browser_resume_attempts.sql` add immutable binding fields plus unique resume-attempt and tenant-scoped resume-outbox records. `PostgresBrowserApprovalResumeStore.consume_approved` locks and validates the approval/run/checkpoint, re-computes the digest, and atomically inserts the attempt, queues the run, appends audit events, and writes the outbox. Repeated consumption returns the same attempt. SQLite schema upgrades remain in place for checkpoint-bound approvals.
 
-Not yet implemented: atomic approval consumption plus resume outbox, resume queue scheduling, one-time execution evidence, and executor revalidation. Do not expose a resume endpoint or automatically requeue approved runs until all of these are implemented and integration-tested.
+Not yet implemented: resume-outbox dispatcher, queue rows carrying attempt IDs, attempt-aware lease fencing, durable step cursor/skip logic, one-time authorization evidence at action execution, current-policy and manifest revalidation in the resumed executor, and an authenticated resume API. The new PostgreSQL store is not wired to a dispatcher or browser worker. Do not dispatch or execute resumed work until those pieces are implemented and integration-tested.
