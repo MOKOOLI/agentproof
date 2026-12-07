@@ -72,7 +72,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Bind durable resume attempts to exact active queue leases with worker/token/expiry fencing; a new active queue token supersedes an old fence after retry/release (migration 0007; execution remains disabled)
 - [x] Revalidate queue + attempt lease identity at action boundaries, including expiry checks (point-in-time check only; not atomic with browser side effects)
 - [x] Derive a deterministic trusted resume cursor from the immutable plan, exact approval checkpoint, and ordered contiguous worker event history (pure validation primitive only; not executable)
-- [x] Persist and reload immutable PostgreSQL resume cursor evidence under the exact active queue lease and attempt binding (migration 0008; conflicting cursor bindings rejected; not executable)
+- [x] Derive, persist, and reload immutable PostgreSQL resume cursor evidence from the authoritative plan + ordered event history under the exact active queue lease; reject cancelled runs, stale leases, invalid digests, and cursor mutation (migration 0008; not executable)
 - [ ] Derive and persist the cursor from authoritative plan + event history inside a dedicated resume executor, and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
