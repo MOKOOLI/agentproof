@@ -1,0 +1,151 @@
+"""Authenticated tenant-scoped browser run control API prototype."""
+from __future__ import annotations
+
+import inspect
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict
+from typing import Any
+
+from agentproof.browser_runs import BrowserRunEvent, SQLiteBrowserRunStore
+from agentproof.marketplace_api import MarketplaceIdentity
+from agentproof.registry import SQLiteAgentRegistry
+
+
+BrowserIdentityResolver = Callable[
+    [Any], MarketplaceIdentity | Awaitable[MarketplaceIdentity]
+]
+
+
+def create_browser_router(
+    run_store: SQLiteBrowserRunStore,
+    registry: SQLiteAgentRegistry,
+    identity_resolver: BrowserIdentityResolver,
+) -> Any:
+    """Create an authenticated browser-run API router.
+
+    Run creation requires tenant consent for the exact immutable Marketplace
+    manifest digest. Identity and tenant values are never accepted from JSON.
+    """
+    try:
+        from fastapi import APIRouter, HTTPException, Request
+    except ImportError as exc:
+        raise RuntimeError(
+            "Browser API support requires FastAPI. Install agentproof[marketplace-api]."
+        ) from exc
+
+    globals()["Request"] = Request
+    router = APIRouter(prefix="/v1/browser", tags=["browser-runs"])
+
+    async def resolve_identity(request: Any) -> MarketplaceIdentity:
+        try:
+            resolved = identity_resolver(request)
+            identity = await resolved if inspect.isawaitable(resolved) else resolved
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Authentication failed") from exc
+        if (
+            not isinstance(identity, MarketplaceIdentity)
+            or not isinstance(identity.user_id, str)
+            or not identity.user_id.strip()
+        ):
+            raise HTTPException(status_code=401, detail="Authenticated identity required")
+        if not isinstance(identity.tenant_id, str) or not identity.tenant_id.strip():
+            raise HTTPException(status_code=403, detail="Tenant membership required")
+        return identity
+
+    def event_payload(event: BrowserRunEvent) -> dict[str, Any]:
+        return {
+            "run_id": event.run_id,
+            "sequence": event.sequence,
+            "event_type": event.event_type,
+            "payload": event.payload,
+            "created_at": event.created_at,
+        }
+
+    @router.post("/runs", status_code=201)
+    async def create_run(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+        identity = await resolve_identity(request)
+        allowed_fields = {
+            "agent_slug",
+            "agent_version",
+            "max_actions",
+            "max_duration_seconds",
+            "max_page_chars",
+        }
+        required_fields = {"agent_slug", "agent_version"}
+        if not required_fields.issubset(payload) or set(payload) - allowed_fields:
+            raise HTTPException(
+                status_code=422,
+                detail="Only agent_slug, agent_version, and run budgets are accepted",
+            )
+        slug = payload["agent_slug"]
+        version = payload["agent_version"]
+        if not isinstance(slug, str) or not isinstance(version, str):
+            raise HTTPException(status_code=422, detail="agent_slug and agent_version must be strings")
+        published = registry.get(slug, version)
+        if published is None:
+            raise HTTPException(status_code=404, detail="Agent version not found")
+        if not registry.has_installation_consent(
+            identity.tenant_id, slug, version, published.manifest_digest
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Tenant installation consent for this exact manifest is required",
+            )
+        budgets = {
+            key: payload[key]
+            for key in ("max_actions", "max_duration_seconds", "max_page_chars")
+            if key in payload
+        }
+        try:
+            run = run_store.create_run(
+                identity.tenant_id,
+                identity.user_id,
+                slug,
+                version,
+                **budgets,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return asdict(run)
+
+    @router.get("/runs/{run_id}")
+    async def get_run(run_id: str, request: Request) -> dict[str, Any]:
+        identity = await resolve_identity(request)
+        run = run_store.get_run(identity.tenant_id, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Browser run not found")
+        return asdict(run)
+
+    @router.get("/runs/{run_id}/events")
+    async def list_events(
+        run_id: str,
+        request: Request,
+        after_sequence: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        identity = await resolve_identity(request)
+        if run_store.get_run(identity.tenant_id, run_id) is None:
+            raise HTTPException(status_code=404, detail="Browser run not found")
+        try:
+            events = run_store.list_events(
+                identity.tenant_id,
+                run_id,
+                after_sequence=after_sequence,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"items": [event_payload(event) for event in events], "count": len(events)}
+
+    @router.post("/runs/{run_id}/cancel")
+    async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
+        identity = await resolve_identity(request)
+        try:
+            run = run_store.request_cancel(identity.tenant_id, run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Browser run not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return asdict(run)
+
+    return router
