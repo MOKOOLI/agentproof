@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import io
+import zipfile
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from agentproof.manifest import AgentManifest
+from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
+from agentproof.registry import SQLiteAgentRegistry
+
+
+def make_manifest() -> AgentManifest:
+    return AgentManifest.from_dict(
+        {
+            "schema_version": 1,
+            "slug": "web-research",
+            "name": "Web Research",
+            "version": "1.0.0",
+            "description": "Read-only web research agent.",
+            "publisher_id": "publisher-one",
+            "runtime": "python3.12",
+            "entrypoint": "agent.main:run",
+            "permissions": {
+                "actions": ["browser.read"],
+                "domains": ["docs.example.com"],
+                "data_access": ["public_web"],
+            },
+        }
+    )
+
+
+def package_bytes(manifest: AgentManifest) -> bytes:
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("agentproof.yaml", manifest.canonical_json())
+        archive.writestr("agent.py", "def run(): return {}")
+    return output.getvalue()
+
+
+@pytest.fixture
+def client(tmp_path):
+    registry = SQLiteAgentRegistry(tmp_path / "marketplace.sqlite")
+    identity = MarketplaceIdentity(
+        user_id="user-1",
+        publisher_id="publisher-one",
+        tenant_id="tenant-one",
+        roles=("publisher",),
+    )
+    app = FastAPI()
+    app.include_router(create_marketplace_router(registry, lambda request: identity))
+    return TestClient(app), registry, identity
+
+
+def test_publish_and_list_derive_publisher_from_authenticated_identity(client) -> None:
+    test_client, registry, _ = client
+    manifest = make_manifest()
+    response = test_client.post(
+        "/v1/marketplace/agents",
+        content=package_bytes(manifest),
+        headers={
+            "Content-Type": "application/zip",
+            "X-AgentProof-Manifest": manifest.canonical_json(),
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["publisher_id"] == "publisher-one"
+    listed = test_client.get("/v1/marketplace/agents")
+    assert listed.status_code == 200
+    assert listed.json()["count"] == 1
+    assert registry.get("web-research", "1.0.0") is not None
+
+
+def test_publish_rejects_non_publisher_role(client) -> None:
+    _, registry, _ = client
+    app = FastAPI()
+    app.include_router(
+        create_marketplace_router(
+            registry,
+            lambda request: MarketplaceIdentity(user_id="user-2", roles=("viewer",)),
+        )
+    )
+    response = TestClient(app).post(
+        "/v1/marketplace/agents",
+        content=b"not a zip",
+        headers={"Content-Type": "application/zip", "X-AgentProof-Manifest": "{}"},
+    )
+    assert response.status_code == 403
+
+
+def test_publish_rejects_manifest_publisher_spoofing(client) -> None:
+    test_client, _, _ = client
+    manifest = make_manifest()
+    raw = manifest.canonical_json().replace("publisher-one", "attacker")
+    response = test_client.post(
+        "/v1/marketplace/agents",
+        content=package_bytes(manifest),
+        headers={"Content-Type": "application/zip", "X-AgentProof-Manifest": raw},
+    )
+    assert response.status_code == 403
+
+
+def test_publish_rejects_wrong_content_type(client) -> None:
+    test_client, _, _ = client
+    response = test_client.post(
+        "/v1/marketplace/agents",
+        content=b"anything",
+        headers={"Content-Type": "application/json", "X-AgentProof-Manifest": "{}"},
+    )
+    assert response.status_code == 415
+
+
+def test_consent_uses_authenticated_tenant_and_user(client) -> None:
+    test_client, _, _ = client
+    manifest = make_manifest()
+    published = test_client.post(
+        "/v1/marketplace/agents",
+        content=package_bytes(manifest),
+        headers={
+            "Content-Type": "application/zip",
+            "X-AgentProof-Manifest": manifest.canonical_json(),
+        },
+    ).json()
+    consent = test_client.post(
+        "/v1/marketplace/agents/web-research/versions/1.0.0/consent",
+        json={"manifest_digest": published["manifest_digest"], "tenant_id": "attacker"},
+    )
+    assert consent.status_code == 422
+
+    accepted = test_client.post(
+        "/v1/marketplace/agents/web-research/versions/1.0.0/consent",
+        json={"manifest_digest": published["manifest_digest"]},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["tenant_id"] == "tenant-one"
+    assert accepted.json()["granted_by"] == "user-1"
+
+
+def test_download_returns_digest_header(client) -> None:
+    test_client, _, _ = client
+    manifest = make_manifest()
+    test_client.post(
+        "/v1/marketplace/agents",
+        content=package_bytes(manifest),
+        headers={
+            "Content-Type": "application/zip",
+            "X-AgentProof-Manifest": manifest.canonical_json(),
+        },
+    )
+    response = test_client.get(
+        "/v1/marketplace/agents/web-research/versions/1.0.0/artifact"
+    )
+    assert response.status_code == 200
+    assert response.headers["x-agentproof-sha256"]
+    assert response.headers["x-content-type-options"] == "nosniff"
