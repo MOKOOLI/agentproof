@@ -43,6 +43,9 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
             "Marketplace API support requires FastAPI. Install agentproof[marketplace-api]."
         ) from exc
 
+    # FastAPI resolves postponed annotations against the endpoint module globals.
+    globals()["Request"] = Request
+
     from agentproof.manifest import AgentManifest
 
     router = APIRouter(prefix="/v1/marketplace", tags=["marketplace"])
@@ -53,7 +56,11 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
             identity = await resolved if inspect.isawaitable(resolved) else resolved
         except Exception as exc:
             raise HTTPException(status_code=401, detail="Authentication failed") from exc
-        if (\n            not isinstance(identity, MarketplaceIdentity)\n            or not isinstance(identity.user_id, str)\n            or not identity.user_id.strip()\n        ):
+        if (
+            not isinstance(identity, MarketplaceIdentity)
+            or not isinstance(identity.user_id, str)
+            or not identity.user_id.strip()
+        ):
             raise HTTPException(status_code=401, detail="Authenticated identity required")
         return identity
 
