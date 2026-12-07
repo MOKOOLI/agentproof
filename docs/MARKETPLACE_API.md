@@ -38,7 +38,7 @@ These return metadata only, never artifact bytes.
 
 `GET /v1/marketplace/agents/{slug}/versions/{version}/artifact`
 
-Returns immutable ZIP bytes, `X-AgentProof-SHA256`, attachment disposition, `nosniff`, and private no-store headers. A mutable `latest` alias is not supported.
+Returns immutable ZIP bytes, `X-AgentProof-SHA256`, attachment disposition, `nosniff`, and private no-store headers. Access requires either publisher ownership or a tenant installation consent bound to the exact manifest digest. A mutable `latest` alias is not supported.
 
 ### Record installation consent
 
