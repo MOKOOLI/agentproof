@@ -141,3 +141,27 @@ def test_executor_skips_cancelled_run_without_creating_browser() -> None:
     asyncio.run(executor(job()))
     assert not created
     assert runs.events[0][0] == "worker.skipped_cancelled"
+
+
+def test_executor_rejects_plan_bound_to_different_manifest_before_runtime_creation() -> None:
+    runs = FakeRuns(run())
+    registry = FakeRegistry()
+    created = False
+
+    class MismatchedPlans:
+        def load_plan(self, tenant_id: str, run_id: str):
+            class Plan:
+                manifest_digest = "f" * 64
+                steps = (BrowserStep("navigate", "https://example.com"),)
+            return Plan()
+
+    @asynccontextmanager
+    async def factory(_job, _run, _manifest):
+        nonlocal created
+        created = True
+        yield DummyRuntime()
+
+    executor = TrustedBrowserExecutor(runs, registry, MismatchedPlans(), factory)
+    with pytest.raises(PermissionError, match="different manifest digest"):
+        asyncio.run(executor(job()))
+    assert not created
