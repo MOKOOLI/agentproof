@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -371,6 +372,33 @@ async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
     with pytest.raises(RuntimeError, match="cancellation"):
         await runtime.execute_resume_instruction(
             authorization, expected_lease_owner="worker-a"
+        )
+
+    assert store.actions_used == 0
+
+
+@pytest.mark.asyncio
+async def test_consumed_grant_is_bound_to_the_current_worker_identity() -> None:
+    runtime, store, _, engine, _, manifest = make_runtime(
+        RuleEffect.REQUIRE_APPROVAL, "browser.read"
+    )
+    instruction = ResumeInstruction(
+        purpose="approved_action",
+        step_index=4,
+        action="read_page",
+        resource="example.com",
+    )
+    authorization = make_approved_authorization(instruction, engine, manifest)
+    stale_worker_grant = replace(
+        make_grant(authorization), lease_owner="worker-from-expired-lease"
+    )
+
+    await runtime.start()
+    with pytest.raises(PermissionError, match="does not match"):
+        await runtime.execute_resume_instruction(
+            authorization,
+            expected_lease_owner="worker-a",
+            execution_grant=stale_worker_grant,
         )
 
     assert store.actions_used == 0
