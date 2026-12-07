@@ -402,6 +402,46 @@ class SQLiteBrowserRunStore:
             raise RuntimeError("browser run disappeared after transition")
         return result
 
+    def pause_for_approval(
+        self, tenant_id: str, run_id: str, payload: Mapping[str, Any]
+    ) -> BrowserRun:
+        """Atomically pause a running job and persist its exact step checkpoint."""
+        self._event_payload(payload)
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT status, cancel_requested FROM agentproof_browser_runs
+                   WHERE tenant_id = ? AND run_id = ?""",
+                (tenant_id, run_id),
+            ).fetchone()
+            if row is None:
+                connection.rollback()
+                raise KeyError("browser run not found")
+            current = BrowserRunStatus(row[0])
+            if current is not BrowserRunStatus.RUNNING or bool(row[1]):
+                connection.rollback()
+                raise ValueError("only an active running browser run can pause for approval")
+            now = self._now()
+            connection.execute(
+                """UPDATE agentproof_browser_runs
+                   SET status = ?, updated_at = ?
+                   WHERE tenant_id = ? AND run_id = ?""",
+                (BrowserRunStatus.AWAITING_APPROVAL.value, now, tenant_id, run_id),
+            )
+            self._append_event(
+                connection, tenant_id, run_id, "run.status_changed",
+                {"from": current.value, "to": BrowserRunStatus.AWAITING_APPROVAL.value,
+                 "error": None},
+            )
+            self._append_event(
+                connection, tenant_id, run_id, "worker.approval_required", payload
+            )
+            connection.commit()
+        result = self.get_run(tenant_id, run_id)
+        if result is None:
+            raise RuntimeError("paused browser run could not be retrieved")
+        return result
+
     def append_event(
         self,
         tenant_id: str,
