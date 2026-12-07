@@ -53,6 +53,23 @@ Returns tenant-scoped, monotonically sequenced events. Event payloads are JSON o
 
 Queued runs are marked cancelled immediately. Running or approval-paused runs receive a durable cancellation flag; the worker must observe it and transition the run to `cancelled`.
 
+
+### Durable human approval evidence
+
+`POST /v1/browser/runs/{run_id}/approvals`
+
+Creates (or returns the existing idempotent record for) an approval request while the run is `awaiting_approval`. The run creator supplies exactly `step_index`, `action`, and `resource`. The store binds these fields and the run ID into a SHA-256 request digest.
+
+`GET /v1/browser/runs/{run_id}/approvals`
+
+Lists approval records scoped to the authenticated tenant and run.
+
+`POST /v1/browser/approvals/{approval_id}/decision`
+
+Only principals with the trusted `tenant_admin` or `admin` role may decide. The request must include `decision` (`approved` or `denied`) and the exact `request_digest`; `reason` is optional. The requester cannot approve their own action. A decision is immutable and appended to the run's ordered audit events.
+
+**Important:** approval is durable evidence, not an execution bypass. An approved record does not resume a worker, change the policy engine's decision, or execute the requested action. A future worker-resume protocol must re-check the exact action/resource digest, cancellation state, run budgets, current policy, and approval expiry before execution. No side-effecting browser action is enabled by this prototype.
+
 ## Security and deployment limits
 
 - All identity values are server-derived; the API does not accept a tenant ID in any route or body.
