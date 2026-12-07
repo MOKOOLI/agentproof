@@ -242,7 +242,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         import uvicorn
-        app = create_app(\n            profile_dir=Path(args.profile_dir),\n            policy_engine=AgentProof(_local_linkedin_policy()),\n        )
+        app = create_app(
+            profile_dir=Path(args.profile_dir),
+            policy_engine=AgentProof(_local_linkedin_policy()),
+        )
         token = app.state.relay_token
         print("AgentProof local relay starting.")
         print(f"Base URL: http://{args.host}:{args.port}")
