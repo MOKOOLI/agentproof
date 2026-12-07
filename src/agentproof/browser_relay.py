@@ -129,7 +129,9 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         }
 
     @app.post("/v1/navigate")
-    async def navigate(\n        payload: NavigateRequest, authorization: str | None = Header(default=None)\n    ) -> dict[str, object]:
+    async def navigate(
+        payload: NavigateRequest, authorization: str | None = Header(default=None)
+    ) -> dict[str, object]:
         await require_token(authorization)
         try:
             target = _safe_linkedin_url(payload.url)
