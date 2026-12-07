@@ -90,9 +90,12 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         duplicate = approval_store.request(
             "tenant-a", run_a.run_id, "user-1",
-            step_index=0, action="browser.navigate", resource="https://example.com",
+            step_index=0, action="browser.navigate", resource="example.com",
         )
         assert duplicate.approval_id == approval.approval_id
+        assert approval.plan_digest == "a" * 64
+        assert approval.manifest_digest == "b" * 64
+        assert approval.policy_revision == "c" * 64
         with pytest.raises(PermissionError):
             approval_store.decide(
                 "tenant-a", approval.approval_id, "user-1",
