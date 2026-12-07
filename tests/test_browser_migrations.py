@@ -30,10 +30,17 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
     scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
     try:
         migration_sql = MIGRATION.read_text(encoding="utf-8")
+        approval_binding_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0004_browser_approval_binding.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
                 cursor.execute(migration_sql)
+                cursor.execute(approval_binding_migration)
+                cursor.execute(approval_binding_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
@@ -67,14 +74,19 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
 
         running = run_store.transition("tenant-a", run_a.run_id, BrowserRunStatus.RUNNING)
         assert running.status is BrowserRunStatus.RUNNING
-        awaiting = run_store.transition(
-            "tenant-a", run_a.run_id, BrowserRunStatus.AWAITING_APPROVAL
+        awaiting = run_store.pause_for_approval(
+            "tenant-a", run_a.run_id,
+            {
+                "index": 0, "action": "browser.navigate", "resource": "example.com",
+                "plan_digest": "a" * 64, "manifest_digest": "b" * 64,
+                "policy_revision": "c" * 64,
+            },
         )
         assert awaiting.status is BrowserRunStatus.AWAITING_APPROVAL
         approval_store = PostgresBrowserApprovalStore(run_store)
         approval = approval_store.request(
             "tenant-a", run_a.run_id, "user-1",
-            step_index=0, action="browser.navigate", resource="https://example.com",
+            step_index=0, action="browser.navigate", resource="example.com",
         )
         duplicate = approval_store.request(
             "tenant-a", run_a.run_id, "user-1",
