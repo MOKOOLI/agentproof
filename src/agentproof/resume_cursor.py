@@ -79,6 +79,37 @@ def canonical_plan_digest(steps: tuple[BrowserStep, ...]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def compute_resume_cursor_digest(
+    *,
+    tenant_id: str,
+    run_id: str,
+    attempt_id: str,
+    step_index: int,
+    action: str,
+    resource: str,
+    plan_digest: str,
+    manifest_digest: str,
+    policy_revision: str,
+) -> str:
+    """Compute the canonical integrity digest for a cursor's immutable bindings."""
+    body = json.dumps(
+        {
+            "tenant_id": tenant_id,
+            "run_id": run_id,
+            "attempt_id": attempt_id,
+            "index": step_index,
+            "action": action,
+            "resource": resource,
+            "plan_digest": plan_digest,
+            "manifest_digest": manifest_digest,
+            "policy_revision": policy_revision,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
 def build_trusted_resume_cursor(
     *,
     tenant_id: str,
@@ -184,20 +215,16 @@ def build_trusted_resume_cursor(
             "worker history is not a contiguous, ordered path to this approval checkpoint"
         )
 
-    checkpoint_body = json.dumps(
-        {
-            "tenant_id": tenant_id,
-            "run_id": run_id,
-            "attempt_id": attempt_id,
-            "index": index,
-            "action": action,
-            "resource": resource,
-            "plan_digest": plan_digest,
-            "manifest_digest": manifest_digest,
-            "policy_revision": policy_revision,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
+    checkpoint_digest = compute_resume_cursor_digest(
+        tenant_id=tenant_id,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        step_index=index,
+        action=action,
+        resource=resource,
+        plan_digest=plan_digest,
+        manifest_digest=manifest_digest,
+        policy_revision=policy_revision,
     )
     return TrustedResumeCursor(
         tenant_id=tenant_id,
@@ -210,5 +237,5 @@ def build_trusted_resume_cursor(
         plan_digest=plan_digest,
         manifest_digest=manifest_digest,
         policy_revision=policy_revision,
-        checkpoint_digest=hashlib.sha256(checkpoint_body.encode("utf-8")).hexdigest(),
+        checkpoint_digest=checkpoint_digest,
     )
