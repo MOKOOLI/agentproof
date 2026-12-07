@@ -16,6 +16,12 @@ from agentproof.browser_worker import BrowserStep
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.browser_runs import BrowserRunStatus
+from agentproof.approval_gate import (
+    ApprovalBinding,
+    CurrentBrowserAction,
+    validate_approved_browser_action,
+)
+from agentproof.models import Decision, DecisionStatus
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
@@ -59,6 +65,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0008_browser_resume_cursors.sql"
         ).read_text(encoding="utf-8")
+        resume_execution_grants_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0009_browser_resume_execution_grants.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
@@ -73,6 +84,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(resume_lease_migration)
                 cursor.execute(resume_cursor_migration)
                 cursor.execute(resume_cursor_migration)
+                cursor.execute(resume_execution_grants_migration)
+                cursor.execute(resume_execution_grants_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
@@ -329,6 +342,56 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert resume_store.load_cursor(
             "tenant-a", resumed.attempt_id
         ) == cursor_evidence
+        approval_binding = ApprovalBinding(
+            tenant_id=approval.tenant_id,
+            run_id=approval.run_id,
+            attempt_id=resumed.attempt_id,
+            requested_by=approval.requested_by,
+            decided_by=approval.decided_by or "",
+            status=approval.status,
+            step_index=approval.step_index,
+            action=approval.action,
+            resource=approval.resource,
+            plan_digest=approval.plan_digest or "",
+            manifest_digest=approval.manifest_digest or "",
+            policy_revision=approval.policy_revision or "",
+        )
+        current_action = CurrentBrowserAction(
+            tenant_id="tenant-a",
+            run_id=run_a.run_id,
+            requester_id="user-1",
+            step_index=resumed.step_index,
+            action=resumed.action,
+            resource=resumed.resource,
+            plan_digest=resumed.plan_digest,
+            manifest_digest=resumed.manifest_digest,
+            policy_revision=resumed.policy_revision,
+        )
+        authorization = validate_approved_browser_action(
+            Decision(
+                status=DecisionStatus.REQUIRE_APPROVAL,
+                reason="fresh policy still requires approval",
+                approval_required=True,
+            ),
+            approval_binding,
+            current_action,
+        )
+        consumed_grant = resume_store.consume_execution_grant(
+            authorization,
+            job_id=retry_claim.job_id,
+            worker_id="resume-worker-retry",
+            lease_token=retry_claim.lease_token,
+        )
+        assert consumed_grant.attempt_id == resumed.attempt_id
+        assert consumed_grant.action == "browser.navigate"
+        assert consumed_grant.lease_owner == "resume-worker-retry"
+        with pytest.raises(PermissionError, match="already consumed"):
+            resume_store.consume_execution_grant(
+                authorization,
+                job_id=retry_claim.job_id,
+                worker_id="resume-worker-retry",
+                lease_token=retry_claim.lease_token,
+            )
         with pytest.raises(PermissionError, match="queue lease"):
             resume_store.persist_cursor(
                 cursor_evidence,
