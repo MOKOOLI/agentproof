@@ -17,6 +17,7 @@ from agentproof.approval_gate import (
 from agentproof.manifest_policy import ManifestBoundAgentProof
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.resume_plan import ResumeInstruction, TrustedResumePlan
+from agentproof.policy import policy_revision_digest
 from agentproof.resume_cursor import canonical_resource
 
 
@@ -113,6 +114,9 @@ def authorize_resume_instruction(
         or any(char not in "0123456789abcdef" for char in current_policy_revision)
     ):
         raise ValueError("current_policy_revision must be a lowercase SHA-256 digest")
+    actual_policy_revision = policy_revision_digest(engine.policy)
+    if current_policy_revision != actual_policy_revision:
+        raise PermissionError("current policy revision does not match the active policy engine")
 
     if instruction.action == "navigate":
         if not isinstance(instruction.url, str):
@@ -144,6 +148,8 @@ def authorize_resume_instruction(
     if instruction.purpose == "approved_action":
         if not isinstance(approval_binding, ApprovalBinding):
             raise PermissionError("approved action requires its exact human approval binding")
+        if approval_binding.attempt_id != resume_plan.attempt_id:
+            raise PermissionError("approval attempt does not match the trusted resume attempt")
         authorization = validate_approved_browser_action(
             decision,
             approval_binding,
