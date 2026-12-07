@@ -327,7 +327,7 @@ class SQLiteBrowserRunStore:
             if target not in _TRANSITIONS.get(current, set()):
                 connection.rollback()
                 raise ValueError(f"invalid browser run transition: {current.value} -> {target.value}")
-            if target is BrowserRunStatus.RUNNING and row[1]:
+            if row[1] and target is not BrowserRunStatus.CANCELLED:
                 connection.rollback()
                 raise RuntimeError("run cancellation has been requested")
             now = self._now()
