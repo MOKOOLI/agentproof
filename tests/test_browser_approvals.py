@@ -60,7 +60,7 @@ def test_approval_requires_different_approver_and_exact_digest(tmp_path):
     _, run, approvals = setup(tmp_path)
     approval = approvals.request(
         "tenant-a", run.run_id, "requester",
-        step_index=0, action="browser.read", resource="example.com",
+        step_index=2, action="browser.navigate", resource="example.com",
     )
     with pytest.raises(PermissionError, match="own"):
         approvals.decide(
@@ -93,7 +93,7 @@ def test_denial_is_durable_and_tenant_scoped(tmp_path):
     _, run, approvals = setup(tmp_path)
     approval = approvals.request(
         "tenant-a", run.run_id, "requester",
-        step_index=1, action="browser.navigate", resource="example.com",
+        step_index=2, action="browser.navigate", resource="example.com",
     )
     denied = approvals.decide(
         "tenant-a", approval.approval_id, "admin",
