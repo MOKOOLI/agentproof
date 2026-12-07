@@ -162,9 +162,9 @@ class PostgresBrowserApprovalStore:
                     "manifest_digest": checkpoint_payload.get("manifest_digest"),
                     "policy_revision": checkpoint_payload.get("policy_revision"),
                 }
-                for field, value in bindings.items():
-                    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
-                        raise ValueError(f"checkpoint {field} is missing or malformed")
+                for field_name, binding_value in bindings.items():
+                    if not isinstance(binding_value, str) or not re.fullmatch(r"[0-9a-f]{64}", binding_value):
+                        raise ValueError(f"checkpoint {field_name} is missing or malformed")
                 plan_digest = bindings["plan_digest"]
                 manifest_digest = bindings["manifest_digest"]
                 policy_revision = bindings["policy_revision"]
