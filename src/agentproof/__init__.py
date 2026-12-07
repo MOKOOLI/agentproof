@@ -29,6 +29,10 @@ from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_plans import BrowserPlan, PostgresBrowserPlanStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
+from agentproof.postgres_browser_resume import (
+    BrowserResumeAttempt,
+    PostgresBrowserApprovalResumeStore,
+)
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
 from agentproof.signed_receipts import (
@@ -59,6 +63,8 @@ __all__ = [
     "BrowserPlan",
     "PostgresBrowserPlanStore",
     "PostgresBrowserApprovalStore",
+    "BrowserResumeAttempt",
+    "PostgresBrowserApprovalResumeStore",
     "SQLiteBrowserApprovalStore",
     "BrowserStep",
     "BrowserWorker",
