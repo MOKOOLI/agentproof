@@ -13,6 +13,7 @@ from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.manifest import AgentManifest, AgentPermissions
 from agentproof.registry import InstallationConsent, PublishedAgent, SQLiteAgentRegistry
 from agentproof.package import PackageInspection, inspect_agent_package
+from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
 from agentproof.signed_receipts import (
@@ -45,6 +46,8 @@ __all__ = [
     "EnforcementResult",
     "InMemoryApprovalStore",
     "InstallationConsent",
+    "MarketplaceIdentity",
+    "create_marketplace_router",
     "PackageInspection",
     "Policy",
     "PolicyChange",
