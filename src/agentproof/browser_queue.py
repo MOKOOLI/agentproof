@@ -6,6 +6,7 @@ page content must remain in their dedicated stores and must never be queue data.
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,8 +46,8 @@ class PostgresBrowserJobQueue:
             or connect_timeout <= 0
         ):
             raise ValueError("connect_timeout must be a positive integer")
-        if not isinstance(table_name, str) or not table_name.isidentifier():
-            raise ValueError("table_name must be a simple SQL identifier")
+        if not isinstance(table_name, str) or not re.fullmatch(r"agentproof_[a-z0-9_]{1,40}", table_name):
+            raise ValueError("table_name must start with agentproof_ and contain only lowercase SQL identifier characters")
         try:
             import psycopg
         except ImportError as exc:
@@ -108,18 +109,14 @@ class PostgresBrowserJobQueue:
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
             raise ValueError(f"{name} must be an integer between 1 and {maximum}")
 
-    @staticmethod
-    def _positive_seconds(name: str, value: float, maximum: float) -> None:
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or not 0 < value <= maximum
-        ):
-            raise ValueError(f"{name} must be greater than zero and at most {maximum}")
-
     def _from_row(self, row: tuple[Any, ...]) -> BrowserJob:
         return BrowserJob(*row)
+
+    @staticmethod
+    def _validate_lease_identity(job_id: str, worker_id: str, lease_token: str) -> None:
+        for name, value in (("job_id", job_id), ("worker_id", worker_id), ("lease_token", lease_token)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
 
     def enqueue(
         self,
@@ -207,6 +204,7 @@ class PostgresBrowserJobQueue:
         *,
         lease_seconds: int = 60,
     ) -> bool:
+        self._validate_lease_identity(job_id, worker_id, lease_token)
         self._positive_int("lease_seconds", lease_seconds, 3600)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
@@ -224,6 +222,7 @@ class PostgresBrowserJobQueue:
                 return cursor.rowcount == 1
 
     def acknowledge(self, job_id: str, worker_id: str, lease_token: str) -> bool:
+        self._validate_lease_identity(job_id, worker_id, lease_token)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -249,6 +248,7 @@ class PostgresBrowserJobQueue:
         retryable: bool = True,
         retry_delay_seconds: int = 5,
     ) -> bool:
+        self._validate_lease_identity(job_id, worker_id, lease_token)
         if not isinstance(error, str) or not error.strip() or len(error) > 500:
             raise ValueError("error must be a non-empty string of at most 500 characters")
         if not isinstance(retryable, bool):
