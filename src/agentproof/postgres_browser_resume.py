@@ -655,6 +655,21 @@ class PostgresBrowserApprovalResumeStore:
 
                 db.execute(
                     f"""
+                    SELECT status, cancel_requested
+                    FROM {self.run_store.runs_table}
+                    WHERE tenant_id = %s AND run_id = %s
+                    FOR UPDATE
+                    """,
+                    (cursor_value.tenant_id, cursor_value.run_id),
+                )
+                run = db.fetchone()
+                if run is None:
+                    raise KeyError("browser run not found")
+                if run[0] != "queued" or bool(run[1]):
+                    raise PermissionError("cancelled or non-queued browser run cannot persist a resume cursor")
+
+                db.execute(
+                    f"""
                     INSERT INTO {cursors_table} (
                         tenant_id, attempt_id, run_id, step_index, action, resource,
                         bootstrap_url, plan_digest, manifest_digest, policy_revision,
