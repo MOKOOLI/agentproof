@@ -150,3 +150,6 @@ plans.save_plan(
     expected_manifest_digest=published.manifest_digest,
 )
 \`\`\`
+
+
+Resume attempt finalization: `PostgresBrowserApprovalResumeStore.finish_attempt` performs a lease-fenced, tenant-scoped transaction across the resume job, attempt and run rows. It atomically writes terminal run/attempt state and audit events, then clears the attempt lease binding. The queue job must still be acknowledged separately with its original lease token.
