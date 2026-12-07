@@ -419,3 +419,30 @@ async def test_consumed_grant_is_bound_to_the_current_worker_identity() -> None:
         )
 
     assert store.actions_used == 0
+
+
+@async_test
+async def test_resume_runtime_rejects_different_authoritative_run_creator() -> None:
+    runtime, store, _, _, policy, _ = make_runtime(
+        RuleEffect.ALLOW, "browser.read"
+    )
+    store.run.created_by = "another-user"
+    instruction = ResumeInstruction(
+        purpose="continuation",
+        step_index=5,
+        action="read_page",
+        resource="example.com",
+    )
+    authorization = ResumeInstructionAuthorization(
+        instruction=instruction,
+        decision=Decision(DecisionStatus.ALLOW, "fresh allow"),
+        policy_revision=policy_revision_digest(policy),
+    )
+
+    await runtime.start()
+    with pytest.raises(PermissionError, match="run creator"):
+        await runtime.execute_resume_instruction(
+            authorization, expected_lease_owner="worker-a"
+        )
+
+    assert store.actions_used == 0
