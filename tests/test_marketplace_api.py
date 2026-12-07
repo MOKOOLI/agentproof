@@ -138,6 +138,11 @@ def test_consent_uses_authenticated_tenant_and_user(client) -> None:
     assert accepted.json()["tenant_id"] == "tenant-one"
     assert accepted.json()["granted_by"] == "user-1"
 
+    installations = test_client.get("/v1/marketplace/installations")
+    assert installations.status_code == 200
+    assert installations.json()["count"] == 1
+    assert installations.json()["items"][0]["slug"] == "web-research"
+
 
 def test_download_requires_consent_and_returns_digest_header(client) -> None:
     publisher_client, registry, _ = client
