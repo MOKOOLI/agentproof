@@ -100,9 +100,25 @@ def test_resume_cursor_rejects_missing_completed_step() -> None:
     plan = make_plan()
     cp = checkpoint(plan)
     events = [event for event in history(cp) if event["event_type"] != "worker.step_completed"]
-    with pytest.raises(PermissionError, match="history is incomplete"):
+    with pytest.raises(PermissionError, match="contiguous, ordered"):
         build_trusted_resume_cursor(
             tenant_id="tenant-a", run_id="run-a", attempt_id="attempt-c",
+            plan=plan, checkpoint=cp, events=events,
+        )
+
+
+def test_resume_cursor_rejects_out_of_order_completed_steps() -> None:
+    plan = make_plan()
+    cp = checkpoint(plan)
+    events = [
+        {"event_type": "worker.step_started", "payload": {"index": 1}},
+        {"event_type": "worker.step_completed", "payload": {"index": 0}},
+        {"event_type": "worker.step_started", "payload": {"index": 0}},
+        {"event_type": "worker.approval_required", "payload": cp},
+    ]
+    with pytest.raises(PermissionError, match="contiguous, ordered"):
+        build_trusted_resume_cursor(
+            tenant_id="tenant-a", run_id="run-a", attempt_id="attempt-out-of-order",
             plan=plan, checkpoint=cp, events=events,
         )
 
@@ -129,7 +145,7 @@ def test_resume_cursor_rejects_duplicate_or_multiple_approval_checkpoints() -> N
     plan = make_plan()
     cp = checkpoint(plan)
     events = history(cp) + [{"event_type": "worker.approval_required", "payload": cp}]
-    with pytest.raises(PermissionError, match="exactly one"):
+    with pytest.raises(PermissionError, match="contiguous, ordered"):
         build_trusted_resume_cursor(
             tenant_id="tenant-a", run_id="run-a", attempt_id="attempt-f",
             plan=plan, checkpoint=cp, events=events,
