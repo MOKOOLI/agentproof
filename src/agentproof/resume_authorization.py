@@ -1,0 +1,134 @@
+"""Fresh policy gate for each instruction in a trusted resume blueprint.
+
+The gate does not execute browser actions or consume a durable execution grant.
+It ensures only the instruction tagged approved_action may use approval evidence;
+bootstrap and continuation instructions require a fresh ordinary ALLOW.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from agentproof.approval_gate import (
+    ApprovalAuthorization,
+    ApprovalBinding,
+    CurrentBrowserAction,
+    validate_approved_browser_action,
+)
+from agentproof.manifest_policy import ManifestBoundAgentProof
+from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
+from agentproof.resume_plan import ResumeInstruction, TrustedResumePlan
+from agentproof.resume_cursor import canonical_resource
+
+
+@dataclass(frozen=True, slots=True)
+class ResumeInstructionAuthorization:
+    """Fresh decision for one planned instruction; not a side-effect token."""
+
+    instruction: ResumeInstruction
+    decision: Decision
+    approval: ApprovalAuthorization | None = None
+
+
+def authorize_resume_instruction(
+    *,
+    resume_plan: TrustedResumePlan,
+    instruction: ResumeInstruction,
+    engine: ManifestBoundAgentProof,
+    agent_id: str,
+    principal: Principal,
+    requester_id: str,
+    current_policy_revision: str,
+    approval_binding: ApprovalBinding | None = None,
+) -> ResumeInstructionAuthorization:
+    """Authorize one instruction against the pinned manifest and current policy.
+
+    Only the instruction tagged approved_action may use the exact human
+    approval binding. Context bootstrap and all later continuation steps
+    must receive ordinary ALLOW decisions. REQUIRE_APPROVAL on any of
+    those steps means pause for a new approval; DENY always fails closed.
+    The caller must additionally validate the live page hostname for reads,
+    active queue lease, cancellation, deadline and budgets, then consume the
+    one-time PostgreSQL execution grant immediately before the browser call.
+    """
+    if not isinstance(engine, ManifestBoundAgentProof):
+        raise TypeError("engine must enforce the pinned manifest permission ceiling")
+    if (
+        engine.manifest_digest != resume_plan.manifest_digest
+        or not isinstance(resume_plan.plan_digest, str)
+        or len(resume_plan.plan_digest) != 64
+    ):
+        raise PermissionError("resume runtime is not bound to the pinned plan manifest")
+    for name, value in (
+        ("agent_id", agent_id),
+        ("requester_id", requester_id),
+        ("tenant_id", resume_plan.tenant_id),
+        ("run_id", resume_plan.run_id),
+        ("attempt_id", resume_plan.attempt_id),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    if (
+        not isinstance(current_policy_revision, str)
+        or len(current_policy_revision) != 64
+        or any(char not in "0123456789abcdef" for char in current_policy_revision)
+    ):
+        raise ValueError("current_policy_revision must be a lowercase SHA-256 digest")
+
+    if instruction.action == "navigate":
+        if not isinstance(instruction.url, str):
+            raise ValueError("navigate instruction requires a URL")
+        if canonical_resource(instruction.url) != instruction.resource:
+            raise PermissionError("instruction URL does not match its canonical resource")
+        action = "browser.navigate"
+    elif instruction.action == "read_page":
+        if instruction.url is not None:
+            raise ValueError("read_page instruction must not contain a URL")
+        action = "browser.read"
+    else:
+        raise ValueError("resume instruction action is unsupported")
+
+    request = ToolAction(
+        agent=agent_id,
+        principal=principal,
+        action=action,
+        resource=instruction.resource,
+        context={
+            "browser_mode": "read_only",
+            "domain": instruction.resource,
+            "resume_purpose": instruction.purpose,
+            "step_index": instruction.step_index,
+        },
+    )
+    decision = engine.authorize(request)
+
+    if instruction.purpose == "approved_action":
+        if approval_binding is None:
+            raise PermissionError("approved action requires its exact human approval binding")
+        authorization = validate_approved_browser_action(
+            decision,
+            approval_binding,
+            CurrentBrowserAction(
+                tenant_id=resume_plan.tenant_id,
+                run_id=resume_plan.run_id,
+                requester_id=requester_id,
+                step_index=instruction.step_index,
+                action=action,
+                resource=instruction.resource,
+                plan_digest=resume_plan.plan_digest,
+                manifest_digest=resume_plan.manifest_digest,
+                policy_revision=current_policy_revision,
+            ),
+        )
+        return ResumeInstructionAuthorization(
+            instruction=instruction,
+            decision=decision,
+            approval=authorization,
+        )
+
+    if approval_binding is not None:
+        raise PermissionError("approval evidence cannot be reused for bootstrap or continuation")
+    if decision.status is not DecisionStatus.ALLOW:
+        raise PermissionError(
+            "bootstrap and continuation instructions require a fresh ordinary ALLOW decision"
+        )
+    return ResumeInstructionAuthorization(instruction=instruction, decision=decision)
