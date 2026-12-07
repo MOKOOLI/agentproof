@@ -175,6 +175,7 @@ async def test_approved_read_executes_only_with_matching_consumed_grant() -> Non
     await runtime.start()
     result = await runtime.execute_resume_instruction(
         authorization,
+        expected_lease_owner="worker-a",
         execution_grant=make_grant(authorization),
     )
 
@@ -202,7 +203,9 @@ async def test_approved_action_without_grant_fails_before_budget_or_page_read() 
 
     await runtime.start()
     with pytest.raises(PermissionError, match="consumed durable execution grant"):
-        await runtime.execute_resume_instruction(authorization)
+        await runtime.execute_resume_instruction(
+            authorization, expected_lease_owner="worker-a"
+        )
 
     assert store.actions_used == 0
 
@@ -270,7 +273,7 @@ async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
 
 @pytest.mark.asyncio
 async def test_continuation_cannot_reuse_approval_or_grant() -> None:
-    runtime, store, _, engine, policy, manifest = make_runtime(
+    runtime, store, _, _engine, policy, manifest = make_runtime(
         RuleEffect.ALLOW, "browser.read"
     )
     instruction = ResumeInstruction(
@@ -303,6 +306,7 @@ async def test_continuation_cannot_reuse_approval_or_grant() -> None:
     with pytest.raises(PermissionError, match="cannot be reused"):
         await runtime.execute_resume_instruction(
             authorization,
+            expected_lease_owner="worker-a",
             execution_grant=make_grant(authorization),
         )
 
@@ -342,7 +346,7 @@ async def test_runtime_rejects_policy_change_after_authorization() -> None:
 
 @pytest.mark.asyncio
 async def test_cancelled_run_cannot_execute_resume_instruction() -> None:
-    runtime, store, _, engine, policy, _ = make_runtime(
+    runtime, store, _, _engine, policy, _ = make_runtime(
         RuleEffect.ALLOW, "browser.read"
     )
     store.run.cancel_requested = True
