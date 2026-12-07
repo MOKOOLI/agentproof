@@ -1,0 +1,259 @@
+"""PostgreSQL tenant-scoped human approval records for browser runs."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from datetime import UTC, datetime
+from typing import Literal, cast
+
+from agentproof.browser_approvals import ApprovalStatus, BrowserApproval
+from agentproof.browser_runs import BrowserRunStatus
+from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+
+
+class PostgresBrowserApprovalStore:
+    """Persist approval evidence in the same PostgreSQL control-plane database."""
+
+    def __init__(
+        self,
+        run_store: PostgresBrowserRunStore,
+        *,
+        table_name: str = "agentproof_browser_approvals",
+    ) -> None:
+        if not isinstance(run_store, PostgresBrowserRunStore):
+            raise TypeError("run_store must be a PostgresBrowserRunStore")
+        if not isinstance(table_name, str) or not re.fullmatch(
+            r"agentproof_[a-z0-9_]{1,40}", table_name
+        ):
+            raise ValueError("table_name must be a safe agentproof_ SQL identifier")
+        self.run_store = run_store
+        self.table_name = table_name
+
+    @staticmethod
+    def _digest(run_id: str, step_index: int, action: str, resource: str) -> str:
+        value = json.dumps(
+            {"run_id": run_id, "step_index": step_index, "action": action, "resource": resource},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _from_row(row: tuple[object, ...]) -> BrowserApproval:
+        if len(row) != 13:
+            raise ValueError("stored browser approval row has an invalid shape")
+        if isinstance(row[4], bool) or not isinstance(row[4], int):
+            raise ValueError("stored browser approval step index is invalid")
+        text_fields = (0, 1, 2, 3, 5, 6, 7)
+        if any(not isinstance(row[index], str) for index in text_fields):
+            raise ValueError("stored browser approval row contains invalid text fields")
+        if row[8] not in ("pending", "approved", "denied"):
+            raise ValueError("stored browser approval status is invalid")
+        if not isinstance(row[9], datetime):
+            raise ValueError("stored browser approval timestamp is invalid")
+        if row[10] is not None and not isinstance(row[10], datetime):
+            raise ValueError("stored browser approval decision timestamp is invalid")
+        if row[11] is not None and not isinstance(row[11], str):
+            raise ValueError("stored browser approval decision identity is invalid")
+        if row[12] is not None and not isinstance(row[12], str):
+            raise ValueError("stored browser approval reason is invalid")
+        return BrowserApproval(
+            approval_id=cast(str, row[0]),
+            tenant_id=cast(str, row[1]),
+            run_id=cast(str, row[2]),
+            requested_by=cast(str, row[3]),
+            step_index=row[4],
+            action=cast(str, row[5]),
+            resource=cast(str, row[6]),
+            request_digest=cast(str, row[7]).strip(),
+            status=cast(ApprovalStatus, row[8]),
+            created_at=row[9].isoformat(),
+            decided_at=row[10].isoformat() if isinstance(row[10], datetime) else None,
+            decided_by=cast(str | None, row[11]),
+            reason=cast(str | None, row[12]),
+        )
+
+    @staticmethod
+    def _select_sql(table_name: str) -> str:
+        return f"""
+            SELECT approval_id, tenant_id, run_id, requested_by, step_index,
+                   action, resource, request_digest, status, created_at,
+                   decided_at, decided_by, reason
+            FROM {table_name}
+        """
+
+    def request(
+        self,
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        *,
+        step_index: int,
+        action: str,
+        resource: str,
+    ) -> BrowserApproval:
+        for name, value in (
+            ("tenant_id", tenant_id), ("run_id", run_id),
+            ("requested_by", requested_by), ("action", action), ("resource", resource),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("step_index must be a non-negative integer")
+        digest = self._digest(run_id, step_index, action, resource)
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT created_by, status, cancel_requested "
+                    f"FROM {self.run_store.runs_table} "
+                    "WHERE tenant_id = %s AND run_id = %s FOR UPDATE",
+                    (tenant_id, run_id),
+                )
+                run = cursor.fetchone()
+                if run is None:
+                    raise KeyError("browser run not found")
+                if run[0] != requested_by:
+                    raise PermissionError("only the run creator may request browser approval")
+                if (
+                    BrowserRunStatus(run[1]) is not BrowserRunStatus.AWAITING_APPROVAL
+                    or bool(run[2])
+                ):
+                    raise ValueError("browser run must be awaiting approval and not cancelled")
+                cursor.execute(
+                    self._select_sql(self.table_name)
+                    + " WHERE tenant_id = %s AND run_id = %s AND request_digest = %s "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    (tenant_id, run_id, digest),
+                )
+                existing = cursor.fetchone()
+                if existing is not None:
+                    return self._from_row(existing)
+                approval_id = uuid.uuid4().hex
+                now = datetime.now(UTC)
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.table_name} (
+                        tenant_id, approval_id, run_id, requested_by, step_index,
+                        action, resource, request_digest, status, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s)
+                    """,
+                    (
+                        tenant_id, approval_id, run_id, requested_by, step_index,
+                        action, resource, digest, now,
+                    ),
+                )
+                self.run_store._append_event(
+                    cursor, tenant_id, run_id, "approval.requested",
+                    {
+                        "approval_id": approval_id,
+                        "step_index": step_index,
+                        "action": action,
+                        "request_digest": digest,
+                    },
+                )
+        result = self.get(tenant_id, approval_id)
+        if result is None:
+            raise RuntimeError("created approval could not be retrieved")
+        return result
+
+    def get(self, tenant_id: str, approval_id: str) -> BrowserApproval | None:
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    self._select_sql(self.table_name)
+                    + " WHERE tenant_id = %s AND approval_id = %s",
+                    (tenant_id, approval_id),
+                )
+                row = cursor.fetchone()
+        return self._from_row(row) if row else None
+
+    def list_for_run(self, tenant_id: str, run_id: str) -> tuple[BrowserApproval, ...]:
+        if self.run_store.get_run(tenant_id, run_id) is None:
+            return ()
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    self._select_sql(self.table_name)
+                    + " WHERE tenant_id = %s AND run_id = %s "
+                    "ORDER BY created_at, approval_id",
+                    (tenant_id, run_id),
+                )
+                rows = cursor.fetchall()
+        return tuple(self._from_row(row) for row in rows)
+
+    def decide(
+        self,
+        tenant_id: str,
+        approval_id: str,
+        decided_by: str,
+        *,
+        decision: Literal["approved", "denied"],
+        expected_request_digest: str,
+        reason: str | None = None,
+    ) -> BrowserApproval:
+        if not isinstance(decided_by, str) or not decided_by.strip():
+            raise ValueError("decided_by must be a non-empty string")
+        if decision not in ("approved", "denied"):
+            raise ValueError("decision must be approved or denied")
+        if not isinstance(expected_request_digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", expected_request_digest
+        ):
+            raise ValueError("expected_request_digest must be a SHA-256 hex digest")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 1000):
+            raise ValueError("reason must be a string of at most 1000 characters")
+
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    self._select_sql(self.table_name)
+                    + " WHERE tenant_id = %s AND approval_id = %s FOR UPDATE",
+                    (tenant_id, approval_id),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise KeyError("browser approval not found")
+                approval = self._from_row(row)
+                if approval.status != "pending":
+                    raise ValueError("approval has already been decided")
+                if approval.request_digest != expected_request_digest:
+                    raise ValueError("approval request digest does not match")
+                cursor.execute(
+                    f"SELECT status, cancel_requested FROM {self.run_store.runs_table} "
+                    "WHERE tenant_id = %s AND run_id = %s FOR UPDATE",
+                    (tenant_id, approval.run_id),
+                )
+                run = cursor.fetchone()
+                if (
+                    run is None
+                    or BrowserRunStatus(run[0]) is not BrowserRunStatus.AWAITING_APPROVAL
+                    or bool(run[1])
+                ):
+                    raise ValueError("browser run is no longer awaiting approval")
+                if approval.requested_by == decided_by:
+                    raise PermissionError("requester cannot approve their own browser action")
+                now = datetime.now(UTC)
+                cursor.execute(
+                    f"""
+                    UPDATE {self.table_name}
+                    SET status = %s, decided_at = %s, decided_by = %s, reason = %s
+                    WHERE tenant_id = %s AND approval_id = %s AND status = 'pending'
+                    """,
+                    (decision, now, decided_by, reason, tenant_id, approval_id),
+                )
+                if int(cursor.rowcount) != 1:
+                    raise RuntimeError("approval decision was concurrently modified")
+                self.run_store._append_event(
+                    cursor, tenant_id, approval.run_id, "approval.decided",
+                    {
+                        "approval_id": approval_id,
+                        "decision": decision,
+                        "decided_by": decided_by,
+                        "request_digest": approval.request_digest,
+                    },
+                )
+        result = self.get(tenant_id, approval_id)
+        if result is None:
+            raise RuntimeError("decided approval could not be retrieved")
+        return result
