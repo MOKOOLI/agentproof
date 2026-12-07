@@ -66,6 +66,9 @@ class FakeRunStore:
         self.actions_used = 0
         self.events: list[tuple[str, dict[str, object]]] = []
         self.run = SimpleNamespace(
+            tenant_id="tenant-a",
+            run_id="run-a",
+            created_by="user-a",
             status=SimpleNamespace(value="running"),
             cancel_requested=False,
             created_at=datetime.now(UTC).isoformat(),
