@@ -1,0 +1,84 @@
+# Distributed browser job queue
+
+**Status:** PostgreSQL leased-queue primitive with integration tests. It is not yet wired into the local SQLite Browser Run API or a hosted worker service.
+
+## Why this exists
+
+The local BrowserWorker runs inside one Python process. PostgresBrowserJobQueue adds a shared coordination point so multiple independent worker processes can claim jobs without intentionally receiving the same live lease.
+
+The queue stores only:
+- tenant ID
+- browser run ID
+- attempt count and retry budget
+- availability and lease metadata
+- bounded last-error classification/text
+
+It does not store browser plans, credentials, cookies, page text, screenshots, or arbitrary job payloads.
+
+## Quick start
+
+Install the optional dependency:
+
+```bash
+pip install "agentproof[postgres]"
+```
+
+Create the queue with a TLS-protected PostgreSQL DSN from your secret manager:
+
+```python
+from agentproof import PostgresBrowserJobQueue
+
+queue = PostgresBrowserJobQueue(
+    dsn=DATABASE_URL,
+    table_name="agentproof_browser_jobs",
+)
+
+job = queue.enqueue(
+    tenant_id="tenant-123",
+    run_id="run-456",
+    max_attempts=4,
+)
+
+claimed = queue.claim("browser-worker-eu-1", lease_seconds=90)
+if claimed is not None:
+    # Resolve the tenant/run through the trusted control plane.
+    # Do not execute queue-supplied code or trust a client-supplied tenant.
+    if queue.heartbeat(
+        claimed.job_id,
+        "browser-worker-eu-1",
+        claimed.lease_token,
+        lease_seconds=90,
+    ):
+        # Execute only after loading the authoritative run and rechecking policy.
+        queue.acknowledge(
+            claimed.job_id,
+            "browser-worker-eu-1",
+            claimed.lease_token,
+        )
+```
+
+The example shows the coordination API only. It does not create or execute a browser session.
+
+## Lease and retry contract
+
+- enqueue is idempotent for (tenant_id, run_id).
+- claim uses a transaction and FOR UPDATE SKIP LOCKED; each claim increments attempts and issues a random lease token.
+- heartbeat, acknowledge, and fail require the exact worker ID and lease token, and reject expired leases. This fences off a worker whose lease has been replaced.
+- fail(retryable=True) returns the job to pending only while attempts remain; otherwise the job becomes dead.
+- reap_expired() recovers expired leases, returning jobs with attempts remaining to pending and moving exhausted jobs to dead.
+- Workers should heartbeat well before lease expiry and stop work immediately when heartbeat fails.
+- A queue lease is not a browser-action authorization. The worker must re-check run ownership, cancellation, budgets, manifest consent, and current AgentProof policy immediately before every action.
+
+## Operational requirements
+
+Run a periodic reaper (or call reap_expired from a supervised scheduler). Monitor pending age, lease expirations, retry counts, and dead-letter volume. Use a least-privilege database role, TLS, connection pooling appropriate to worker concurrency, and bounded worker concurrency.
+
+## Current limitations and next integration steps
+
+- Browser run state and approval evidence still use the SQLite single-host prototype. A multi-host deployment must move run state, approvals, and queue coordination to a shared PostgreSQL-backed persistence layer before enabling distributed execution.
+- Queue insertion is not yet transactionally coupled to run creation. The hosted control plane needs a transactional outbox or a single PostgreSQL transaction to prevent a run being created without a corresponding queue job.
+- The queue does not yet include a scheduler, priority/fairness policy, per-tenant concurrency limits, worker capability routing, or hosted worker lifecycle.
+- A lease cannot guarantee exactly-once external side effects. Browser workers must be idempotent where possible and must re-authorize every action; a worker crash after a website side effect but before acknowledgement requires reconciliation, not blind replay.
+- This primitive does not provide browser container isolation, secure egress, remote event streaming, or a production service.
+
+Do not deploy distributed browser execution based on this queue alone.
