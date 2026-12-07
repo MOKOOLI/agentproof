@@ -115,6 +115,16 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert decided.status == "approved"
         resume_store = PostgresBrowserApprovalResumeStore(run_store)
+        with pytest.raises(ValueError, match="digest"):
+            resume_store.consume_approved(
+                "tenant-a", approval.approval_id, "admin-2",
+                expected_request_digest="0" * 64,
+            )
+        with pytest.raises(PermissionError):
+            resume_store.consume_approved(
+                "tenant-a", approval.approval_id, "user-1",
+                expected_request_digest=approval.request_digest,
+            )
         resumed = resume_store.consume_approved(
             "tenant-a", approval.approval_id, "admin-2",
             expected_request_digest=approval.request_digest,
