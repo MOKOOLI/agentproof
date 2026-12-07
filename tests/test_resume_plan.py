@@ -80,10 +80,11 @@ def test_approved_navigation_resumes_at_checkpoint_without_replaying_prefix() ->
 
     resumed = build(plan, cursor)
 
-    assert [(item.purpose, item.step_index, item.action) for item in resumed.instructions] == [
-        ("approved_action", 2, "navigate"),
-        ("continuation", 3, "read_page"),
+    assert [(item.purpose, item.step_index, item.action, item.resource) for item in resumed.instructions] == [
+        ("approved_action", 2, "navigate", "example.com"),
+        ("continuation", 3, "read_page", "example.com"),
     ]
+    assert resumed.policy_revision == cursor.policy_revision
     assert all(item.step_index >= 2 for item in resumed.instructions)
 
 
@@ -105,10 +106,10 @@ def test_approved_read_bootstraps_context_once_but_does_not_replay_prior_logical
 
     resumed = build(plan, cursor)
 
-    assert [(item.purpose, item.step_index, item.action, item.url) for item in resumed.instructions] == [
-        ("bootstrap", 2, "navigate", "https://example.com/context"),
-        ("approved_action", 3, "read_page", None),
-        ("continuation", 4, "navigate", "https://example.org/final"),
+    assert [(item.purpose, item.step_index, item.action, item.resource, item.url) for item in resumed.instructions] == [
+        ("bootstrap", 2, "navigate", "example.com", "https://example.com/context"),
+        ("approved_action", 3, "read_page", "example.com", None),
+        ("continuation", 4, "navigate", "example.org", "https://example.org/final"),
     ]
     # Bootstrap is context reconstruction only, not a replay of the completed
     # logical step at index 2. The approved read and later suffix are distinct.
