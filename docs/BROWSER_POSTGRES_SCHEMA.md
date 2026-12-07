@@ -37,8 +37,14 @@ are not constrained by RLS.
 The dispatcher is implemented in `agentproof.browser_outbox`:
 
 ```python
-from agentproof import PostgresBrowserJobQueue, PostgresBrowserOutboxDispatcher
+from agentproof import (
+    PostgresBrowserJobQueue,
+    PostgresBrowserOutboxDispatcher,
+    PostgresBrowserRunStore,
+)
 
+run_store = PostgresBrowserRunStore(database_url)
+run = run_store.create_run(tenant_id, user_id, agent_slug, agent_version)
 queue = PostgresBrowserJobQueue(database_url)  # creates the leased jobs table
 dispatcher = PostgresBrowserOutboxDispatcher(database_url)
 
@@ -54,17 +60,21 @@ transaction**. A process crash rolls back both operations. The unique
 Concurrent dispatchers do not claim the same row while its transaction is
 open. The dispatcher does not lease rows separately or execute browser work.
 
-The run-creation API is **not yet** using this outbox transaction. Until a
-PostgreSQL run store is implemented, the current Browser Run API and approval
-store still use SQLite. The dispatcher is a usable primitive, not a complete
-distributed execution deployment.
+The `PostgresBrowserRunStore` is now implemented. Its `create_run` operation
+inserts the queued run, appends `run.created`, and inserts
+`browser.run.requested` in one PostgreSQL transaction. The store applies the
+tenant context on every operation and implements run listing, transitions,
+event history, cancellation, and atomic action-budget consumption.
+
+The current Browser Run API is still typed and wired to the SQLite run store,
+and the browser approval store remains SQLite. The new PostgreSQL store is
+available as a library primitive but is not yet selected by the hosted API.
 
 ## Remaining integration
 
-- PostgreSQL run and approval stores with tenant-context transaction wrappers.
-- One transaction that creates the run, appends `run.created`, and inserts the
-  outbox row.
-- Authenticated API wiring and migrations managed by deployment tooling.
+- PostgreSQL approval store with tenant-context transaction wrappers.
+- Authenticated Browser API wiring for the PostgreSQL run and approval stores.
+- Deployment-managed migrations and database-role/RLS provisioning.
 - A supervised dispatcher loop and isolated browser workers.
 - End-to-end recovery, cancellation, and approval-resume tests.
 
