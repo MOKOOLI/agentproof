@@ -12,7 +12,7 @@ import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 
 from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
 
@@ -94,19 +94,19 @@ class SQLiteBrowserApprovalStore:
         if any(value is not None and not isinstance(value, str) for value in row[10:13]):
             raise ValueError("stored browser approval decision fields are invalid")
         return BrowserApproval(
-            approval_id=row[0],
-            tenant_id=row[1],
-            run_id=row[2],
-            requested_by=row[3],
+            approval_id=cast(str, row[0]),
+            tenant_id=cast(str, row[1]),
+            run_id=cast(str, row[2]),
+            requested_by=cast(str, row[3]),
             step_index=row[4],
-            action=row[5],
-            resource=row[6],
-            request_digest=row[7],
-            status=row[8],
-            created_at=row[9],
-            decided_at=row[10],
-            decided_by=row[11],
-            reason=row[12],
+            action=cast(str, row[5]),
+            resource=cast(str, row[6]),
+            request_digest=cast(str, row[7]),
+            status=cast(ApprovalStatus, row[8]),
+            created_at=cast(str, row[9]),
+            decided_at=cast(str | None, row[10]),
+            decided_by=cast(str | None, row[11]),
+            reason=cast(str | None, row[12]),
         )
 
     def request(
