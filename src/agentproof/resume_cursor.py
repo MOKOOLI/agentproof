@@ -222,8 +222,17 @@ def build_trusted_resume_cursor(
             continue
         event_index = payload.get("index")
         if event_type in {"worker.step_started", "worker.step_completed"}:
-            if isinstance(event_index, bool) or not isinstance(event_index, int):
+            if (
+                isinstance(event_index, bool)
+                or not isinstance(event_index, int)
+                or not 0 <= event_index < len(steps)
+            ):
                 raise ValueError("worker event contains an invalid step index")
+            expected_action = _ACTIONS.get(steps[event_index].action)
+            if payload.get("action") != steps[event_index].action:
+                raise PermissionError("worker event action does not match the pinned plan step")
+            if expected_action is None:
+                raise ValueError("worker event references an unsupported plan action")
             progress.append(
                 ("started" if event_type == "worker.step_started" else "completed", event_index)
             )
