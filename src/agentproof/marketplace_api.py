@@ -182,4 +182,14 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return asdict(consent)
 
+    @router.get("/installations")
+    async def list_installations(request: Request, limit: int = 100) -> dict[str, Any]:
+        identity = await identity_for(request)
+        if not identity.tenant_id:
+            raise HTTPException(status_code=403, detail="Tenant membership required")
+        if not 1 <= limit <= 200:
+            raise HTTPException(status_code=400, detail="limit must be between 1 and 200")
+        items = registry.list_installations(identity.tenant_id, limit=limit)
+        return {"items": [asdict(item) for item in items], "count": len(items)}
+
     return router
