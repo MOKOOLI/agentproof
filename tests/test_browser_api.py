@@ -135,6 +135,10 @@ def test_browser_run_reads_and_cancellation_are_tenant_scoped(browser_api) -> No
     ).json()
     run_id = created["run_id"]
 
+    details = client.get(f"/v1/browser/runs/{run_id}")
+    assert details.status_code == 200
+    assert details.json()["tenant_id"] == "tenant-a"
+
     events = client.get(f"/v1/browser/runs/{run_id}/events")
     assert events.status_code == 200
     assert events.json()["count"] == 1
