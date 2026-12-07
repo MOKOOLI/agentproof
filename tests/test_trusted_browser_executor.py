@@ -220,3 +220,42 @@ def test_normal_executor_rejects_resume_job_before_loading_run_or_runtime() -> N
     assert runs.lookup_calls == 0
     assert registry.consent_calls == 0
     assert not created
+
+
+def test_executor_rejects_manifest_bound_policy_for_different_manifest() -> None:
+    from agentproof.manifest_policy import ManifestBoundAgentProof
+    from agentproof.policy import Policy, PolicyRule, RuleEffect
+
+    runs = FakeRuns(run())
+    registry = FakeRegistry(consent=True)
+    pinned = manifest()
+    altered = AgentManifest.from_dict({
+        "schema_version": 1, "slug": "read-only-helper", "name": "Read only helper",
+        "version": "1.0.0", "description": "A test agent", "publisher_id": "publisher_a",
+        "runtime": "python3.12", "entrypoint": "agent.main:run",
+        "permissions": {"actions": ["browser.read", "browser.navigate"],
+                        "domains": ["other.example"], "data_access": []},
+    })
+    engine = ManifestBoundAgentProof(
+        Policy(rules=(PolicyRule(
+            id="allow", effect=RuleEffect.ALLOW, action="*", resource="*"
+        ),)),
+        altered,
+    )
+
+    class MismatchedRuntime:
+        tenant_id = "tenant-a"
+        run_id = "run-1"
+
+        def __init__(self) -> None:
+            self.engine = engine
+
+    @asynccontextmanager
+    async def factory(_job, _run, _manifest):
+        yield MismatchedRuntime()
+
+    executor = TrustedBrowserExecutor(runs, registry, FakePlans(), factory)
+    with pytest.raises(PermissionError, match="not bound to the pinned agent manifest"):
+        asyncio.run(executor(job()))
+
+    assert engine.manifest_digest != pinned.content_digest()
