@@ -29,6 +29,12 @@ Request:
 - The run is created in `queued` state with validated action, duration, and page-text budgets.
 - The endpoint does not execute the agent or launch a browser.
 
+### List run history
+
+`GET /v1/browser/runs?limit=50`
+
+Returns a keyset-paginated run history. By default, authenticated users see only runs they created. Principals with the trusted `tenant_admin` or `admin` role can see all runs in their authenticated tenant. Pagination uses the pair `before_created_at` and `before_run_id` from `next_cursor`; both must be supplied together.
+
 ### Read run state
 
 `GET /v1/browser/runs/{run_id}`
