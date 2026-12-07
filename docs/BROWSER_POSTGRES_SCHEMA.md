@@ -2,7 +2,7 @@
 
 The first PostgreSQL control-plane migration is available at
 `migrations/0001_browser_control_plane.sql`. Approval checkpoint binding is added by
-`migrations/0004_browser_approval_binding.sql`; one-time resume attempts and their dedicated outbox are added by `migrations/0005_browser_resume_attempts.sql`. Apply both after the initial control-plane migration and before using the updated PostgreSQL approval adapters.
+`migrations/0004_browser_approval_binding.sql`; one-time resume attempts and their dedicated outbox are added by `migrations/0005_browser_resume_attempts.sql`. Attempt-aware queue jobs are added by `migrations/0006_attempt_aware_browser_jobs.sql`. Apply the migrations in order after the initial control-plane migration and before using the updated PostgreSQL adapters.
 
 It creates tenant-scoped tables for:
 - browser run lifecycle and bounded action budgets;
@@ -56,8 +56,7 @@ count = dispatcher.dispatch_pending(tenant_id, limit=50)
 For each tenant, it selects ready pending outbox rows with
 `FOR UPDATE SKIP LOCKED`, inserts only tenant/run references into the leased
 job table, and marks the outbox row delivered in the **same database
-transaction**. A process crash rolls back both operations. The unique
-(tenant_id, run_id) constraint on the queue makes re-dispatch idempotent.
+transaction**. A process crash rolls back both operations. The normal-run partial unique index on (tenant_id, run_id) makes initial dispatch idempotent. Resume jobs use a separate partial unique index on (tenant_id, attempt_id), allowing multiple separately fenced resume attempts for the same run without colliding with its original job.
 Concurrent dispatchers do not claim the same row while its transaction is
 open. The dispatcher does not lease rows separately or execute browser work.
 
