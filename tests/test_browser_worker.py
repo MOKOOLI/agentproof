@@ -150,7 +150,15 @@ def test_worker_pauses_when_policy_requires_approval(tmp_path) -> None:
     assert paused.actions_used == 0
     assert page.goto_calls == []
     events = store.list_events("tenant-a", run.run_id)
-    assert any(event.event_type == "worker.approval_required" for event in events)
+    approval_events = [
+        event for event in events if event.event_type == "worker.approval_required"
+    ]
+    assert len(approval_events) == 1
+    checkpoint = approval_events[0].payload
+    assert checkpoint["index"] == 0
+    assert checkpoint["action"] == "navigate"
+    assert checkpoint["resource"] == "www.example.com"
+    assert checkpoint["plan_digest"] is None
 
 
 def test_worker_fails_closed_when_policy_denies_action(tmp_path) -> None:
