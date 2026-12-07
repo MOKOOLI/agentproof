@@ -231,6 +231,28 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             "tenant-a", resumed.attempt_id, claimed_job.job_id,
             "resume-worker", claimed_job.lease_token,
         )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE agentproof_browser_resume_attempts "
+                    "SET lease_expires_at = NOW() - INTERVAL '1 second' "
+                    "WHERE tenant_id = %s AND attempt_id = %s",
+                    ("tenant-a", resumed.attempt_id),
+                )
+        with pytest.raises(PermissionError, match="attempt lease is expired"):
+            resume_store.assert_active_lease(
+                "tenant-a", resumed.attempt_id, claimed_job.job_id,
+                "resume-worker", claimed_job.lease_token,
+            )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE agentproof_browser_resume_attempts "
+                    "SET lease_expires_at = (SELECT lease_expires_at "
+                    "FROM agentproof_browser_jobs WHERE job_id = %s) "
+                    "WHERE tenant_id = %s AND attempt_id = %s",
+                    (claimed_job.job_id, "tenant-a", resumed.attempt_id),
+                )
         with pytest.raises(PermissionError, match="identity"):
             resume_store.claim_for_lease(
                 "tenant-a", resumed.attempt_id, claimed_job.job_id,
