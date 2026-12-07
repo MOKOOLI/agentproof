@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Protocol, Literal
+from urllib.parse import urlparse
 
 from agentproof.browser_runs import BrowserRun, BrowserRunStatus
 from agentproof.browser_runtime import BrowserActionResult, BrowserRunStoreProtocol, PolicyGatedBrowserRuntime
@@ -17,6 +18,10 @@ class BrowserWorkerRunStoreProtocol(BrowserRunStoreProtocol, Protocol):
     def transition(
         self, tenant_id: str, run_id: str, target: BrowserRunStatus, *,
         error: str | None = None,
+    ) -> BrowserRun: ...
+
+    def pause_for_approval(
+        self, tenant_id: str, run_id: str, payload: dict[str, object]
     ) -> BrowserRun: ...
 
 
@@ -62,11 +67,24 @@ class BrowserWorker:
         self.tenant_id = tenant_id
         self.run_id = run_id
 
-    async def execute(self, steps: tuple[BrowserStep, ...]) -> BrowserRun:
+    async def execute(
+        self,
+        steps: tuple[BrowserStep, ...],
+        *,
+        plan_digest: str | None = None,
+        manifest_digest: str | None = None,
+    ) -> BrowserRun:
         if not steps or len(steps) > 100:
             raise ValueError("a browser plan must contain between 1 and 100 steps")
         if steps[0].action != "navigate":
             raise ValueError("the first browser plan step must be navigate")
+        for name, digest in (("plan_digest", plan_digest), ("manifest_digest", manifest_digest)):
+            if digest is not None and (
+                not isinstance(digest, str)
+                or len(digest) != 64
+                or any(char not in "0123456789abcdef" for char in digest)
+            ):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
 
         run = self.run_store.get_run(self.tenant_id, self.run_id)
         if run is None:
@@ -105,21 +123,20 @@ class BrowserWorker:
                     result = await self.runtime.read_page()
 
                 if result.decision.status is DecisionStatus.REQUIRE_APPROVAL:
-                    self.run_store.transition(
-                        self.tenant_id,
-                        self.run_id,
-                        BrowserRunStatus.AWAITING_APPROVAL,
+                    current_url = step.url if step.action == "navigate" else self.runtime.page.url
+                    resource = urlparse(current_url or "").hostname
+                    if not resource:
+                        raise RuntimeError("approval checkpoint has no canonical browser resource")
+                    checkpoint: dict[str, object] = {
+                        "index": index,
+                        "action": step.action,
+                        "resource": resource,
+                        "plan_digest": plan_digest,
+                        "manifest_digest": manifest_digest,
+                    }
+                    return self.run_store.pause_for_approval(
+                        self.tenant_id, self.run_id, checkpoint
                     )
-                    self.run_store.append_event(
-                        self.tenant_id,
-                        self.run_id,
-                        "worker.approval_required",
-                        {"index": index, "action": step.action},
-                    )
-                    current = self.run_store.get_run(self.tenant_id, self.run_id)
-                    if current is None:
-                        raise RuntimeError("browser run disappeared")
-                    return current
 
                 if not result.executed:
                     return self.run_store.transition(
