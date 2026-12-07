@@ -8,13 +8,23 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from agentproof.engine import AgentProof
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
+
+
+class BrowserRunStoreProtocol(Protocol):
+    """Minimal durable run-store interface consumed by the browser runtime."""
+
+    def append_event(
+        self, tenant_id: str, run_id: str, event_type: str, payload: Mapping[str, Any]
+    ) -> Any: ...
+
+    def consume_action_budget(self, tenant_id: str, run_id: str) -> Any: ...
 
 
 class LocatorProtocol(Protocol):
@@ -66,6 +76,9 @@ class PolicyGatedBrowserRuntime:
         navigation_timeout_ms: int = 45_000,
         read_timeout_ms: int = 10_000,
         max_text_chars: int = 12_000,
+        run_store: BrowserRunStoreProtocol | None = None,
+        tenant_id: str | None = None,
+        run_id: str | None = None,
     ) -> None:
         if not agent_id.strip():
             raise ValueError("agent_id must be a non-empty string")
@@ -112,7 +125,19 @@ class PolicyGatedBrowserRuntime:
         self.allowed_domains = frozenset(normalized)
         self.navigation_timeout_ms = navigation_timeout_ms
         self.read_timeout_ms = read_timeout_ms
+        if (run_store is None) != (tenant_id is None or run_id is None):
+            raise ValueError("run_store, tenant_id, and run_id must be supplied together")
+        if run_store is not None and (
+            not isinstance(tenant_id, str)
+            or not tenant_id.strip()
+            or not isinstance(run_id, str)
+            or not run_id.strip()
+        ):
+            raise ValueError("tenant_id and run_id must be non-empty strings")
         self.max_text_chars = max_text_chars
+        self.run_store = run_store
+        self.tenant_id = tenant_id
+        self.run_id = run_id
         self._guard_installed = False
 
     async def start(self) -> None:
@@ -120,6 +145,10 @@ class PolicyGatedBrowserRuntime:
         if not self._guard_installed:
             await self.page.route("**/*", self._guard_route)
             self._guard_installed = True
+            self._record_event(
+                "browser.guard_installed",
+                {"allowed_domains": sorted(self.allowed_domains)},
+            )
 
     def _validate_url(self, url: str) -> str:
         parsed = urlparse(url)
@@ -157,12 +186,35 @@ class PolicyGatedBrowserRuntime:
         )
         return self.engine.authorize(request)
 
+    def _record_event(self, event_type: str, payload: Mapping[str, Any]) -> None:
+        if self.run_store is not None and self.tenant_id is not None and self.run_id is not None:
+            self.run_store.append_event(
+                self.tenant_id, self.run_id, event_type, payload
+            )
+
+    def _authorize_and_budget(self, action: str, host: str) -> Decision:
+        decision = self._authorize(action, host)
+        self._record_event(
+            "browser.policy_decision",
+            {
+                "action": action,
+                "domain": host,
+                "decision": decision.status.value,
+                "matched_rule_ids": list(decision.matched_rule_ids),
+            },
+        )
+        if decision.status is DecisionStatus.ALLOW and self.run_store is not None:
+            if self.tenant_id is None or self.run_id is None:
+                raise RuntimeError("run identity is missing")
+            self.run_store.consume_action_budget(self.tenant_id, self.run_id)
+        return decision
+
     async def navigate(self, url: str) -> BrowserActionResult:
         """Navigate to an allowlisted HTTPS URL after policy authorization."""
         if not self._guard_installed:
             raise RuntimeError("call start() to install the browser network guard first")
         host = self._validate_url(url)
-        decision = self._authorize("browser.navigate", host)
+        decision = self._authorize_and_budget("browser.navigate", host)
         if decision.status is not DecisionStatus.ALLOW:
             return BrowserActionResult(decision=decision, executed=False)
         await self.page.goto(
@@ -173,6 +225,10 @@ class PolicyGatedBrowserRuntime:
         final_host = self._validate_url(self.page.url)
         if final_host != host:
             raise RuntimeError("navigation changed host unexpectedly; result withheld")
+        self._record_event(
+            "browser.navigation_completed",
+            {"domain": final_host, "path": urlparse(self.page.url).path},
+        )
         return BrowserActionResult(
             decision=decision,
             executed=True,
@@ -184,11 +240,15 @@ class PolicyGatedBrowserRuntime:
         if not self._guard_installed:
             raise RuntimeError("call start() to install the browser network guard first")
         host = self._validate_url(self.page.url)
-        decision = self._authorize("browser.read", host)
+        decision = self._authorize_and_budget("browser.read", host)
         if decision.status is not DecisionStatus.ALLOW:
             return BrowserActionResult(decision=decision, executed=False)
         visible_text = await self.page.locator("body").inner_text(
             timeout=self.read_timeout_ms
+        )
+        self._record_event(
+            "browser.page_read",
+            {"domain": host, "characters_returned": min(len(visible_text), self.max_text_chars)},
         )
         return BrowserActionResult(
             decision=decision,
