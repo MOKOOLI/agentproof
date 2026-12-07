@@ -136,7 +136,7 @@ def authorize_resume_instruction(
     decision = engine.authorize(request)
 
     if instruction.purpose == "approved_action":
-        if approval_binding is None:
+        if not isinstance(approval_binding, ApprovalBinding):
             raise PermissionError("approved action requires its exact human approval binding")
         authorization = validate_approved_browser_action(
             decision,
