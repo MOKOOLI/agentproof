@@ -75,7 +75,7 @@ class ResumeStateStore(Protocol):
 
 ResumeRuntimeFactory = Callable[
     [BrowserJob, BrowserRun, AgentManifest],
-    AbstractAsyncContextManager[PolicyGatedBrowserRuntime],
+    AbstractAsyncContextManager[Any],
 ]
 
 
