@@ -221,3 +221,70 @@ def test_run_history_is_creator_scoped_with_tenant_admin_pagination(browser_api)
     assert second_page.status_code == 200
     assert second_page.json()["count"] == 1
     assert second_page.json()["items"][0]["created_by"] != first_page.json()["items"][0]["created_by"]
+
+
+
+def test_browser_approval_api_requires_tenant_admin_and_persists_decision(browser_api):
+    client, run_store, registry, _ = browser_api
+    created = client.post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    ).json()
+    run_id = created["run_id"]
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.RUNNING)
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.AWAITING_APPROVAL)
+
+    requested = client.post(
+        f"/v1/browser/runs/{run_id}/approvals",
+        json={
+            "step_index": 0,
+            "action": "browser.navigate",
+            "resource": "https://docs.example.com/",
+        },
+    )
+    assert requested.status_code == 201
+    approval = requested.json()
+    assert approval["status"] == "pending"
+
+    denied_app = FastAPI()
+    denied_app.include_router(
+        create_browser_router(
+            run_store, registry,
+            lambda request: MarketplaceIdentity(
+                user_id="reviewer", tenant_id="tenant-a", roles=("viewer",)
+            ),
+        )
+    )
+    denied = TestClient(denied_app).post(
+        f"/v1/browser/approvals/{approval['approval_id']}/decision",
+        json={"decision": "approved", "request_digest": approval["request_digest"]},
+    )
+    assert denied.status_code == 403
+
+    admin_app = FastAPI()
+    admin_app.include_router(
+        create_browser_router(
+            run_store, registry,
+            lambda request: MarketplaceIdentity(
+                user_id="reviewer", tenant_id="tenant-a", roles=("tenant_admin",)
+            ),
+        )
+    )
+    admin = TestClient(admin_app)
+    decision = admin.post(
+        f"/v1/browser/approvals/{approval['approval_id']}/decision",
+        json={
+            "decision": "approved",
+            "request_digest": approval["request_digest"],
+            "reason": "Reviewed against requested scope",
+        },
+    )
+    assert decision.status_code == 200
+    assert decision.json()["status"] == "approved"
+    assert decision.json()["decided_by"] == "reviewer"
+
+    listed = admin.get(f"/v1/browser/runs/{run_id}/approvals")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["status"] == "approved"
+    # Approval evidence does not silently resume or execute the paused run.
+    assert run_store.get_run("tenant-a", run_id).status is BrowserRunStatus.AWAITING_APPROVAL
