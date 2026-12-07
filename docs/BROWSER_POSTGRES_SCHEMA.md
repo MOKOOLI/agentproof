@@ -6,7 +6,7 @@ The first PostgreSQL control-plane migration is available at
 It creates tenant-scoped tables for:
 - browser run lifecycle and bounded action budgets;
 - append-only run events with per-run sequence numbers;
-- immutable approval decisions bound to request digests;
+- approval decisions bound to request digests;
 - a transactional outbox row linked to each requested browser run.
 
 ## Tenant isolation
@@ -25,32 +25,55 @@ SET LOCAL agentproof.tenant_id = 'tenant-from-authentication';
 COMMIT;
 ```
 
-Never derive this setting from an untrusted request body, URL parameter, queue
-message, or browser page. Use a dedicated least-privilege application role;
-database superusers and roles with BYPASSRLS are not constrained by RLS.
+The `PostgresBrowserOutboxDispatcher` sets this context from its explicit
+tenant argument using transaction-local `set_config`. That argument must be
+resolved by trusted server authentication code, never copied from an untrusted
+request body, URL parameter, queue message, or browser page. Use a dedicated
+least-privilege application role; database superusers and roles with BYPASSRLS
+are not constrained by RLS.
 
-## Transactional outbox contract
+## Transactional outbox dispatcher
 
-The intended create-run transaction is:
+The dispatcher is implemented in `agentproof.browser_outbox`:
 
-1. Insert the queued run.
-2. Append its `run.created` event.
-3. Insert one `browser.run.requested` outbox row.
-4. Commit all three writes together.
+```python
+from agentproof import PostgresBrowserJobQueue, PostgresBrowserOutboxDispatcher
 
-A dispatcher will lease pending outbox rows, enqueue only tenant/run references
-into `agentproof_browser_jobs`, and mark the outbox row delivered in a single
-database transaction. The unique (tenant_id, run_id) constraints make retries
-idempotent.
+queue = PostgresBrowserJobQueue(database_url)  # creates the leased jobs table
+dispatcher = PostgresBrowserOutboxDispatcher(database_url)
 
-**Important:** this migration is a schema foundation, not a completed runtime
-integration. The current Browser Run API and approval store still use SQLite;
-the PostgreSQL stores, tenant-context transaction wrapper, outbox dispatcher,
-and API wiring are future implementation work. Do not enable distributed
-browser workers solely because this migration exists.
+# Call only with tenant_id from the trusted authentication context.
+count = dispatcher.dispatch_pending(tenant_id, limit=50)
+```
+
+For each tenant, it selects ready pending outbox rows with
+`FOR UPDATE SKIP LOCKED`, inserts only tenant/run references into the leased
+job table, and marks the outbox row delivered in the **same database
+transaction**. A process crash rolls back both operations. The unique
+(tenant_id, run_id) constraint on the queue makes re-dispatch idempotent.
+Concurrent dispatchers do not claim the same row while its transaction is
+open. The dispatcher does not lease rows separately or execute browser work.
+
+The run-creation API is **not yet** using this outbox transaction. Until a
+PostgreSQL run store is implemented, the current Browser Run API and approval
+store still use SQLite. The dispatcher is a usable primitive, not a complete
+distributed execution deployment.
+
+## Remaining integration
+
+- PostgreSQL run and approval stores with tenant-context transaction wrappers.
+- One transaction that creates the run, appends `run.created`, and inserts the
+  outbox row.
+- Authenticated API wiring and migrations managed by deployment tooling.
+- A supervised dispatcher loop and isolated browser workers.
+- End-to-end recovery, cancellation, and approval-resume tests.
+
+Do not enable distributed browser workers solely because the queue and
+outbox-dispatch primitives exist.
 
 ## Validation
 
 `tests/test_browser_migrations.py` applies the migration twice in an isolated
-schema, verifies the run/outbox relationship, and confirms rollback removes
-both records. CI runs this test when `AGENTPROOF_TEST_POSTGRES_DSN` is set.
+schema, creates the queue table, verifies that dispatch is idempotent, and
+checks that one tenant's dispatch does not publish another tenant's outbox row.
+CI runs this test when `AGENTPROOF_TEST_POSTGRES_DSN` is set.
