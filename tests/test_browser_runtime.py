@@ -31,7 +31,11 @@ class FakeRoute:
 
 
 class FakeLocator:
+    def __init__(self, timeouts: list[int | None]) -> None:
+        self.timeouts = timeouts
+
     async def inner_text(self, *, timeout: int | None = None) -> str:
+        self.timeouts.append(timeout)
         return "visible page text " * 20
 
 
@@ -40,6 +44,8 @@ class FakePage:
         self.url = "about:blank"
         self.route_handler: Callable[[Any], Awaitable[None]] | None = None
         self.goto_calls: list[str] = []
+        self.goto_timeouts: list[int] = []
+        self.read_timeouts: list[int | None] = []
 
     async def route(
         self, pattern: str, handler: Callable[[Any], Awaitable[None]]
@@ -54,6 +60,7 @@ class FakePage:
         if route.aborted:
             raise RuntimeError("request blocked by browser egress guard")
         self.goto_calls.append(url)
+        self.goto_timeouts.append(timeout)
         self.url = url
         return None
 
@@ -62,7 +69,7 @@ class FakePage:
 
     def locator(self, selector: str) -> FakeLocator:
         assert selector == "body"
-        return FakeLocator()
+        return FakeLocator(self.read_timeouts)
 
 
 def make_engine(
@@ -333,3 +340,84 @@ def test_runtime_requires_run_identity_when_run_store_is_configured(tmp_path) ->
             run_store=store,
             tenant_id="tenant-a",
         )
+
+
+def test_runtime_caps_navigation_and_read_timeouts_to_remaining_run_budget(tmp_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
+
+    store = SQLiteBrowserRunStore(tmp_path / "deadline-runs.sqlite")
+    run = store.create_run(
+        "tenant-a",
+        "user-1",
+        "web-research",
+        "1.0.0",
+        max_duration_seconds=20,
+    )
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE agentproof_browser_runs SET created_at = ? WHERE run_id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=15)).isoformat(), run.run_id),
+        )
+    store.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
+    page = FakePage()
+    runtime = PolicyGatedBrowserRuntime(
+        page,
+        make_engine(),
+        agent_id="research-agent",
+        principal=Principal("user-1"),
+        allowed_domains=("www.example.com",),
+        navigation_timeout_ms=45_000,
+        read_timeout_ms=10_000,
+        run_store=store,
+        tenant_id="tenant-a",
+        run_id=run.run_id,
+    )
+
+    async def execute():
+        await runtime.start()
+        await runtime.navigate("https://www.example.com/")
+        await runtime.read_page()
+
+    asyncio.run(execute())
+
+    assert 1 <= page.goto_timeouts[0] < 10_000
+    assert 1 <= page.read_timeouts[0] < 10_000
+
+
+def test_runtime_refuses_operation_after_run_deadline(tmp_path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
+
+    store = SQLiteBrowserRunStore(tmp_path / "expired-runs.sqlite")
+    run = store.create_run(
+        "tenant-a", "user-1", "web-research", "1.0.0", max_duration_seconds=1
+    )
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE agentproof_browser_runs SET created_at = ? WHERE run_id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=3)).isoformat(), run.run_id),
+        )
+    store.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
+    page = FakePage()
+    runtime = PolicyGatedBrowserRuntime(
+        page,
+        make_engine(),
+        agent_id="research-agent",
+        principal=Principal("user-1"),
+        allowed_domains=("www.example.com",),
+        run_store=store,
+        tenant_id="tenant-a",
+        run_id=run.run_id,
+    )
+
+    async def execute():
+        await runtime.start()
+        await runtime.navigate("https://www.example.com/")
+
+    with pytest.raises(RuntimeError, match="duration budget exhausted"):
+        asyncio.run(execute())
+
+    assert page.goto_calls == []
