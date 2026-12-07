@@ -6,7 +6,7 @@ manifest, consent and plan data before constructing a per-run runtime context.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
