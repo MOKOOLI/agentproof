@@ -1,10 +1,10 @@
 # Local browser worker orchestration
 
-**Status:** bounded in-process worker prototype; it is not a distributed queue or hosted browser service.
+**Status:** typed read-only execution primitive now supports SQLite and PostgreSQL run stores. The separate lease-fenced queue consumer is documented in [DISTRIBUTED_WORKER.md](DISTRIBUTED_WORKER.md); neither component alone is a hosted browser service.
 
 ## Execution model
 
-`BrowserWorker` coordinates a single `SQLiteBrowserRunStore`, a `PolicyGatedBrowserRuntime`, and a typed read-only plan.
+`BrowserWorker` coordinates a run store implementing the worker protocol (SQLite or PostgreSQL), a `PolicyGatedBrowserRuntime`, and a typed read-only plan.
 
 Supported steps:
 - `BrowserStep("navigate", "https://allowed.example/path")`
@@ -27,4 +27,4 @@ The first step must navigate. Plans are limited to 100 steps. Clicks, form submi
 - Durable approval evidence is now available through `SQLiteBrowserApprovalStore` and the authenticated Browser API. Decisions are tenant-scoped, digest-bound, immutable, limited to trusted tenant admins, and cannot be self-approved.\n- Approval resume is **not** implemented: an approved record does not resume a worker or override the policy engine. The run remains paused until a future worker-resume protocol rechecks the exact action/resource, current policy, cancellation state, and budgets.
 - Each Playwright navigation/read timeout is capped by the remaining run deadline. Cancellation remains cooperative; a currently running browser operation is not forcefully interrupted before its bounded timeout.
 - The worker receives an already-created browser page. Browser process isolation, worker scheduling, and remote access are separate components still required for hosted deployment.
-- The current worker and SQLite ledger are intended for local/single-host development only.
+- PostgreSQL run-store support is covered by an integration test, but the queue consumer is not yet composed with this execution primitive. The current worker does not yet load a trusted plan from Marketplace artifacts or construct an isolated browser context.
