@@ -120,3 +120,23 @@ router = create_marketplace_router(registry, trusted_identity_resolver)
 Published metadata and artifacts are globally discoverable to authenticated Marketplace users. Tenant installation-consent rows use forced RLS with the transaction-local \`agentproof.tenant_id\` context. Published versions are immutable through a database trigger; deployment grants must additionally deny UPDATE and DELETE to the application role. The API role needs SELECT/INSERT on versions, SELECT/INSERT/UPDATE on tenant consents, and must not own the tables or have \`BYPASSRLS\`.
 
 The migration does not provision roles or grants: those are environment-specific deployment responsibilities. The application must use a least-privilege role and must not apply migrations with its runtime credentials.
+
+
+## Immutable PostgreSQL browser plans
+
+Apply \`migrations/0003_browser_plans.sql\` after \`0001_browser_control_plane.sql\`. \`PostgresBrowserPlanStore\` stores a bounded JSON plan (maximum 100 steps / 64 KiB), bound to a tenant, run, creator, and exact Marketplace manifest digest. Plans are immutable at the database layer and protected by forced tenant RLS.
+
+The trusted executor reloads the plan and verifies that its manifest digest matches the exact published version before constructing a browser runtime. This prevents a plan created for one permission set from being replayed against another version. The plan store does not authorize destinations: the runtime must still enforce exact-domain permissions and policy on each navigation/read action.
+
+Example:
+
+\`\`\`python
+from agentproof import PostgresBrowserPlanStore
+
+plans = PostgresBrowserPlanStore(database_url)
+plans.save_plan(
+    tenant_id, run_id, steps,
+    authenticated_user_id=authenticated_user_id,
+    expected_manifest_digest=published.manifest_digest,
+)
+\`\`\`
