@@ -10,7 +10,12 @@ def setup(tmp_path):
     runs = SQLiteBrowserRunStore(tmp_path / "approvals.sqlite")
     run = runs.create_run("tenant-a", "requester", "web-agent", "1.0.0")
     runs.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
-    runs.transition("tenant-a", run.run_id, BrowserRunStatus.AWAITING_APPROVAL)
+    runs.pause_for_approval(
+        "tenant-a", run.run_id,
+        {"index": 2, "action": "browser.navigate", "resource": "https://example.com/",
+         "plan_digest": "a" * 64, "manifest_digest": "b" * 64,
+         "policy_revision": "c" * 64},
+    )
     approvals = SQLiteBrowserApprovalStore(runs)
     return runs, run, approvals
 
@@ -29,6 +34,9 @@ def test_request_persists_idempotent_digest_bound_approval_and_event(tmp_path):
     assert first == second
     assert first.status == "pending"
     assert first.request_digest
+    assert first.plan_digest == "a" * 64
+    assert first.manifest_digest == "b" * 64
+    assert first.policy_revision == "c" * 64
     assert approvals.get("tenant-b", first.approval_id) is None
     events = runs.list_events("tenant-a", run.run_id)
     assert events[-1].event_type == "approval.requested"
