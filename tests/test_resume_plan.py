@@ -135,7 +135,7 @@ def test_resume_rejects_manifest_digest_mismatch() -> None:
     changed = Plan(plan.steps, manifest_digest="d" * 64)
 
     with pytest.raises(PermissionError, match="manifest"):
-        build_resume_instructions(plan=changed, cursor=cursor)
+        build(changed, cursor)
 
 
 def test_resume_rejects_cursor_action_or_resource_mismatch() -> None:
@@ -161,7 +161,7 @@ def test_resume_rejects_forged_cursor_digest() -> None:
     forged = replace(cursor, checkpoint_digest="0" * 64)
 
     with pytest.raises(PermissionError, match="integrity digest"):
-        build_resume_instructions(plan=plan, cursor=forged)
+        build(plan, forged)
 
 
 def test_read_resume_requires_exact_prior_navigation_context() -> None:
@@ -178,4 +178,4 @@ def test_read_resume_requires_exact_prior_navigation_context() -> None:
     )
 
     with pytest.raises(PermissionError, match="bootstrap"):
-        build_resume_instructions(plan=plan, cursor=cursor)
+        build(plan, cursor)
