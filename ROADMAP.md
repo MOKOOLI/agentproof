@@ -50,12 +50,14 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Authenticated tenant-scoped Browser Run Control API prototype (consent-pinned run creation, state, events, and cancellation)
 - [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets
 - [x] PostgreSQL leased browser job queue with SKIP LOCKED claims, fenced leases, heartbeat, retries, and dead-letter recovery
+- [x] Async lease-fenced worker consumer with heartbeat supervision, stale-lease cancellation, safe error classification, and opt-in retry classification
 - [x] PostgreSQL browser control-plane migration with tenant-scoped runs, events, approvals, transactional outbox, and RLS policies
 - [x] PostgreSQL run store with RLS tenant context, lifecycle transitions, event sequencing, cancellation, action budgets, and atomic run + event + outbox creation
 - [x] PostgreSQL approval store with tenant context, idempotent requests, requester/approver separation, immutable decisions, and transactional audit events
 - [x] Tenant-scoped transactional outbox dispatcher that atomically inserts queue references and marks outbox events delivered
 - [x] Browser API router supports explicit PostgreSQL run/approval store injection (Marketplace registry remains SQLite)
-- [ ] Isolated Playwright workers, remote event streaming, cancellation propagation, and hosted tenant/run orchestration
+- [ ] Production executor adapter that loads trusted plans and composes PostgreSQL run/approval stores, consent checks, policy reauthorization, and isolated Playwright contexts
+- [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [ ] Hosted API composition, deployment-managed migrations/RLS roles, PostgreSQL Marketplace registry, artifact retention, metering, quotas, and live event streaming
