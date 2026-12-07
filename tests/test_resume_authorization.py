@@ -187,6 +187,17 @@ def test_continuation_requires_fresh_allow_and_no_old_approval() -> None:
         action="read_page",
         resource="example.com",
     )
+    with pytest.raises(PermissionError, match="exact human approval binding"):
+        authorize_resume_instruction(
+            resume_plan=make_plan(instruction),
+            instruction=instruction,
+            engine=make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read"),
+            agent_id="read-only-helper",
+            principal=Principal("user-a"),
+            requester_id="user-a",
+            current_policy_revision=POLICY_REVISION,
+        )
+
     engine = make_engine(RuleEffect.ALLOW, "browser.read")
 
     result = authorize_resume_instruction(
