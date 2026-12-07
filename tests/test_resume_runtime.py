@@ -457,3 +457,31 @@ async def test_resume_runtime_rejects_different_authoritative_run_creator() -> N
         )
 
     assert store.actions_used == 0
+
+
+@async_test
+async def test_resume_runtime_rechecks_live_queue_lease_immediately_before_browser_call() -> None:
+    runtime, store, page, engine, _policy, manifest = make_runtime(
+        RuleEffect.REQUIRE_APPROVAL, "browser.navigate"
+    )
+    instruction = ResumeInstruction(
+        purpose="approved_action",
+        step_index=4,
+        action="navigate",
+        resource="example.com",
+        url="https://example.com/approved",
+    )
+    authorization = make_approved_authorization(instruction, engine, manifest)
+    await runtime.start()
+
+    with pytest.raises(PermissionError, match="lease is no longer active"):
+        await runtime.execute_resume_instruction(
+            authorization,
+            expected_lease_owner="worker-a",
+            expected_lease_token="lease-token-a",
+            execution_grant=make_grant(authorization),
+            lease_guard=lambda: False,
+        )
+
+    assert page.goto_calls == []
+    assert store.actions_used == 1
