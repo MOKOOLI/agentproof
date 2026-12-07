@@ -8,6 +8,7 @@ the uploaded manifest alone.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import sqlite3
 from contextlib import closing
@@ -54,8 +55,13 @@ class SQLiteAgentRegistry:
         self.database = str(database)
         if self.database == ":memory:":
             raise ValueError("SQLiteAgentRegistry requires a file-backed database")
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be greater than zero")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a finite number greater than zero")
         self.timeout_seconds = timeout_seconds
         with closing(self._connect()) as connection:
             connection.executescript(
