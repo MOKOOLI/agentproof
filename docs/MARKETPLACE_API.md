@@ -29,7 +29,7 @@ Responses: `201` published, `400` malformed request, `401` authentication failur
 
 ### List and inspect
 
-- `GET /v1/marketplace/agents?limit=50` (authenticated; limit 1–100)
+- `GET /v1/marketplace/agents?query=research&publisher_id=publisher-one&limit=50` (authenticated; optional metadata query and publisher filter; limit 1–100)
 - `GET /v1/marketplace/agents/{slug}/versions/{version}` (authenticated)
 
 These return metadata only, never artifact bytes.
