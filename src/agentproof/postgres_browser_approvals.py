@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal, cast
 
-from agentproof.browser_approvals import ApprovalStatus, BrowserApproval
+from agentproof.browser_approvals import BrowserApproval
 from agentproof.browser_runs import BrowserRunStatus
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 
