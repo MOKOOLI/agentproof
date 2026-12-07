@@ -6,13 +6,27 @@ from agentproof.approval_gate import ApprovalBinding
 from agentproof.manifest import AgentManifest
 from agentproof.manifest_policy import ManifestBoundAgentProof
 from agentproof.models import DecisionStatus, Principal
-from agentproof.policy import Policy, PolicyRule, RuleEffect
+from agentproof.policy import Policy, PolicyRule, RuleEffect, policy_revision_digest
 from agentproof.resume_authorization import authorize_resume_instruction
 from agentproof.resume_plan import ResumeInstruction, TrustedResumePlan
 
 
 PLAN_DIGEST = "a" * 64
-POLICY_REVISION = "c" * 64
+def make_policy(effect: RuleEffect, action: str, resource: str = "example.com", description: str = ""):
+    return Policy(rules=(
+        PolicyRule(
+            id="tenant-rule",
+            effect=effect,
+            action=action,
+            resource=resource,
+            description=description,
+        ),
+    ))
+
+
+POLICY_REVISION = policy_revision_digest(
+    make_policy(RuleEffect.REQUIRE_APPROVAL, "browser.read")
+)
 
 
 def make_manifest() -> AgentManifest:
@@ -34,15 +48,9 @@ def make_manifest() -> AgentManifest:
 
 
 def make_engine(effect: RuleEffect, action: str, resource: str = "example.com"):
-    policy = Policy(rules=(
-        PolicyRule(
-            id="tenant-rule",
-            effect=effect,
-            action=action,
-            resource=resource,
-        ),
-    ))
-    return ManifestBoundAgentProof(policy, make_manifest())
+    return ManifestBoundAgentProof(
+        make_policy(effect, action, resource), make_manifest()
+    )
 
 
 def make_plan(instruction: ResumeInstruction) -> TrustedResumePlan:
@@ -93,7 +101,9 @@ def test_approved_action_requires_fresh_require_approval_and_exact_binding() -> 
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision=POLICY_REVISION,
+            current_policy_revision=policy_revision_digest(
+                make_policy(RuleEffect.REQUIRE_APPROVAL, "browser.read")
+            ),
         )
 
     result = authorize_resume_instruction(
@@ -143,19 +153,22 @@ def test_policy_revision_change_invalidates_old_approval() -> None:
         resource="example.com",
     )
     manifest = make_manifest()
+    changed_policy = make_policy(
+        RuleEffect.REQUIRE_APPROVAL, "browser.read", description="changed policy"
+    )
+    engine = ManifestBoundAgentProof(changed_policy, manifest)
 
     with pytest.raises(PermissionError, match="policy_revision"):
         authorize_resume_instruction(
             resume_plan=make_plan(instruction),
             instruction=instruction,
-            engine=make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read"),
+            engine=engine,
             agent_id="read-only-helper",
             principal=Principal("user-a"),
             requester_id="user-a",
-            current_policy_revision="d" * 64,
+            current_policy_revision=policy_revision_digest(changed_policy),
             approval_binding=make_approval(manifest),
         )
-
 
 def test_bootstrap_requires_ordinary_allow_and_cannot_reuse_approval() -> None:
     instruction = ResumeInstruction(
@@ -322,4 +335,34 @@ def test_resume_gate_binds_runtime_agent_and_principal_to_pinned_identity() -> N
             principal=Principal("attacker"),
             requester_id="user-a",
             current_policy_revision=POLICY_REVISION,
+        )
+
+
+
+def test_approval_attempt_must_match_the_resume_attempt() -> None:
+    instruction = ResumeInstruction(
+        purpose="approved_action",
+        step_index=4,
+        action="read_page",
+        resource="example.com",
+    )
+    manifest = make_manifest()
+    wrong_attempt = ApprovalBinding(
+        **{
+            **make_approval(manifest).__dict__,
+            "attempt_id": "different-attempt",
+        }
+    )
+    engine = make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read")
+
+    with pytest.raises(PermissionError, match="attempt"):
+        authorize_resume_instruction(
+            resume_plan=make_plan(instruction),
+            instruction=instruction,
+            engine=engine,
+            agent_id="read-only-helper",
+            principal=Principal("user-a"),
+            requester_id="user-a",
+            current_policy_revision=policy_revision_digest(engine.policy),
+            approval_binding=wrong_attempt,
         )
