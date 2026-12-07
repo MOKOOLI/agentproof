@@ -48,6 +48,9 @@ def build_resume_instructions(
     *,
     plan: Any,
     cursor: TrustedResumeCursor,
+    tenant_id: str,
+    run_id: str,
+    attempt_id: str,
 ) -> TrustedResumePlan:
     """Build the exact uncompleted suffix, with context-only bootstrap if needed.
 
@@ -61,6 +64,15 @@ def build_resume_instructions(
     """
     if not isinstance(cursor, TrustedResumeCursor):
         raise ValueError("cursor must be a TrustedResumeCursor")
+    for name, value in (("tenant_id", tenant_id), ("run_id", run_id), ("attempt_id", attempt_id)):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    if (
+        cursor.tenant_id != tenant_id
+        or cursor.run_id != run_id
+        or cursor.attempt_id != attempt_id
+    ):
+        raise PermissionError("resume cursor tenant, run, or attempt identity mismatch")
 
     steps = getattr(plan, "steps", None)
     plan_digest = getattr(plan, "plan_digest", None)
@@ -75,6 +87,7 @@ def build_resume_instructions(
     if (
         not isinstance(manifest_digest, str)
         or len(manifest_digest) != 64
+        or any(char not in "0123456789abcdef" for char in manifest_digest)
         or cursor.manifest_digest != manifest_digest
     ):
         raise PermissionError("resume cursor is bound to a different agent manifest")
