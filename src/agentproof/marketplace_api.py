@@ -105,11 +105,22 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
         return published_payload(item)
 
     @router.get("/agents")
-    async def list_agents(request: Request, limit: int = 50) -> dict[str, Any]:
+    async def list_agents(
+        request: Request,
+        limit: int = 50,
+        query: str | None = None,
+        publisher_id: str | None = None,
+    ) -> dict[str, Any]:
         await identity_for(request)
         if not 1 <= limit <= 100:
             raise HTTPException(status_code=400, detail="limit must be between 1 and 100")
-        items = registry.list_versions(limit=limit)
+        if query is not None and (not query.strip() or len(query) > 100):
+            raise HTTPException(status_code=400, detail="query must contain 1 to 100 characters")
+        if publisher_id is not None and (not publisher_id.strip() or len(publisher_id) > 64):
+            raise HTTPException(status_code=400, detail="invalid publisher_id filter")
+        items = registry.list_versions(
+            limit=limit, query=query, publisher_id=publisher_id
+        )
         return {"items": [published_payload(item) for item in items], "count": len(items)}
 
     @router.get("/agents/{slug}/versions/{version}")
