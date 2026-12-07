@@ -114,8 +114,13 @@ class SQLiteBrowserApprovalStore:
             raise ValueError("stored browser approval row contains invalid text fields")
         if row[8] not in ("pending", "approved", "denied"):
             raise ValueError("stored browser approval status is invalid")
-        if any(value is not None and not isinstance(value, str) for value in row[10:13]):
-            raise ValueError("stored browser approval decision fields are invalid")
+        if any(value is not None and not isinstance(value, str) for value in row[10:16]):
+            raise ValueError("stored browser approval decision or binding fields are invalid")
+        for value in row[13:16]:
+            if value is not None and (
+                len(value) != 64 or any(char not in "0123456789abcdef" for char in value)
+            ):
+                raise ValueError("stored browser approval binding digest is malformed")
         return BrowserApproval(
             approval_id=cast(str, row[0]),
             tenant_id=cast(str, row[1]),
