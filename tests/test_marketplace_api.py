@@ -186,3 +186,31 @@ def test_download_requires_consent_and_returns_digest_header(client) -> None:
     assert response.status_code == 200
     assert response.headers["x-agentproof-sha256"]
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_upload_streaming_stops_at_size_limit_without_buffering_remaining_chunks() -> None:
+    from agentproof.marketplace_api import _read_limited_body
+
+    class FakeRequest:
+        def __init__(self) -> None:
+            self.yielded = 0
+
+        async def stream(self):
+            for chunk in (b"1234", b"5678", b"remaining"):
+                self.yielded += 1
+                yield chunk
+
+    request = FakeRequest()
+
+    async def read():
+        return await _read_limited_body(request, 6)
+
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as error:
+        import asyncio
+
+        asyncio.run(read())
+
+    assert error.value.status_code == 413
+    assert request.yielded == 2
