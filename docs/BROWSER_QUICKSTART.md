@@ -1,36 +1,75 @@
-# Local LinkedIn browser proof of concept
+# Local LinkedIn browser and relay quickstart
 
-This is a local, user-visible browser bootstrap. It is not a hosted remote browser and does not create a connection from ChatGPT to the user's computer.
+AgentProof's first LinkedIn integration runs on the account owner's computer. It does not ask for or store passwords, MFA codes, or cookies.
 
 ## Install
 
-```bash
-python -m pip install -e ".[browser]"
-playwright install chromium
+```powershell
+python -m pip install -e ".[browser,relay,dev]"
+python -m playwright install chromium
 ```
 
-## Open LinkedIn
+## Option A: open the local LinkedIn browser
 
-```bash
+```powershell
 agentproof-browser linkedin
 ```
 
-A visible Chromium window opens with a persistent local profile under `~/.agentproof/browser-profiles/linkedin`. Complete login and any verification directly on LinkedIn. AgentProof does not collect passwords, one-time codes, or session cookies. The profile directory contains sensitive authenticated browser state: keep it private, do not commit it, and delete it from your machine to revoke the local copy of the session.
+A visible Chromium window opens with a persistent profile under `~/.agentproof/browser-profiles/linkedin`. Complete login and any verification directly on LinkedIn. The profile contains sensitive authenticated browser state: keep it private, do not commit it, and delete the profile directory to remove the local session copy.
 
-After login, return to the terminal and press Enter. The tool reports a basic session heuristic. It does not guarantee that LinkedIn will permit automation or that every account page is accessible.
+## Option B: start the authenticated local relay
 
-## Measure local navigation
-
-```bash
-agentproof-browser benchmark --url https://www.linkedin.com/
+```powershell
+agentproof-relay
 ```
 
-This launches one local Chromium instance and records five repeated navigations to DOMContentLoaded, reporting browser startup, first navigation, median, and p95. Change the count with `--samples 10` (1–20). It is a diagnostic measurement, not a fair comparison with TinyFish. A meaningful comparison must use the same machine/region, target URL, login state, network, wait condition, cache state, and repeated trials.
+The relay opens the same persistent LinkedIn browser and listens only on `127.0.0.1:8765`. It prints a random one-session bearer token in the terminal. Keep the token private; do not paste it into public issues, source code, or chat. Complete sign-in directly in the browser.
 
-## Boundaries
+In a second PowerShell window, set the token printed by the relay:
 
-- Only LinkedIn HTTPS URLs are allowed by this first proof of concept.
-- Login and MFA are completed manually by the account owner.
-- No CAPTCHA or anti-bot bypass is attempted.
-- Do not use this proof of concept for unattended posting, bulk actions, or account/security changes.
-- A future hosted control plane must use tenant-isolated workers, secret vaulting, egress filtering, action-bound approvals, and durable audit events before public release.
+```powershell
+$env:AGENTPROOF_TOKEN = "PASTE_LOCAL_TOKEN_HERE"
+```
+
+Check the session:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8765/v1/status -Headers @{ Authorization = "Bearer $env:AGENTPROOF_TOKEN" }
+```
+
+Read visible page text (maximum 12,000 characters):
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8765/v1/read-page -Headers @{ Authorization = "Bearer $env:AGENTPROOF_TOKEN" }
+```
+
+Navigate only to LinkedIn HTTPS URLs:
+
+```powershell
+$body = @{ url = "https://www.linkedin.com/feed/" } | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8765/v1/navigate -Method Post -ContentType "application/json" -Headers @{ Authorization = "Bearer $env:AGENTPROOF_TOKEN" } -Body $body
+```
+
+Stop the relay with Ctrl+C. The token is regenerated on every launch.
+
+## API boundaries
+
+- `GET /health`: local liveness check; no account data.
+- `GET /v1/status`: authenticated current URL, title, and a best-effort session hint.
+- `GET /v1/read-page`: authenticated visible page text only.
+- `POST /v1/navigate`: authenticated navigation restricted to `linkedin.com` HTTPS.
+- No arbitrary JavaScript, cookie export, credential collection, message sending, post publishing, bulk actions, or account changes.
+- Requests are loopback-only, require a random bearer token, reject non-local origins, and send no-store response headers.
+- CAPTCHA, MFA, and anti-bot controls are not bypassed.
+
+## Latency benchmark
+
+```powershell
+agentproof-browser benchmark --url https://www.linkedin.com/ --samples 10
+```
+
+The benchmark reports browser startup, first navigation, median, and p95 for repeated local Chromium navigations to DOMContentLoaded. It is not a vendor comparison. A fair TinyFish comparison must use the same machine/region, URL, authentication state, network, wait condition, cache state, and repeated trials.
+
+## ChatGPT connection status
+
+The local relay is currently reachable only from programs running on the same computer. It does **not** make this chat able to reach localhost. A future remote bridge must use an authenticated outbound connection, short-lived pairing, tenant isolation, explicit action approvals, and durable audit logging before remote browser control is enabled.
