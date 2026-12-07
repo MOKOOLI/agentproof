@@ -212,7 +212,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         # A resume attempt can only be claimed using the exact active queue lease.
         first_claim = queue.claim("resume-worker")
         second_claim = queue.claim("resume-worker")
-        claimed_job = first_claim if first_claim and first_claim.job_kind == "resume" else second_claim
+        claimed_job = (
+            first_claim
+            if first_claim is not None and first_claim.job_kind == "resume"
+            else second_claim
+        )
         assert claimed_job is not None and claimed_job.job_kind == "resume"
         assert claimed_job.attempt_id == resumed.attempt_id
         assert claimed_job.lease_token is not None
