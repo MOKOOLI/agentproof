@@ -48,7 +48,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [ ] Isolated Playwright workers, remote event streaming, cancellation, and tenant/run lifecycle
 - [ ] Human approval pause/resume and durable authorization evidence for side-effecting browser actions
 - [ ] Human approval pause/resume for side-effecting browser actions
-- [ ] Durable run events, artifacts, metering, cancellation, and quotas
+- [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets\n- [ ] Hosted PostgreSQL run store, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace installation consent, evaluations, moderation, and creator analytics
 - [ ] Paid plans and usage-based billing after cost validation
 
