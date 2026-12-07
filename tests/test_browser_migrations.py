@@ -10,6 +10,7 @@ from psycopg.conninfo import make_conninfo
 
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.browser_runs import BrowserRunStatus
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
@@ -66,6 +67,34 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
 
         running = run_store.transition("tenant-a", run_a.run_id, BrowserRunStatus.RUNNING)
         assert running.status is BrowserRunStatus.RUNNING
+        awaiting = run_store.transition(
+            "tenant-a", run_a.run_id, BrowserRunStatus.AWAITING_APPROVAL
+        )
+        assert awaiting.status is BrowserRunStatus.AWAITING_APPROVAL
+        approval_store = PostgresBrowserApprovalStore(run_store)
+        approval = approval_store.request(
+            "tenant-a", run_a.run_id, "user-1",
+            step_index=0, action="browser.navigate", resource="https://example.com",
+        )
+        duplicate = approval_store.request(
+            "tenant-a", run_a.run_id, "user-1",
+            step_index=0, action="browser.navigate", resource="https://example.com",
+        )
+        assert duplicate.approval_id == approval.approval_id
+        with pytest.raises(PermissionError):
+            approval_store.decide(
+                "tenant-a", approval.approval_id, "user-1",
+                decision="approved", expected_request_digest=approval.request_digest,
+            )
+        decided = approval_store.decide(
+            "tenant-a", approval.approval_id, "admin-1",
+            decision="approved", expected_request_digest=approval.request_digest,
+        )
+        assert decided.status == "approved"
+        running_again = run_store.transition(
+            "tenant-a", run_a.run_id, BrowserRunStatus.RUNNING
+        )
+        assert running_again.status is BrowserRunStatus.RUNNING
         budgeted = run_store.consume_action_budget("tenant-a", run_a.run_id)
         assert budgeted.actions_used == 1
         run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
@@ -76,8 +105,9 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert cancelled.status is BrowserRunStatus.CANCELLED
         events = run_store.list_events("tenant-a", run_a.run_id)
-        assert [event.sequence for event in events] == list(range(1, 7))
+        assert [event.sequence for event in events] == list(range(1, 11))
         assert events[-1].payload["to"] == "cancelled"
+        assert approval_store.get("tenant-b", approval.approval_id) is None
 
         dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
         assert dispatcher.dispatch_pending("tenant-a") == 1
