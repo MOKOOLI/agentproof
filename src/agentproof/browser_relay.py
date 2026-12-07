@@ -12,7 +12,7 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
 from agentproof.browser import DEFAULT_PROFILE, ALLOWED_HOSTS, _validate_url
@@ -110,7 +110,7 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         return {"ok": True, "service": "agentproof-local-relay", "auth_required_for_control": True}
 
     @app.get("/v1/status")
-    async def status(authorization: str | None = Header(default=None)) -> dict[str, object]:
+    async def status(authorization: Annotated[str | None, Header()] = None) -> dict[str, object]:
         await require_token(authorization)
         page = state.get("page")
         if page is None:
