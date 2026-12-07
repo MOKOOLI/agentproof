@@ -215,3 +215,20 @@ def test_upload_streaming_stops_at_size_limit_without_buffering_remaining_chunks
 
     assert error.value.status_code == 413
     assert request.yielded == 2
+
+
+def test_identity_resolver_claims_are_type_checked(client) -> None:
+    _, registry, _ = client
+    app = FastAPI()
+    app.include_router(
+        create_marketplace_router(
+            registry,
+            lambda request: MarketplaceIdentity(
+                user_id="user-1",
+                publisher_id="publisher-one",
+                roles=["publisher"],  # type: ignore[arg-type]
+            ),
+        )
+    )
+    response = TestClient(app).get("/v1/marketplace/agents")
+    assert response.status_code == 401
