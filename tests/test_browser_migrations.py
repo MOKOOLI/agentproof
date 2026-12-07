@@ -445,10 +445,25 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
         cancel_requested = run_store.request_cancel("tenant-a", run_a.run_id)
         assert cancel_requested.cancel_requested is True
-        cancelled = run_store.transition(
-            "tenant-a", run_a.run_id, BrowserRunStatus.CANCELLED
+        cancelled = resume_store.finish_attempt(
+            "tenant-a",
+            resumed.attempt_id,
+            job_id=retry_claim.job_id,
+            worker_id="resume-worker-retry",
+            lease_token=retry_claim.lease_token,
+            outcome="cancelled",
         )
         assert cancelled.status is BrowserRunStatus.CANCELLED
+        finished_attempt = resume_store.get("tenant-a", resumed.attempt_id)
+        assert finished_attempt is not None
+        assert finished_attempt.status == "failed"
+        assert finished_attempt.lease_owner is None
+        assert finished_attempt.lease_token is None
+        with pytest.raises(PermissionError, match="missing or expired"):
+            resume_store.assert_active_lease(
+                "tenant-a", resumed.attempt_id, retry_claim.job_id,
+                "resume-worker-retry", retry_claim.lease_token,
+            )
         events = run_store.list_events("tenant-a", run_a.run_id)
         assert [event.sequence for event in events] == list(range(1, len(events) + 1))
         assert events[-1].payload["to"] == "cancelled"
