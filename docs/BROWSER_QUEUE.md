@@ -1,6 +1,6 @@
 # Distributed browser job queue
 
-**Status:** PostgreSQL leased-queue primitive with integration tests. It is not yet wired into the local SQLite Browser Run API or a hosted worker service.
+**Status:** PostgreSQL leased-queue primitive plus an async lease-fenced consumer. The browser executor and hosted service composition are still incomplete.
 
 ## Why this exists
 
@@ -57,7 +57,7 @@ if claimed is not None:
         )
 ```
 
-The example shows the coordination API only. It does not create or execute a browser session.
+The example shows the queue coordination API only. It does not create or execute a browser session. See [DISTRIBUTED_WORKER.md](DISTRIBUTED_WORKER.md) for the lease-fenced async consumer and its executor contract.
 
 ## Lease and retry contract
 
@@ -81,7 +81,7 @@ A tenant-scoped schema foundation and transactional-outbox design are documented
 
 - Browser run state and approval evidence still use the SQLite single-host prototype. A multi-host deployment must move run state, approvals, and queue coordination to a shared PostgreSQL-backed persistence layer before enabling distributed execution.
 - Queue insertion is not yet transactionally coupled to run creation. The hosted control plane needs a transactional outbox or a single PostgreSQL transaction to prevent a run being created without a corresponding queue job.
-- The queue does not yet include a scheduler, priority/fairness policy, per-tenant concurrency limits, worker capability routing, or hosted worker lifecycle.
+- The async consumer does not yet load trusted run plans, check Marketplace consent, resolve approvals, transition the PostgreSQL run ledger, or create isolated browser contexts. See [DISTRIBUTED_WORKER.md](DISTRIBUTED_WORKER.md).\n- The queue does not yet include a scheduler, priority/fairness policy, per-tenant concurrency limits, worker capability routing, or hosted worker lifecycle.
 - A lease cannot guarantee exactly-once external side effects. Browser workers must be idempotent where possible and must re-authorize every action; a worker crash after a website side effect but before acknowledgement requires reconciliation, not blind replay.
 - This primitive does not provide browser container isolation, secure egress, remote event streaming, or a production service.
 
