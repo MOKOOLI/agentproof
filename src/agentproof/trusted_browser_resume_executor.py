@@ -8,6 +8,7 @@ later instruction needs a new approval; approval renewal is a separate flow.
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol
 
@@ -124,95 +125,95 @@ class TrustedBrowserResumeExecutor:
         )
         if attempt.run_id != run_id or attempt.tenant_id != tenant_id:
             raise PermissionError("resume attempt does not match the queue reference")
-        run = self.run_store.get_run(tenant_id, run_id)
-        if run is None:
-            raise LookupError("authoritative browser run not found")
-        if (
-            run.tenant_id != tenant_id
-            or run.run_id != run_id
-            or run.created_by != attempt.resumed_by
-            or run.status is not BrowserRunStatus.QUEUED
-            or run.cancel_requested
-        ):
-            raise PermissionError("resume run is not queued for this requester and attempt")
-
-        published = self.registry.get(run.agent_slug, run.agent_version)
-        if published is None:
-            raise LookupError("pinned marketplace agent version not found")
-        if published.slug != run.agent_slug or published.version != run.agent_version:
-            raise PermissionError("registry returned a different pinned agent version")
-        manifest = AgentManifest.from_dict(__import__("json").loads(published.manifest_json))
-        if (
-            manifest.slug != run.agent_slug
-            or manifest.version != run.agent_version
-            or manifest.publisher_id != published.publisher_id
-            or manifest.content_digest() != published.manifest_digest
-            or published.manifest_digest != attempt.manifest_digest
-        ):
-            raise PermissionError("pinned manifest identity or digest mismatch")
-        if not self.registry.has_installation_consent(
-            tenant_id, run.agent_slug, run.agent_version, published.manifest_digest
-        ):
-            raise PermissionError("tenant has not consented to this exact agent version")
-
-        plan = self.plan_store.load_plan(tenant_id, run_id)
-        if (
-            plan.tenant_id != tenant_id
-            or plan.run_id != run_id
-            or plan.created_by != run.created_by
-            or plan.plan_digest != attempt.plan_digest
-            or plan.manifest_digest != published.manifest_digest
-        ):
-            raise PermissionError("authoritative immutable plan does not match the approved attempt")
-
-        self.resume_store.assert_active_lease(
-            tenant_id, attempt_id, job.job_id, self.worker_id, token
-        )
-        cursor = self.resume_store.load_cursor(tenant_id, attempt_id)
-        if cursor is None:
-            cursor = self.resume_store.derive_and_persist_cursor(
-                tenant_id, attempt_id, job_id=job.job_id,
-                worker_id=self.worker_id, lease_token=token,
-            )
-        resume_plan = build_resume_instructions(
-            plan=plan, cursor=cursor, tenant_id=tenant_id,
-            run_id=run_id, attempt_id=attempt_id,
-        )
-        approval = self.approval_store.get(tenant_id, attempt.approval_id)
-        if approval is None:
-            raise LookupError("authoritative approval decision not found")
-        if (
-            approval.status != "approved"
-            or approval.tenant_id != tenant_id
-            or approval.run_id != run_id
-            or approval.requested_by != run.created_by
-            or not approval.decided_by
-            or approval.decided_by == approval.requested_by
-            or approval.step_index != attempt.step_index
-            or approval.action != attempt.action
-            or approval.resource != attempt.resource
-            or approval.request_digest != attempt.request_digest
-            or approval.plan_digest != attempt.plan_digest
-            or approval.manifest_digest != attempt.manifest_digest
-            or approval.policy_revision != attempt.policy_revision
-        ):
-            raise PermissionError("approval decision does not match the immutable resume attempt")
-        binding = ApprovalBinding(
-            tenant_id=approval.tenant_id,
-            run_id=approval.run_id,
-            attempt_id=attempt_id,
-            requested_by=approval.requested_by,
-            decided_by=approval.decided_by,
-            status=approval.status,
-            step_index=approval.step_index,
-            action=approval.action,
-            resource=approval.resource,
-            plan_digest=approval.plan_digest,
-            manifest_digest=approval.manifest_digest,
-            policy_revision=approval.policy_revision,
-        )
-
         try:
+            run = self.run_store.get_run(tenant_id, run_id)
+            if run is None:
+                raise LookupError("authoritative browser run not found")
+            if (
+                run.tenant_id != tenant_id
+                or run.run_id != run_id
+                or run.status is not BrowserRunStatus.QUEUED
+                or run.cancel_requested
+            ):
+                raise PermissionError("resume run is not queued for this requester and attempt")
+
+            published = self.registry.get(run.agent_slug, run.agent_version)
+            if published is None:
+                raise LookupError("pinned marketplace agent version not found")
+            if published.slug != run.agent_slug or published.version != run.agent_version:
+                raise PermissionError("registry returned a different pinned agent version")
+            manifest = AgentManifest.from_dict(json.loads(published.manifest_json))
+            if (
+                manifest.slug != run.agent_slug
+                or manifest.version != run.agent_version
+                or manifest.publisher_id != published.publisher_id
+                or manifest.content_digest() != published.manifest_digest
+                or published.manifest_digest != attempt.manifest_digest
+            ):
+                raise PermissionError("pinned manifest identity or digest mismatch")
+            if not self.registry.has_installation_consent(
+                tenant_id, run.agent_slug, run.agent_version, published.manifest_digest
+            ):
+                raise PermissionError("tenant has not consented to this exact agent version")
+
+            plan = self.plan_store.load_plan(tenant_id, run_id)
+            if (
+                plan.tenant_id != tenant_id
+                or plan.run_id != run_id
+                or plan.created_by != run.created_by
+                or plan.plan_digest != attempt.plan_digest
+                or plan.manifest_digest != published.manifest_digest
+            ):
+                raise PermissionError("authoritative immutable plan does not match the approved attempt")
+
+            self.resume_store.assert_active_lease(
+                tenant_id, attempt_id, job.job_id, self.worker_id, token
+            )
+            cursor = self.resume_store.load_cursor(tenant_id, attempt_id)
+            if cursor is None:
+                cursor = self.resume_store.derive_and_persist_cursor(
+                    tenant_id, attempt_id, job_id=job.job_id,
+                    worker_id=self.worker_id, lease_token=token,
+                )
+            resume_plan = build_resume_instructions(
+                plan=plan, cursor=cursor, tenant_id=tenant_id,
+                run_id=run_id, attempt_id=attempt_id,
+            )
+            approval = self.approval_store.get(tenant_id, attempt.approval_id)
+            if approval is None:
+                raise LookupError("authoritative approval decision not found")
+            if (
+                approval.status != "approved"
+                or approval.tenant_id != tenant_id
+                or approval.run_id != run_id
+                or approval.requested_by != run.created_by
+                or not approval.decided_by
+                or approval.decided_by == approval.requested_by
+                or approval.step_index != attempt.step_index
+                or approval.action != attempt.action
+                or approval.resource != attempt.resource
+                or approval.request_digest != attempt.request_digest
+                or approval.plan_digest != attempt.plan_digest
+                or approval.manifest_digest != attempt.manifest_digest
+                or approval.policy_revision != attempt.policy_revision
+            ):
+                raise PermissionError("approval decision does not match the immutable resume attempt")
+            binding = ApprovalBinding(
+                tenant_id=approval.tenant_id,
+                run_id=approval.run_id,
+                attempt_id=attempt_id,
+                requested_by=approval.requested_by,
+                decided_by=approval.decided_by,
+                status=approval.status,
+                step_index=approval.step_index,
+                action=approval.action,
+                resource=approval.resource,
+                plan_digest=approval.plan_digest,
+                manifest_digest=approval.manifest_digest,
+                policy_revision=approval.policy_revision,
+            )
+
+
             async with self.runtime_context_factory(job, run, manifest) as runtime:
                 if (
                     runtime.tenant_id != tenant_id
@@ -279,6 +280,7 @@ class TrustedBrowserResumeExecutor:
                     tenant_id, attempt_id, job_id=job.job_id,
                     worker_id=self.worker_id, lease_token=token, outcome="succeeded",
                 )
+
         except Exception as exc:
             current = self.run_store.get_run(tenant_id, run_id)
             if current is not None and current.status in {
