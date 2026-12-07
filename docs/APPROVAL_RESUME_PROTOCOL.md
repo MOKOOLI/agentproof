@@ -22,7 +22,7 @@ The approval record must be immutable after its single decision. Repeated decisi
 ## Required state machine
 
 1. `RUNNING`: worker evaluates the next step.
-2. `AWAITING_APPROVAL`: policy returns `REQUIRE_APPROVAL`; the worker records the exact step index, action, resource, plan digest, manifest digest, and policy revision. The action is not executed.
+2. `AWAITING_APPROVAL`: policy returns `REQUIRE_APPROVAL`; the worker atomically records the exact step index, action, canonical hostname, plan digest, and manifest digest with the state transition. The action is not executed. The policy revision still needs to be captured and bound to the approval record before resume can be enabled.
 3. `APPROVED`: a different authenticated tenant administrator records a one-time decision against the exact request digest. This is evidence only; it does not itself execute or enqueue work.
 4. `RESUME_QUEUED`: a transaction atomically consumes the approval for resume, transitions the run back to `QUEUED`, writes an outbox event, and records the resume attempt ID. The approval may not be consumed twice.
 5. `RUNNING`: a new worker lease loads all authoritative data again and validates the resume attempt before opening a fresh isolated browser context.
@@ -58,6 +58,6 @@ Resume starts in a new isolated browser process and context. It does not restore
 
 ## Current implementation boundary
 
-Currently implemented: tenant-scoped approval records, immutable one-time decisions, requester/approver separation, request digests, and audit events.
+Currently implemented: tenant-scoped approval records, immutable one-time decisions, requester/approver separation, request digests, audit events, and an atomic durable pause checkpoint containing the step index, action, canonical hostname, plan digest, and manifest digest in the trusted executor path.
 
-Not yet implemented: full plan/manifest/policy binding in approval records, durable step checkpointing, atomic approval consumption plus resume outbox, resume queue scheduling, one-time execution evidence, and executor revalidation. Do not expose a resume endpoint or automatically requeue approved runs until all of these are implemented and integration-tested.
+Not yet implemented: binding the approval record itself to the checkpoint and policy revision, atomic approval consumption plus resume outbox, resume queue scheduling, one-time execution evidence, and executor revalidation. Do not expose a resume endpoint or automatically requeue approved runs until all of these are implemented and integration-tested.
