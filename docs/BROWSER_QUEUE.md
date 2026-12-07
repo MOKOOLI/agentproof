@@ -61,7 +61,9 @@ The example shows the queue coordination API only. It does not create or execute
 
 ## Lease and retry contract
 
-- enqueue is idempotent for (tenant_id, run_id).
+- Normal enqueue is idempotent for (tenant_id, run_id). Resume enqueue is separately idempotent for (tenant_id, attempt_id), so a run can have its original job plus multiple distinct, auditable resume attempts.
+- Queue rows identify their kind (`run` or `resume`) and carry an optional immutable resume-attempt ID; they still contain no browser plan, credentials, cookies, or page contents.
+- Apply `migrations/0006_attempt_aware_browser_jobs.sql` to an existing default queue table before deploying the updated queue adapter.
 - claim uses a transaction and FOR UPDATE SKIP LOCKED; each claim increments attempts and issues a random lease token.
 - heartbeat, acknowledge, and fail require the exact worker ID and lease token, and reject expired leases. This fences off a worker whose lease has been replaced.
 - fail(retryable=True) returns the job to pending only while attempts remain; otherwise the job becomes dead.
@@ -75,7 +77,7 @@ Run a periodic reaper (or call reap_expired from a supervised scheduler). Monito
 
 ## PostgreSQL control-plane schema
 
-A tenant-scoped schema foundation and transactional-outbox design are documented in [BROWSER_POSTGRES_SCHEMA.md](BROWSER_POSTGRES_SCHEMA.md). The migration is not yet wired to the API or queue dispatcher.
+A tenant-scoped schema foundation and transactional-outbox design are documented in [BROWSER_POSTGRES_SCHEMA.md](BROWSER_POSTGRES_SCHEMA.md). The normal run outbox dispatcher is wired to normal run jobs. The dedicated approval-resume outbox is not yet dispatched; the queue can now represent attempt-specific resume jobs, but no worker execution path consumes them yet.
 
 ## Current limitations and next integration steps
 
