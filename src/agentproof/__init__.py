@@ -16,6 +16,7 @@ from agentproof.package import PackageInspection, inspect_agent_package
 from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
 from agentproof.browser_runtime import BrowserActionResult, PolicyGatedBrowserRuntime
 from agentproof.browser_runs import BrowserRun, BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
+from agentproof.browser_api import create_browser_router
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
 from agentproof.signed_receipts import (
@@ -56,6 +57,7 @@ __all__ = [
     "InstallationConsent",
     "MarketplaceIdentity",
     "create_marketplace_router",
+    "create_browser_router",
     "PackageInspection",
     "Policy",
     "PolicyChange",
