@@ -25,7 +25,7 @@ After login, return to the terminal and press Enter. The tool reports a basic se
 agentproof-browser benchmark --url https://www.linkedin.com/
 ```
 
-This reports one local Chromium navigation to DOMContentLoaded. It is a diagnostic measurement, not a fair comparison with TinyFish. A meaningful comparison must use the same machine/region, target URL, login state, network, wait condition, and repeated trials (report median and p95).
+This launches one local Chromium instance and records five repeated navigations to DOMContentLoaded, reporting browser startup, first navigation, median, and p95. Change the count with `--samples 10` (1–20). It is a diagnostic measurement, not a fair comparison with TinyFish. A meaningful comparison must use the same machine/region, target URL, login state, network, wait condition, cache state, and repeated trials.
 
 ## Boundaries
 
