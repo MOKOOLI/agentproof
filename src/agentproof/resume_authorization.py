@@ -146,6 +146,8 @@ def authorize_resume_instruction(
     decision = engine.authorize(request)
 
     if instruction.purpose == "approved_action":
+        if current_policy_revision != resume_plan.policy_revision:
+            raise PermissionError("policy_revision changed since the approved checkpoint")
         if not isinstance(approval_binding, ApprovalBinding):
             raise PermissionError("approved action requires its exact human approval binding")
         if approval_binding.attempt_id != resume_plan.attempt_id:
