@@ -339,7 +339,7 @@ class PostgresBrowserApprovalResumeStore:
 
                 cursor.execute(
                     f"""
-                    SELECT run_id, status, lease_expires_at
+                    SELECT run_id, status, lease_expires_at, lease_owner, lease_token
                     FROM {self.attempts_table}
                     WHERE tenant_id = %s AND attempt_id = %s
                     FOR UPDATE
@@ -349,14 +349,21 @@ class PostgresBrowserApprovalResumeStore:
                 attempt = cursor.fetchone()
                 if attempt is None:
                     raise KeyError("browser resume attempt not found")
-                attempt_run_id, status, previous_expiry = attempt
+                (
+                    attempt_run_id, status, previous_expiry,
+                    previous_owner, previous_token,
+                ) = attempt
                 if attempt_run_id != run_id:
                     raise PermissionError("resume attempt is bound to a different run")
                 if status not in {"queued", "claimed"}:
                     raise ValueError("browser resume attempt is not claimable")
                 if status == "claimed":
-                    if previous_expiry is None:
-                        raise ValueError("claimed browser resume attempt has no lease expiry")
+                    if previous_expiry is None or not previous_owner or not previous_token:
+                        raise ValueError("claimed browser resume attempt has incomplete lease identity")
+                    # Re-presenting the same fence is never a new claim, even if
+                    # the attempt's cached expiry lagged a queue heartbeat.
+                    if previous_owner == worker_id and previous_token == lease_token:
+                        raise PermissionError("browser resume attempt is already claimed by this lease")
                     cursor.execute("SELECT %s <= NOW()", (previous_expiry,))
                     if not bool(cursor.fetchone()[0]):
                         raise PermissionError("browser resume attempt is already leased")
