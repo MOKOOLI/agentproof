@@ -163,7 +163,7 @@ class SQLiteBrowserRunStore:
             raise ValueError("event payload must be a mapping")
         try:
             encoded = json.dumps(
-                dict(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                dict(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
             )
         except (TypeError, ValueError) as exc:
             raise ValueError("event payload must contain JSON-compatible values") from exc
