@@ -217,6 +217,15 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 ]
                 cursor.execute(
                     """
+                    SELECT tenant_id, attempt_id, status
+                    FROM agentproof_browser_resume_outbox
+                    """
+                )
+                assert cursor.fetchall() == [
+                    ("tenant-a", resumed.attempt_id, "delivered")
+                ]
+                cursor.execute(
+                    """
                     SELECT event_type, payload->>'agent_slug'
                     FROM agentproof_browser_run_events
                     WHERE tenant_id = %s AND run_id = %s
