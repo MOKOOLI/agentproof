@@ -48,6 +48,7 @@ class PostgresBrowserApprovalResumeStore:
         outbox_table: str = "agentproof_browser_resume_outbox",
         approvals_table: str = "agentproof_browser_approvals",
         jobs_table: str = "agentproof_browser_jobs",
+        plan_store: Any | None = None,
     ) -> None:
         for name, value in (
             ("attempts_table", attempts_table),
@@ -67,7 +68,10 @@ class PostgresBrowserApprovalResumeStore:
         self.attempts_table = attempts_table
         self.outbox_table = outbox_table
         self.approvals_table = approvals_table
+        if plan_store is not None and not callable(getattr(plan_store, "load_plan", None)):
+            raise ValueError("plan_store must provide load_plan when configured")
         self.jobs_table = jobs_table
+        self.plan_store = plan_store
 
     @staticmethod
     def _identity(name: str, value: str) -> None:
@@ -448,6 +452,81 @@ class PostgresBrowserApprovalResumeStore:
                 if not bool(cursor.fetchone()[0]):
                     raise PermissionError("resume attempt lease is expired")
         return True
+
+    def derive_and_persist_cursor(
+        self,
+        tenant_id: str,
+        attempt_id: str,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+    ) -> Any:
+        """Derive cursor only from authoritative PostgreSQL plan and event history.
+
+        All event pages are loaded in sequence order. The derived cursor is then
+        persisted through the transactionally fenced, immutable write path.
+        This still does not authorize or execute the resumed browser action.
+        """
+        from agentproof.resume_cursor import build_trusted_resume_cursor
+
+        if self.plan_store is None:
+            raise RuntimeError("derive_and_persist_cursor requires an injected trusted plan_store")
+        self.assert_active_lease(
+            tenant_id, attempt_id, job_id, worker_id, lease_token
+        )
+        attempt = self.get(tenant_id, attempt_id)
+        if attempt is None:
+            raise KeyError("browser resume attempt not found")
+        if (
+            attempt.status != "claimed"
+            or attempt.lease_owner != worker_id
+            or attempt.lease_token != lease_token
+        ):
+            raise PermissionError("resume attempt is not claimed by this worker lease")
+
+        plan = self.plan_store.load_plan(tenant_id, attempt.run_id)
+        if (
+            plan.plan_digest != attempt.plan_digest
+            or plan.manifest_digest != attempt.manifest_digest
+        ):
+            raise PermissionError("authoritative plan or manifest digest differs from approved attempt")
+
+        events: list[Any] = []
+        after_sequence = 0
+        for _ in range(20):
+            page = self.run_store.list_events(
+                tenant_id, attempt.run_id, after_sequence=after_sequence, limit=500
+            )
+            events.extend(page)
+            if len(page) < 500:
+                break
+            after_sequence = page[-1].sequence
+        else:
+            raise ValueError("browser run event history exceeds the trusted cursor scan limit")
+
+        checkpoint = {
+            "index": attempt.step_index,
+            "action": attempt.action,
+            "resource": attempt.resource,
+            "plan_digest": attempt.plan_digest,
+            "manifest_digest": attempt.manifest_digest,
+            "policy_revision": attempt.policy_revision,
+        }
+        cursor_value = build_trusted_resume_cursor(
+            tenant_id=tenant_id,
+            run_id=attempt.run_id,
+            attempt_id=attempt_id,
+            plan=plan,
+            checkpoint=checkpoint,
+            events=events,
+        )
+        return self.persist_cursor(
+            cursor_value,
+            job_id=job_id,
+            worker_id=worker_id,
+            lease_token=lease_token,
+        )
 
     def persist_cursor(
         self,
