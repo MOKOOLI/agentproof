@@ -12,6 +12,7 @@ from agentproof.middleware import EnforcementResult, authorize_and_execute
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.manifest import AgentManifest, AgentPermissions
 from agentproof.registry import InstallationConsent, PublishedAgent, SQLiteAgentRegistry
+from agentproof.package import PackageInspection, inspect_agent_package
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
 from agentproof.signed_receipts import (
@@ -44,6 +45,7 @@ __all__ = [
     "EnforcementResult",
     "InMemoryApprovalStore",
     "InstallationConsent",
+    "PackageInspection",
     "Policy",
     "PolicyChange",
     "PolicyRule",
@@ -60,6 +62,7 @@ __all__ = [
     "ToolAction",
     "authorize_and_execute",
     "evaluate_policy",
+    "inspect_agent_package",
     "simulate_policy_change",
 ]
 __version__ = "0.1.0"
