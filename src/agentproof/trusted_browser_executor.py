@@ -30,8 +30,13 @@ class TrustedRegistry(Protocol):
     ) -> bool: ...
 
 
+class TrustedPlan(Protocol):
+    manifest_digest: str
+    steps: tuple[BrowserStep, ...]
+
+
 class TrustedPlanStore(Protocol):
-    def load_steps(self, tenant_id: str, run_id: str) -> tuple[BrowserStep, ...]: ...
+    def load_plan(self, tenant_id: str, run_id: str) -> TrustedPlan: ...
 
 
 RuntimeContextFactory = Callable[
@@ -104,7 +109,10 @@ class TrustedBrowserExecutor:
         ):
             raise PermissionError("tenant has not consented to this exact agent version")
 
-        steps = self.plan_store.load_steps(job.tenant_id, job.run_id)
+        plan = self.plan_store.load_plan(job.tenant_id, job.run_id)
+        if plan.manifest_digest != published.manifest_digest:
+            raise PermissionError("browser plan is bound to a different manifest digest")
+        steps = plan.steps
         if not isinstance(steps, tuple) or not steps:
             raise ValueError("trusted browser plan is missing or malformed")
         if len(steps) > 100 or any(not isinstance(step, BrowserStep) for step in steps):
