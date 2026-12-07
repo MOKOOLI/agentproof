@@ -113,7 +113,8 @@ def compute_resume_cursor_digest(
         ("policy_revision", policy_revision),
     ):
         _digest(value, name)
-    body = json.dumps(        {
+    body = json.dumps(
+        {
             "tenant_id": tenant_id,
             "run_id": run_id,
             "attempt_id": attempt_id,
@@ -151,9 +152,16 @@ def build_trusted_resume_cursor(
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} must be a non-empty string")
 
-    steps = getattr(plan, "steps", None)
+    raw_steps = getattr(plan, "steps", None)
     plan_digest = getattr(plan, "plan_digest", None)
     manifest_digest = getattr(plan, "manifest_digest", None)
+    if not isinstance(raw_steps, tuple) or not all(
+        isinstance(item, BrowserStep) for item in raw_steps
+    ):
+        raise ValueError("authoritative plan has an invalid step collection")
+    steps: tuple[BrowserStep, ...] = raw_steps
+    if not isinstance(plan_digest, str) or not isinstance(manifest_digest, str):
+        raise ValueError("authoritative plan digests are missing")
     _digest(plan_digest, "plan_digest")
     _digest(manifest_digest, "manifest_digest")
     if canonical_plan_digest(steps) != plan_digest:
@@ -165,6 +173,8 @@ def build_trusted_resume_cursor(
     if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(steps):
         raise ValueError("approval checkpoint step index is invalid")
     step = steps[index]
+    if step.action not in _ACTIONS:
+        raise ValueError("approval checkpoint references an unsupported plan action")
     action = _ACTIONS[step.action]
     if checkpoint.get("action") != action:
         raise PermissionError("approval action does not match the pinned plan step")
@@ -194,7 +204,10 @@ def build_trusted_resume_cursor(
         raise PermissionError("approval is bound to a different browser plan")
     if checkpoint.get("manifest_digest") != manifest_digest:
         raise PermissionError("approval is bound to a different agent manifest")
-    policy_revision = checkpoint.get("policy_revision")
+    raw_policy_revision = checkpoint.get("policy_revision")
+    if not isinstance(raw_policy_revision, str):
+        raise ValueError("approval checkpoint policy revision is missing")
+    policy_revision = raw_policy_revision
     _digest(policy_revision, "policy_revision")
 
     progress: list[tuple[str, int]] = []
@@ -221,7 +234,9 @@ def build_trusted_resume_cursor(
                 "manifest_digest", "policy_revision",
             )):
                 raise PermissionError("event history contains a different approval checkpoint")
-            progress.append(("approval", event_index))
+            if event_index != index:
+                raise PermissionError("approval event step index does not match checkpoint")
+            progress.append(("approval", index))
 
     expected_progress = [
         item
