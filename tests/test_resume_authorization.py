@@ -85,6 +85,17 @@ def test_approved_action_requires_fresh_require_approval_and_exact_binding() -> 
     manifest = make_manifest()
     engine = make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read")
 
+    with pytest.raises(PermissionError, match="exact human approval binding"):
+        authorize_resume_instruction(
+            resume_plan=make_plan(instruction),
+            instruction=instruction,
+            engine=engine,
+            agent_id="read-only-helper",
+            principal=Principal("user-a"),
+            requester_id="user-a",
+            current_policy_revision=POLICY_REVISION,
+        )
+
     result = authorize_resume_instruction(
         resume_plan=make_plan(instruction),
         instruction=instruction,
@@ -187,7 +198,7 @@ def test_continuation_requires_fresh_allow_and_no_old_approval() -> None:
         action="read_page",
         resource="example.com",
     )
-    with pytest.raises(PermissionError, match="exact human approval binding"):
+    with pytest.raises(PermissionError, match="fresh ordinary ALLOW"):
         authorize_resume_instruction(
             resume_plan=make_plan(instruction),
             instruction=instruction,
