@@ -227,6 +227,10 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert claimed_attempt.status == "claimed"
         assert claimed_attempt.lease_owner == "resume-worker"
         assert claimed_attempt.lease_token == claimed_job.lease_token
+        assert resume_store.assert_active_lease(
+            "tenant-a", resumed.attempt_id, claimed_job.job_id,
+            "resume-worker", claimed_job.lease_token,
+        )
         with pytest.raises(PermissionError, match="identity"):
             resume_store.claim_for_lease(
                 "tenant-a", resumed.attempt_id, claimed_job.job_id,
@@ -252,6 +256,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             claimed_job.job_id, "resume-worker", claimed_job.lease_token,
             error="transient", retryable=True, retry_delay_seconds=1,
         )
+        with pytest.raises(PermissionError, match="missing or expired"):
+            resume_store.assert_active_lease(
+                "tenant-a", resumed.attempt_id, claimed_job.job_id,
+                "resume-worker", claimed_job.lease_token,
+            )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -270,6 +279,15 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert rebound_attempt.status == "claimed"
         assert rebound_attempt.lease_owner == "resume-worker-retry"
         assert rebound_attempt.lease_token == retry_claim.lease_token
+        assert resume_store.assert_active_lease(
+            "tenant-a", resumed.attempt_id, retry_claim.job_id,
+            "resume-worker-retry", retry_claim.lease_token,
+        )
+        with pytest.raises(PermissionError, match="identity"):
+            resume_store.assert_active_lease(
+                "tenant-a", resumed.attempt_id, retry_claim.job_id,
+                "resume-worker", claimed_job.lease_token,
+            )
         with pytest.raises(PermissionError, match="identity"):
             resume_store.claim_for_lease(
                 "tenant-a", resumed.attempt_id, retry_claim.job_id,
