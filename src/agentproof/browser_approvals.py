@@ -105,16 +105,19 @@ class SQLiteBrowserApprovalStore:
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             run_row = connection.execute(
-                """SELECT status, cancel_requested FROM agentproof_browser_runs
+                """SELECT created_by, status, cancel_requested FROM agentproof_browser_runs
                    WHERE tenant_id = ? AND run_id = ?""",
                 (tenant_id, run_id),
             ).fetchone()
             if run_row is None:
                 connection.rollback()
                 raise KeyError("browser run not found")
+            if run_row[0] != requested_by:
+                connection.rollback()
+                raise PermissionError("only the run creator may request browser approval")
             if (
-                BrowserRunStatus(run_row[0]) is not BrowserRunStatus.AWAITING_APPROVAL
-                or bool(run_row[1])
+                BrowserRunStatus(run_row[1]) is not BrowserRunStatus.AWAITING_APPROVAL
+                or bool(run_row[2])
             ):
                 connection.rollback()
                 raise ValueError("browser run must be awaiting approval and not cancelled")
