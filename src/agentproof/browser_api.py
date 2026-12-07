@@ -46,6 +46,8 @@ def create_browser_router(
             not isinstance(identity, MarketplaceIdentity)
             or not isinstance(identity.user_id, str)
             or not identity.user_id.strip()
+            or not isinstance(identity.roles, tuple)
+            or any(not isinstance(role, str) or not role.strip() for role in identity.roles)
         ):
             raise HTTPException(status_code=401, detail="Authenticated identity required")
         tenant_id = identity.tenant_id
