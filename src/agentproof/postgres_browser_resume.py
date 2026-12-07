@@ -16,6 +16,22 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
+class ConsumedBrowserExecutionGrant:
+    """Immutable at-most-once authorization claim bound to one worker lease."""
+
+    tenant_id: str
+    attempt_id: str
+    run_id: str
+    step_index: int
+    action: str
+    resource: str
+    approval_digest: str
+    checkpoint_digest: str
+    lease_owner: str
+    consumed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class BrowserResumeAttempt:
     tenant_id: str
     attempt_id: str
@@ -809,3 +825,204 @@ class PostgresBrowserApprovalResumeStore:
                 )
                 row = cursor.fetchone()
         return self._from_row(row) if row else None
+
+
+    def consume_execution_grant(
+        self,
+        authorization: Any,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+        grants_table: str = "agentproof_browser_resume_execution_grants",
+        cursors_table: str = "agentproof_browser_resume_cursors",
+    ) -> ConsumedBrowserExecutionGrant:
+        """Atomically consume the single-use grant before the browser side effect.
+
+        The trusted caller must first obtain authorization from
+        validate_approved_browser_action using a fresh policy decision and
+        authoritative approval evidence. This method binds that evidence to
+        the immutable cursor, queued run, claimed attempt and exact active
+        lease. A crash after consumption intentionally fails closed: the grant
+        cannot be replayed, so this provides at-most-once authorization rather
+        than exactly-once external browser execution.
+        """
+        from agentproof.approval_gate import ApprovalAuthorization
+
+        if not isinstance(authorization, ApprovalAuthorization):
+            raise ValueError("authorization must be a validated ApprovalAuthorization")
+        for name, value in (
+            ("job_id", job_id),
+            ("worker_id", worker_id),
+            ("lease_token", lease_token),
+            ("tenant_id", authorization.tenant_id),
+            ("run_id", authorization.run_id),
+            ("attempt_id", authorization.attempt_id),
+            ("resource", authorization.resource),
+        ):
+            self._identity(name, value)
+        for name, value in (
+            ("plan_digest", authorization.plan_digest),
+            ("manifest_digest", authorization.manifest_digest),
+            ("policy_revision", authorization.policy_revision),
+            ("approval_digest", authorization.approval_digest),
+        ):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+        if (
+            isinstance(authorization.step_index, bool)
+            or not isinstance(authorization.step_index, int)
+            or authorization.step_index < 0
+        ):
+            raise ValueError("authorization step_index must be a non-negative integer")
+        if authorization.action not in {"browser.navigate", "browser.read"}:
+            raise ValueError("authorization action is not supported")
+        for name, value in (("grants_table", grants_table), ("cursors_table", cursors_table)):
+            if not isinstance(value, str) or not re.fullmatch(
+                r"agentproof_[a-z0-9_]{1,48}", value
+            ):
+                raise ValueError(f"{name} must be a safe agentproof_ SQL identifier")
+
+        with self.run_store._tenant_connection(authorization.tenant_id) as connection:
+            with connection.cursor() as db:
+                db.execute(
+                    f"""
+                    SELECT run_id, job_kind, attempt_id, lease_owner, lease_token
+                    FROM {self.jobs_table}
+                    WHERE tenant_id = %s AND job_id = %s
+                      AND status = 'leased' AND lease_expires_at > NOW()
+                    FOR UPDATE
+                    """,
+                    (authorization.tenant_id, job_id),
+                )
+                job = db.fetchone()
+                if job is None:
+                    raise PermissionError("resume execution queue lease is missing or expired")
+                job_run_id, job_kind, job_attempt_id, owner, token = job
+                if (
+                    job_kind != "resume"
+                    or job_attempt_id != authorization.attempt_id
+                    or job_run_id != authorization.run_id
+                    or owner != worker_id
+                    or token != lease_token
+                ):
+                    raise PermissionError("resume execution lease does not match authorization")
+
+                db.execute(
+                    f"""
+                    SELECT run_id, step_index, action, resource, plan_digest,
+                           manifest_digest, policy_revision, status, lease_owner,
+                           lease_token, lease_expires_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    FOR UPDATE
+                    """,
+                    (authorization.tenant_id, authorization.attempt_id),
+                )
+                attempt = db.fetchone()
+                if attempt is None:
+                    raise KeyError("browser resume attempt not found")
+                (
+                    attempt_run_id, step_index, action, resource, plan_digest,
+                    manifest_digest, policy_revision, status, attempt_owner,
+                    attempt_token, attempt_expires_at,
+                ) = attempt
+                if (
+                    attempt_run_id != authorization.run_id
+                    or step_index != authorization.step_index
+                    or action != authorization.action
+                    or resource != authorization.resource
+                    or plan_digest.strip() != authorization.plan_digest
+                    or manifest_digest.strip() != authorization.manifest_digest
+                    or policy_revision.strip() != authorization.policy_revision
+                    or status != "claimed"
+                    or attempt_owner != worker_id
+                    or attempt_token != lease_token
+                    or attempt_expires_at is None
+                ):
+                    raise PermissionError("resume attempt does not match authorization or lease")
+                db.execute("SELECT %s > NOW()", (attempt_expires_at,))
+                if not bool(db.fetchone()[0]):
+                    raise PermissionError("resume execution attempt lease is expired")
+
+                db.execute(
+                    f"""
+                    SELECT run_id, step_index, action, resource, plan_digest,
+                           manifest_digest, policy_revision, checkpoint_digest
+                    FROM {cursors_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    FOR UPDATE
+                    """,
+                    (authorization.tenant_id, authorization.attempt_id),
+                )
+                cursor_row = db.fetchone()
+                if cursor_row is None:
+                    raise PermissionError("trusted resume cursor is missing")
+                (
+                    cursor_run_id, cursor_step_index, cursor_action, cursor_resource,
+                    cursor_plan_digest, cursor_manifest_digest,
+                    cursor_policy_revision, checkpoint_digest,
+                ) = cursor_row
+                if (
+                    cursor_run_id != authorization.run_id
+                    or cursor_step_index != authorization.step_index
+                    or cursor_action != authorization.action
+                    or cursor_resource != authorization.resource
+                    or cursor_plan_digest.strip() != authorization.plan_digest
+                    or cursor_manifest_digest.strip() != authorization.manifest_digest
+                    or cursor_policy_revision.strip() != authorization.policy_revision
+                    or not isinstance(checkpoint_digest, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", checkpoint_digest.strip())
+                ):
+                    raise PermissionError("trusted cursor does not match the approved action")
+
+                db.execute(
+                    f"""
+                    SELECT status, cancel_requested
+                    FROM {self.run_store.runs_table}
+                    WHERE tenant_id = %s AND run_id = %s
+                    FOR UPDATE
+                    """,
+                    (authorization.tenant_id, authorization.run_id),
+                )
+                run = db.fetchone()
+                if run is None:
+                    raise KeyError("browser run not found")
+                if run[0] != "queued" or bool(run[1]):
+                    raise PermissionError("cancelled or non-queued run cannot consume an execution grant")
+
+                db.execute(
+                    f"""
+                    INSERT INTO {grants_table} (
+                        tenant_id, attempt_id, run_id, step_index, action, resource,
+                        plan_digest, manifest_digest, policy_revision, approval_digest,
+                        checkpoint_digest, lease_owner, lease_token
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, attempt_id) DO NOTHING
+                    RETURNING consumed_at
+                    """,
+                    (
+                        authorization.tenant_id, authorization.attempt_id,
+                        authorization.run_id, authorization.step_index,
+                        authorization.action, authorization.resource,
+                        authorization.plan_digest, authorization.manifest_digest,
+                        authorization.policy_revision, authorization.approval_digest,
+                        checkpoint_digest.strip(), worker_id, lease_token,
+                    ),
+                )
+                consumed = db.fetchone()
+                if consumed is None:
+                    raise PermissionError("single-use browser execution grant was already consumed")
+
+        return ConsumedBrowserExecutionGrant(
+            tenant_id=authorization.tenant_id,
+            attempt_id=authorization.attempt_id,
+            run_id=authorization.run_id,
+            step_index=authorization.step_index,
+            action=authorization.action,
+            resource=authorization.resource,
+            approval_digest=authorization.approval_digest,
+            checkpoint_digest=checkpoint_digest.strip(),
+            lease_owner=worker_id,
+            consumed_at=consumed[0],
+        )
