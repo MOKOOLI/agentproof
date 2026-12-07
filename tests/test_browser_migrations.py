@@ -200,6 +200,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert duplicate_resume_job.job_id == resume_job.job_id
         assert queue.enqueue("tenant-a", run_a.run_id).job_kind == "run"
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
                 cursor.execute(
                     """
                     SELECT tenant_id, run_id, status
