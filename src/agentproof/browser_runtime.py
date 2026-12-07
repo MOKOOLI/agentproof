@@ -287,6 +287,7 @@ class PolicyGatedBrowserRuntime:
         self,
         authorization: Any,
         *,
+        expected_lease_owner: str,
         execution_grant: Any | None = None,
     ) -> BrowserActionResult:
         """Execute one freshly authorized resume instruction in this run context.
@@ -309,6 +310,8 @@ class PolicyGatedBrowserRuntime:
             raise TypeError("authorization must be a ResumeInstructionAuthorization")
         if self.run_store is None or self.tenant_id is None or self.run_id is None:
             raise RuntimeError("resume execution requires a durable tenant-scoped run store")
+        if not isinstance(expected_lease_owner, str) or not expected_lease_owner.strip():
+            raise ValueError("expected_lease_owner must be a non-empty worker identity")
         instruction = authorization.instruction
         action = (
             "browser.navigate" if instruction.action == "navigate" else
@@ -328,17 +331,21 @@ class PolicyGatedBrowserRuntime:
             grant = execution_grant
             if (
                 authorization.decision.status is not DecisionStatus.REQUIRE_APPROVAL
+                or approved.tenant_id != self.tenant_id
+                or approved.run_id != self.run_id
+                or approved.step_index != instruction.step_index
+                or approved.action != action
+                or approved.resource != instruction.resource
                 or grant.tenant_id != self.tenant_id
                 or grant.run_id != self.run_id
                 or grant.attempt_id != approved.attempt_id
                 or grant.step_index != instruction.step_index
-                or grant.action != approved.action
+                or grant.action != action
                 or grant.resource != instruction.resource
                 or grant.approval_digest != approved.approval_digest
                 or not isinstance(grant.checkpoint_digest, str)
-                or len(grant.checkpoint_digest) != 64
-                or not isinstance(grant.lease_owner, str)
-                or not grant.lease_owner.strip()
+                or not re.fullmatch(r"[0-9a-f]{64}", grant.checkpoint_digest)
+                or grant.lease_owner != expected_lease_owner
             ):
                 raise PermissionError("consumed execution grant does not match the approved resume action")
         else:
