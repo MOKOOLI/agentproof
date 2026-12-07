@@ -40,16 +40,17 @@ This roadmap describes intended work, not completed functionality.
 
 No feature is complete until it has tests, documentation, and a clearly stated security boundary.
 
-
 ## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
-- [x] Authenticated Marketplace API router prototype (injected identity resolver; publish/search/list/detail/download/consent/tenant-installations)\n- [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
+- [x] Authenticated Marketplace API router prototype (injected identity resolver; publish, search, list, detail, download, consent, tenant installations)
+- [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
 - [x] Agent Marketplace: v1 manifests, ZIP package safety inspection, immutable SQLite artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (single-host prototype)
 - [x] Embeddable read-only browser action runtime with per-action AgentProof authorization and exact-host egress guard
-- [ ] Isolated Playwright workers, remote event streaming, cancellation, and tenant/run lifecycle
+- [x] Optional browser runtime integration with durable tenant-scoped run events, action budgets, and per-run page-text limits
+- [x] Authenticated tenant-scoped Browser Run Control API prototype (consent-pinned run creation, state, events, and cancellation)
+- [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets
+- [ ] Isolated Playwright workers, remote event streaming, cancellation propagation, and hosted tenant/run orchestration
 - [ ] Human approval pause/resume and durable authorization evidence for side-effecting browser actions
-- [ ] Human approval pause/resume for side-effecting browser actions
-- [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets\n- [ ] Hosted PostgreSQL run store, artifact retention, metering, quotas, and live event streaming
-- [ ] Marketplace installation consent, evaluations, moderation, and creator analytics
-- [ ] Paid plans and usage-based billing after cost validation
+- [ ] Hosted PostgreSQL run store, artifact retention, metering, quotas, and live event streaming
+- [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
 See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.
