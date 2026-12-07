@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from agentproof.browser_relay import (\n    _is_allowed_browser_request,\n    _is_loopback_peer,\n    _safe_linkedin_url,\n)
+from agentproof.browser_relay import (
+    _is_allowed_browser_request,
+    _is_loopback_peer,
+    _safe_linkedin_url,
+)
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
