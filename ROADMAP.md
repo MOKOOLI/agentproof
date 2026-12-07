@@ -43,7 +43,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 
 ## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
 - [ ] Multi-tenant developer console and authenticated control API
-- [ ] Agent Marketplace: manifests, immutable versions, permission review, publisher workflow
+- [x] Agent Marketplace: v1 manifests, immutable SQLite artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (single-host prototype)
 - [ ] Browser Automation Runtime: isolated Playwright workers, read-only MVP, event streaming
 - [ ] AgentProof policy enforcement before every browser action
 - [ ] Human approval pause/resume for side-effecting browser actions
