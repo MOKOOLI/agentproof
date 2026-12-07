@@ -58,7 +58,8 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Browser API router supports explicit PostgreSQL run/approval store injection (Marketplace registry remains SQLite)
 - [x] Trusted executor composition boundary: authoritative tenant/run lookup, immutable pinned manifest digest, exact-version tenant consent, server-controlled plan loading, runtime identity binding (injected runtime isolation factory remains deployment-specific)
 - [x] Durable PostgreSQL browser plan store with immutable plan digest, tenant RLS, run-creator binding, and exact manifest-digest verification in trusted executor
-- [ ] Production executor adapter that composes PostgreSQL run/approval stores, policy reauthorization, approval resume, and isolated Playwright contexts
+- [ ] Production executor adapter that composes PostgreSQL run/approval stores, policy reauthorization, and approval resume
+- [x] Ephemeral per-run Playwright process/context factory with no persistent profile or cross-run storage reuse (runtime policy builder remains injected)
 - [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
