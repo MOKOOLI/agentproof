@@ -143,7 +143,11 @@ def test_worker_pauses_when_policy_requires_approval(tmp_path) -> None:
         tmp_path, navigation=RuleEffect.REQUIRE_APPROVAL
     )
     paused = asyncio.run(
-        worker.execute((BrowserStep("navigate", "https://www.example.com/"),))
+        worker.execute(
+            (BrowserStep("navigate", "https://www.example.com/"),),
+            plan_digest="a" * 64,
+            manifest_digest="b" * 64,
+        )
     )
 
     assert paused.status is BrowserRunStatus.AWAITING_APPROVAL
@@ -158,7 +162,8 @@ def test_worker_pauses_when_policy_requires_approval(tmp_path) -> None:
     assert checkpoint["index"] == 0
     assert checkpoint["action"] == "navigate"
     assert checkpoint["resource"] == "www.example.com"
-    assert checkpoint["plan_digest"] is None
+    assert checkpoint["plan_digest"] == "a" * 64
+    assert checkpoint["manifest_digest"] == "b" * 64
 
 
 def test_worker_fails_closed_when_policy_denies_action(tmp_path) -> None:
@@ -254,6 +259,39 @@ def test_worker_executes_with_postgres_run_store() -> None:
         assert page.goto_calls == ["https://www.example.com/research"]
         events = store.list_events("tenant-postgres", run.run_id)
         assert sum(event.event_type == "worker.step_completed" for event in events) == 2
+
+        approval_run = store.create_run(
+            "tenant-postgres", "user-1", "web-research", "1.0.0", max_actions=2
+        )
+        approval_page = FakePage()
+        approval_runtime = PolicyGatedBrowserRuntime(
+            approval_page,
+            make_engine(RuleEffect.REQUIRE_APPROVAL, RuleEffect.ALLOW),
+            agent_id="research-agent",
+            principal=Principal("user-1"),
+            allowed_domains=("www.example.com",),
+            run_store=store,
+            tenant_id="tenant-postgres",
+            run_id=approval_run.run_id,
+        )
+        approval_worker = BrowserWorker(
+            store, approval_runtime, tenant_id="tenant-postgres", run_id=approval_run.run_id
+        )
+        paused = asyncio.run(
+            approval_worker.execute(
+                (BrowserStep("navigate", "https://www.example.com/"),),
+                plan_digest="c" * 64,
+                manifest_digest="d" * 64,
+            )
+        )
+        assert paused.status is BrowserRunStatus.AWAITING_APPROVAL
+        checkpoint_events = [
+            event for event in store.list_events("tenant-postgres", approval_run.run_id)
+            if event.event_type == "worker.approval_required"
+        ]
+        assert len(checkpoint_events) == 1
+        assert checkpoint_events[0].payload["plan_digest"] == "c" * 64
+        assert checkpoint_events[0].payload["manifest_digest"] == "d" * 64
     finally:
         with psycopg.connect(POSTGRES_DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
