@@ -184,3 +184,40 @@ class LeasedBrowserWorker:
                     await execution_task
                 except asyncio.CancelledError:
                     pass
+
+
+    async def run_forever(
+        self,
+        executor: Executor,
+        *,
+        stop_event: asyncio.Event,
+        idle_sleep_seconds: float = 1.0,
+    ) -> int:
+        """Poll continuously until stopped; finish an active job before exit.
+
+        Returns the number of non-empty jobs whose processing attempt ended.
+        Shutdown is graceful: stop_event is observed between jobs, not used to
+        interrupt an in-flight browser operation.
+        """
+        if not isinstance(stop_event, asyncio.Event):
+            raise ValueError("stop_event must be an asyncio.Event")
+        if (
+            isinstance(idle_sleep_seconds, bool)
+            or not isinstance(idle_sleep_seconds, (int, float))
+            or idle_sleep_seconds <= 0
+            or idle_sleep_seconds > 60
+        ):
+            raise ValueError("idle_sleep_seconds must be between 0 and 60")
+        processed = 0
+        while not stop_event.is_set():
+            outcome = await self.run_once(executor)
+            if outcome.job is not None:
+                processed += 1
+                continue
+            try:
+                await asyncio.wait_for(
+                    stop_event.wait(), timeout=float(idle_sleep_seconds)
+                )
+            except TimeoutError:
+                continue
+        return processed
