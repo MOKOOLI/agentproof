@@ -146,6 +146,11 @@ def authorize_resume_instruction(
     )
     decision = engine.authorize(request)
 
+    # An explicit policy DENY is authoritative and must be reported before
+    # checking whether the historical approval's policy revision is stale.
+    if decision.status is DecisionStatus.DENY:
+        raise PermissionError(f"active policy explicitly denies this resume action: {decision.reason}")
+
     if instruction.purpose == "approved_action":
         if current_policy_revision != resume_plan.policy_revision:
             raise PermissionError("policy_revision changed since the approved checkpoint")
