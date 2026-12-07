@@ -7,8 +7,8 @@ later instruction needs a new approval; approval renewal is a separate flow.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
 import json
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol
 
@@ -123,9 +123,9 @@ class TrustedBrowserResumeExecutor:
         attempt = self.resume_store.claim_for_lease(
             tenant_id, attempt_id, job.job_id, self.worker_id, token
         )
-        if attempt.run_id != run_id or attempt.tenant_id != tenant_id:
-            raise PermissionError("resume attempt does not match the queue reference")
         try:
+            if attempt.run_id != run_id or attempt.tenant_id != tenant_id:
+                raise PermissionError("resume attempt does not match the queue reference")
             run = self.run_store.get_run(tenant_id, run_id)
             if run is None:
                 raise LookupError("authoritative browser run not found")
@@ -276,11 +276,12 @@ class TrustedBrowserResumeExecutor:
                 current = self.run_store.get_run(tenant_id, run_id)
                 if current is None or current.cancel_requested:
                     raise RuntimeError("resume run was cancelled before finalization")
-                self.resume_store.finish_attempt(
-                    tenant_id, attempt_id, job_id=job.job_id,
-                    worker_id=self.worker_id, lease_token=token, outcome="succeeded",
-                )
 
+            
+            self.resume_store.finish_attempt(
+                tenant_id, attempt_id, job_id=job.job_id,
+                worker_id=self.worker_id, lease_token=token, outcome="succeeded",
+            )
         except Exception as exc:
             current = self.run_store.get_run(tenant_id, run_id)
             if current is not None and current.status in {
