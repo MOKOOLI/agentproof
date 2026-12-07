@@ -53,12 +53,12 @@ class PostgresBrowserPlanStore:
     def _encode(steps: tuple[BrowserStep, ...]) -> tuple[str, str]:
         if not isinstance(steps, tuple) or not 1 <= len(steps) <= _MAX_STEPS:
             raise ValueError("plan must contain between 1 and 100 steps")
+        if any(not isinstance(step, BrowserStep) for step in steps):
+            raise ValueError("plan contains an unsupported step")
         if steps[0].action != "navigate":
             raise ValueError("the first browser plan step must navigate")
         payload: list[dict[str, str]] = []
         for step in steps:
-            if not isinstance(step, BrowserStep):
-                raise ValueError("plan contains an unsupported step")
             if step.action == "navigate":
                 if not isinstance(step.url, str) or not step.url.startswith("https://"):
                     raise ValueError("navigation plan URLs must use HTTPS")
