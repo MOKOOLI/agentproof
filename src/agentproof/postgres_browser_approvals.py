@@ -146,17 +146,21 @@ class PostgresBrowserApprovalStore:
                 checkpoint_row = cursor.fetchone()
                 if checkpoint_row is None:
                     raise ValueError("durable browser approval checkpoint is missing")
-                checkpoint = checkpoint_row[0]
-                if isinstance(checkpoint, str):
-                    checkpoint = json.loads(checkpoint)
-                if not isinstance(checkpoint, dict):
+                checkpoint_payload: Any = checkpoint_row[0]
+                if isinstance(checkpoint_payload, str):
+                    checkpoint_payload = json.loads(checkpoint_payload)
+                if not isinstance(checkpoint_payload, dict):
                     raise ValueError("durable browser approval checkpoint is malformed")
-                if checkpoint.get("index") != step_index or checkpoint.get("action") != action or checkpoint.get("resource") != resource:
+                if (
+                    checkpoint_payload.get("index") != step_index
+                    or checkpoint_payload.get("action") != action
+                    or checkpoint_payload.get("resource") != resource
+                ):
                     raise ValueError("approval request does not match the durable browser checkpoint")
                 bindings = {
-                    "plan_digest": checkpoint.get("plan_digest"),
-                    "manifest_digest": checkpoint.get("manifest_digest"),
-                    "policy_revision": checkpoint.get("policy_revision"),
+                    "plan_digest": checkpoint_payload.get("plan_digest"),
+                    "manifest_digest": checkpoint_payload.get("manifest_digest"),
+                    "policy_revision": checkpoint_payload.get("policy_revision"),
                 }
                 for field, value in bindings.items():
                     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
