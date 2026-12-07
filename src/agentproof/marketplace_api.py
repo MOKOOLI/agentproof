@@ -28,6 +28,20 @@ MAX_MANIFEST_BYTES = 16_384
 MAX_ARTIFACT_BYTES = 50 * 1024 * 1024
 
 
+async def _read_limited_body(request: Any, maximum_bytes: int) -> bytes:
+    """Read an upload incrementally and stop before buffering beyond its limit."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > maximum_bytes:
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=413, detail="Artifact exceeds upload limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver) -> Any:
     """Build a FastAPI router backed by a registry and trusted identity resolver.
 
@@ -87,9 +101,9 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
                     raise HTTPException(status_code=413, detail="Artifact exceeds upload limit")
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
-        artifact = await request.body()
-        if not artifact or len(artifact) > MAX_ARTIFACT_BYTES:
-            raise HTTPException(status_code=413, detail="Artifact is empty or exceeds upload limit")
+        artifact = await _read_limited_body(request, MAX_ARTIFACT_BYTES)
+        if not artifact:
+            raise HTTPException(status_code=400, detail="Artifact upload is empty")
         try:
             raw = yaml.safe_load(x_agentproof_manifest)
             manifest = AgentManifest.from_dict(raw)
