@@ -104,3 +104,19 @@ outbox-dispatch primitives exist.
 schema, creates the queue table, verifies that dispatch is idempotent, and
 checks that one tenant's dispatch does not publish another tenant's outbox row.
 CI runs this test when `AGENTPROOF_TEST_POSTGRES_DSN` is set.
+
+
+## PostgreSQL Marketplace registry
+
+Apply \`migrations/0002_marketplace_registry.sql\` after the browser control-plane migration. The PostgreSQL Marketplace adapter implements the same registry interface used by the Marketplace API and \`TrustedBrowserExecutor\`:
+
+\`\`\`python
+from agentproof import PostgresAgentRegistry, create_marketplace_router
+
+registry = PostgresAgentRegistry(database_url)
+router = create_marketplace_router(registry, trusted_identity_resolver)
+\`\`\`
+
+Published metadata and artifacts are globally discoverable to authenticated Marketplace users. Tenant installation-consent rows use forced RLS with the transaction-local \`agentproof.tenant_id\` context. Published versions are immutable through a database trigger; deployment grants must additionally deny UPDATE and DELETE to the application role. The API role needs SELECT/INSERT on versions, SELECT/INSERT/UPDATE on tenant consents, and must not own the tables or have \`BYPASSRLS\`.
+
+The migration does not provision roles or grants: those are environment-specific deployment responsibilities. The application must use a least-privilege role and must not apply migrations with its runtime credentials.
