@@ -190,22 +190,6 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                     ("tenant-a", resumed.attempt_id),
                 )
                 assert cursor.fetchone()[0] == 1
-        running_again = run_store.transition(
-            "tenant-a", run_a.run_id, BrowserRunStatus.RUNNING
-        )
-        assert running_again.status is BrowserRunStatus.RUNNING
-        budgeted = run_store.consume_action_budget("tenant-a", run_a.run_id)
-        assert budgeted.actions_used == 1
-        run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
-        cancel_requested = run_store.request_cancel("tenant-a", run_a.run_id)
-        assert cancel_requested.cancel_requested is True
-        cancelled = run_store.transition(
-            "tenant-a", run_a.run_id, BrowserRunStatus.CANCELLED
-        )
-        assert cancelled.status is BrowserRunStatus.CANCELLED
-        events = run_store.list_events("tenant-a", run_a.run_id)
-        assert [event.sequence for event in events] == list(range(1, 14))
-        assert events[-1].payload["to"] == "cancelled"
         assert approval_store.get("tenant-b", approval.approval_id) is None
 
         dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
@@ -379,6 +363,30 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 "tenant-a", resumed.attempt_id, retry_claim.job_id,
                 "resume-worker", claimed_job.lease_token,
             )
+        running_again = run_store.transition(
+            "tenant-a", run_a.run_id, BrowserRunStatus.RUNNING
+        )
+        assert running_again.status is BrowserRunStatus.RUNNING
+        budgeted = run_store.consume_action_budget("tenant-a", run_a.run_id)
+        assert budgeted.actions_used == 1
+        run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
+        cancel_requested = run_store.request_cancel("tenant-a", run_a.run_id)
+        assert cancel_requested.cancel_requested is True
+        cancelled = run_store.transition(
+            "tenant-a", run_a.run_id, BrowserRunStatus.CANCELLED
+        )
+        assert cancelled.status is BrowserRunStatus.CANCELLED
+        events = run_store.list_events("tenant-a", run_a.run_id)
+        assert [event.sequence for event in events] == list(range(1, len(events) + 1))
+        assert events[-1].payload["to"] == "cancelled"
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM agentproof_browser_run_events "
+                    "WHERE tenant_id = %s AND run_id = %s",
+                    ("tenant-a", run_a.run_id),
+                )
+                assert cursor.fetchone()[0] == len(events)
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
