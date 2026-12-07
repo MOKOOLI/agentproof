@@ -44,8 +44,9 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 ## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
 - [x] Authenticated Marketplace API router prototype (injected identity resolver; publish/search/list/detail/download/consent/tenant-installations)\n- [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
 - [x] Agent Marketplace: v1 manifests, ZIP package safety inspection, immutable SQLite artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (single-host prototype)
-- [ ] Browser Automation Runtime: isolated Playwright workers, read-only MVP, event streaming
-- [ ] AgentProof policy enforcement before every browser action
+- [x] Embeddable read-only browser action runtime with per-action AgentProof authorization and exact-host egress guard
+- [ ] Isolated Playwright workers, remote event streaming, cancellation, and tenant/run lifecycle
+- [ ] Human approval pause/resume and durable authorization evidence for side-effecting browser actions
 - [ ] Human approval pause/resume for side-effecting browser actions
 - [ ] Durable run events, artifacts, metering, cancellation, and quotas
 - [ ] Marketplace installation consent, evaluations, moderation, and creator analytics
