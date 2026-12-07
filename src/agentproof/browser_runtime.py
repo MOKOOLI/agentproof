@@ -336,6 +336,7 @@ class PolicyGatedBrowserRuntime:
                 or approved.step_index != instruction.step_index
                 or approved.action != action
                 or approved.resource != instruction.resource
+                or approved.manifest_digest != getattr(self.engine, "manifest_digest", None)
                 or grant.tenant_id != self.tenant_id
                 or grant.run_id != self.run_id
                 or grant.attempt_id != approved.attempt_id
@@ -380,7 +381,8 @@ class PolicyGatedBrowserRuntime:
             else DecisionStatus.ALLOW
         )
         if (
-            fresh_decision.status is not expected_status
+            authorization.decision.status is not expected_status
+            or fresh_decision.status is not expected_status
             or fresh_decision.matched_rule_ids != authorization.decision.matched_rule_ids
         ):
             raise PermissionError("fresh policy decision changed before the browser action boundary")
