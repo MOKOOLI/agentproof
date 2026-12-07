@@ -42,6 +42,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0005_browser_resume_attempts.sql"
         ).read_text(encoding="utf-8")
+        resume_lease_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0007_browser_resume_lease_binding.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
@@ -50,6 +55,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(approval_binding_migration)
                 cursor.execute(resume_attempts_migration)
                 cursor.execute(resume_attempts_migration)
+                cursor.execute(resume_lease_migration)
+                cursor.execute(resume_lease_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
@@ -202,6 +209,30 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert duplicate_resume_job.job_id == resume_job.job_id
         assert queue.enqueue("tenant-a", run_a.run_id).job_kind == "run"
+        # A resume attempt can only be claimed using the exact active queue lease.
+        first_claim = queue.claim("resume-worker")
+        second_claim = queue.claim("resume-worker")
+        claimed_job = first_claim if first_claim and first_claim.job_kind == "resume" else second_claim
+        assert claimed_job is not None and claimed_job.job_kind == "resume"
+        assert claimed_job.attempt_id == resumed.attempt_id
+        assert claimed_job.lease_token is not None
+        claimed_attempt = resume_store.claim_for_lease(
+            "tenant-a", resumed.attempt_id, claimed_job.job_id,
+            "resume-worker", claimed_job.lease_token,
+        )
+        assert claimed_attempt.status == "claimed"
+        assert claimed_attempt.lease_owner == "resume-worker"
+        assert claimed_attempt.lease_token == claimed_job.lease_token
+        with pytest.raises(PermissionError, match="identity"):
+            resume_store.claim_for_lease(
+                "tenant-a", resumed.attempt_id, claimed_job.job_id,
+                "stale-worker", "wrong-token",
+            )
+        with pytest.raises(PermissionError, match="already leased"):
+            resume_store.claim_for_lease(
+                "tenant-a", resumed.attempt_id, claimed_job.job_id,
+                "resume-worker", claimed_job.lease_token,
+            )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
