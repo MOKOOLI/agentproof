@@ -146,8 +146,7 @@ def build_trusted_resume_cursor(
     policy_revision = checkpoint.get("policy_revision")
     _digest(policy_revision, "policy_revision")
 
-    completed: set[int] = set()
-    started: set[int] = set()
+    progress: list[tuple[str, int]] = []
     checkpoint_count = 0
     for event in events:
         event_type = getattr(event, "event_type", None)
@@ -161,12 +160,9 @@ def build_trusted_resume_cursor(
         if event_type in {"worker.step_started", "worker.step_completed"}:
             if isinstance(event_index, bool) or not isinstance(event_index, int):
                 raise ValueError("worker event contains an invalid step index")
-            if event_type == "worker.step_started":
-                started.add(event_index)
-            else:
-                if event_index in completed:
-                    raise PermissionError("worker history contains a duplicate completed step")
-                completed.add(event_index)
+            progress.append(
+                ("started" if event_type == "worker.step_started" else "completed", event_index)
+            )
         elif event_type == "worker.approval_required":
             checkpoint_count += 1
             if any(payload.get(key) != checkpoint.get(key) for key in (
@@ -174,13 +170,19 @@ def build_trusted_resume_cursor(
                 "manifest_digest", "policy_revision",
             )):
                 raise PermissionError("event history contains a different approval checkpoint")
+            progress.append(("approval", event_index))
 
-    if checkpoint_count != 1:
-        raise PermissionError("resume requires exactly one matching approval checkpoint")
-    if completed != set(range(index)):
-        raise PermissionError("completed-step history is incomplete or contains out-of-order work")
-    if index not in started or index in completed:
-        raise PermissionError("approval checkpoint is not at the active unfinished step")
+    expected_progress = [
+        item
+        for completed_index in range(index)
+        for item in (("started", completed_index), ("completed", completed_index))
+    ]
+    expected_progress.append(("started", index))
+    expected_progress.append(("approval", index))
+    if checkpoint_count != 1 or progress != expected_progress:
+        raise PermissionError(
+            "worker history is not a contiguous, ordered path to this approval checkpoint"
+        )
 
     checkpoint_body = json.dumps(
         {
