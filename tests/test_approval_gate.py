@@ -145,3 +145,24 @@ def test_policy_decision_must_explicitly_require_approval() -> None:
         validate_approved_browser_action(
             malformed, approved_binding(), current_action()
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("attempt_id", ""),
+        ("requested_by", "   "),
+        ("decided_by", "   "),
+        ("step_index", True),
+        ("step_index", -1),
+    ],
+)
+def test_malformed_approval_identity_and_step_are_rejected(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError):
+        validate_approved_browser_action(
+            approval_required(),
+            replace(approved_binding(), **{field: value}),
+            current_action(),
+        )
