@@ -298,3 +298,24 @@ class SQLiteAgentRegistry:
                 (tenant_id, slug, version, manifest_digest),
             ).fetchone()
         return row is not None
+
+    def list_installations(
+        self, tenant_id: str, *, limit: int = 100
+    ) -> tuple[InstallationConsent, ...]:
+        """List only installation consents belonging to one authenticated tenant."""
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ValueError("limit must be an integer between 1 and 200")
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                """
+                SELECT tenant_id, slug, version, manifest_digest, granted_by, granted_at
+                FROM agentproof_installation_consents
+                WHERE tenant_id = ?
+                ORDER BY granted_at DESC, slug, version
+                LIMIT ?
+                """,
+                (tenant_id, limit),
+            ).fetchall()
+        return tuple(InstallationConsent(*row) for row in rows)
