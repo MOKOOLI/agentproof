@@ -66,14 +66,31 @@ inserts the queued run, appends `run.created`, and inserts
 tenant context on every operation and implements run listing, transitions,
 event history, cancellation, and atomic action-budget consumption.
 
-The current Browser Run API is still typed and wired to the SQLite run store,
-and the browser approval store remains SQLite. The new PostgreSQL store is
-available as a library primitive but is not yet selected by the hosted API.
+The Browser Run router now accepts an injected run-store/approval-store pair,
+including the PostgreSQL implementations. For PostgreSQL, pass both explicitly:
+
+```python
+from agentproof import (
+    PostgresBrowserApprovalStore,
+    PostgresBrowserRunStore,
+    create_browser_router,
+)
+
+runs = PostgresBrowserRunStore(database_url)
+approvals = PostgresBrowserApprovalStore(runs)
+router = create_browser_router(runs, sqlite_registry, identity_resolver, approvals)
+```
+
+The SQLite Marketplace registry remains the current registry implementation;
+a PostgreSQL registry and full hosted application composition are still
+pending. The PostgreSQL approval store uses the same tenant-scoped transaction
+context, enforces requester/approver separation, and appends approval audit
+events in the same transaction as the decision.
 
 ## Remaining integration
 
-- PostgreSQL approval store with tenant-context transaction wrappers.
-- Authenticated Browser API wiring for the PostgreSQL run and approval stores.
+- PostgreSQL Marketplace registry and complete hosted application composition.
+- Deployment-managed migrations and database-role/RLS provisioning.
 - Deployment-managed migrations and database-role/RLS provisioning.
 - A supervised dispatcher loop and isolated browser workers.
 - End-to-end recovery, cancellation, and approval-resume tests.
