@@ -73,6 +73,10 @@ The example shows the coordination API only. It does not create or execute a bro
 
 Run a periodic reaper (or call reap_expired from a supervised scheduler). Monitor pending age, lease expirations, retry counts, and dead-letter volume. Use a least-privilege database role, TLS, connection pooling appropriate to worker concurrency, and bounded worker concurrency.
 
+## PostgreSQL control-plane schema
+
+A tenant-scoped schema foundation and transactional-outbox design are documented in [BROWSER_POSTGRES_SCHEMA.md](BROWSER_POSTGRES_SCHEMA.md). The migration is not yet wired to the API or queue dispatcher.
+
 ## Current limitations and next integration steps
 
 - Browser run state and approval evidence still use the SQLite single-host prototype. A multi-host deployment must move run state, approvals, and queue coordination to a shared PostgreSQL-backed persistence layer before enabling distributed execution.
