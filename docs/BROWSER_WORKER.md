@@ -24,7 +24,7 @@ The first step must navigate. Plans are limited to 100 steps. Clicks, form submi
 
 ## Important limits
 
-- Approval pause/resume is not yet implemented. A run paused for approval remains paused until a future authenticated approval workflow is connected.
+- Durable approval evidence is now available through `SQLiteBrowserApprovalStore` and the authenticated Browser API. Decisions are tenant-scoped, digest-bound, immutable, limited to trusted tenant admins, and cannot be self-approved.\n- Approval resume is **not** implemented: an approved record does not resume a worker or override the policy engine. The run remains paused until a future worker-resume protocol rechecks the exact action/resource, current policy, cancellation state, and budgets.
 - Each Playwright navigation/read timeout is capped by the remaining run deadline. Cancellation remains cooperative; a currently running browser operation is not forcefully interrupted before its bounded timeout.
 - The worker receives an already-created browser page. Browser process isolation, worker scheduling, and remote access are separate components still required for hosted deployment.
 - The current worker and SQLite ledger are intended for local/single-host development only.
