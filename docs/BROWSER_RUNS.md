@@ -32,13 +32,8 @@ run = store.create_run(
 )
 
 store.transition(run.tenant_id, run.run_id, BrowserRunStatus.RUNNING)
-current = store.consume_action_budget(run.tenant_id, run.run_id)
-store.append_event(
-    run.tenant_id,
-    run.run_id,
-    "browser.navigation_completed",
-    {"domain": "docs.example.com"},
-)
+# Pass store + tenant/run IDs to PolicyGatedBrowserRuntime.
+# The runtime consumes budgets and appends redacted action events automatically.
 ```
 
 Pass the same `store`, `run.tenant_id`, and `run.run_id` into `PolicyGatedBrowserRuntime`. Each policy-allowed browser action then consumes one action-budget slot atomically. Policy decisions and redacted navigation/read summaries are appended to the run event stream; visible page text and URL query strings are not stored.
