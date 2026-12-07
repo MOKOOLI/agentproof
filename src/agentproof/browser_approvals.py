@@ -102,7 +102,7 @@ class SQLiteBrowserApprovalStore:
             action=cast(str, row[5]),
             resource=cast(str, row[6]),
             request_digest=cast(str, row[7]),
-            status=cast(ApprovalStatus, row[8]),
+            status=row[8],
             created_at=cast(str, row[9]),
             decided_at=cast(str | None, row[10]),
             decided_by=cast(str | None, row[11]),
