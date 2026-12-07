@@ -193,6 +193,9 @@ class TrustedBrowserResumeExecutor:
                 or approval.action != attempt.action
                 or approval.resource != attempt.resource
                 or approval.request_digest != attempt.request_digest
+                or not isinstance(approval.plan_digest, str)
+                or not isinstance(approval.manifest_digest, str)
+                or not isinstance(approval.policy_revision, str)
                 or approval.plan_digest != attempt.plan_digest
                 or approval.manifest_digest != attempt.manifest_digest
                 or approval.policy_revision != attempt.policy_revision
@@ -277,7 +280,7 @@ class TrustedBrowserResumeExecutor:
                 if current is None or current.cancel_requested:
                     raise RuntimeError("resume run was cancelled before finalization")
 
-            
+
             self.resume_store.finish_attempt(
                 tenant_id, attempt_id, job_id=job.job_id,
                 worker_id=self.worker_id, lease_token=token, outcome="succeeded",
