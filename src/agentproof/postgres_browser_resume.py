@@ -1,8 +1,10 @@
 """Atomic one-time consumption of approved browser checkpoints.
 
-This store creates durable resume attempts and a transactional outbox entry.
-It deliberately does not execute browser actions; resume execution remains
-disabled until the dedicated executor revalidates every trusted boundary.
+This store creates durable resume attempts and transactional outbox entries,
+binds attempts to fenced worker leases, persists trusted resume cursors, and
+consumes one-time execution grants. It also finalizes attempt/run lifecycle
+state atomically. Browser execution itself remains delegated to a dedicated
+executor that revalidates every trusted boundary.
 """
 from __future__ import annotations
 
