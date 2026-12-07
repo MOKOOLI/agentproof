@@ -449,6 +449,200 @@ class PostgresBrowserApprovalResumeStore:
                     raise PermissionError("resume attempt lease is expired")
         return True
 
+    def persist_cursor(
+        self,
+        cursor_value: Any,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+        cursors_table: str = "agentproof_browser_resume_cursors",
+    ) -> Any:
+        """Persist a derived cursor once, fenced by the exact active queue lease.
+
+        The caller must derive the cursor from authoritative plan + event history.
+        This method rechecks the attempt and lease and rejects any mismatch. The
+        immutable cursor is not an execution grant; the future executor must
+        revalidate policy, manifest consent, cancellation, deadline and budgets.
+        """
+        from agentproof.resume_cursor import TrustedResumeCursor
+
+        if not isinstance(cursor_value, TrustedResumeCursor):
+            raise ValueError("cursor_value must be a TrustedResumeCursor")
+        if not re.fullmatch(r"agentproof_[a-z0-9_]{1,40}", cursors_table):
+            raise ValueError("cursors_table must be a safe agentproof_ SQL identifier")
+        for name, value in (
+            ("job_id", job_id), ("worker_id", worker_id), ("lease_token", lease_token)
+        ):
+            self._identity(name, value)
+        for name, value in (
+            ("plan_digest", cursor_value.plan_digest),
+            ("manifest_digest", cursor_value.manifest_digest),
+            ("policy_revision", cursor_value.policy_revision),
+            ("checkpoint_digest", cursor_value.checkpoint_digest),
+        ):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+
+        with self.run_store._tenant_connection(cursor_value.tenant_id) as connection:
+            with connection.cursor() as db:
+                db.execute(
+                    f"""
+                    SELECT run_id, job_kind, attempt_id, lease_owner, lease_token
+                    FROM {self.jobs_table}
+                    WHERE tenant_id = %s AND job_id = %s
+                      AND status = 'leased' AND lease_expires_at > NOW()
+                    FOR UPDATE
+                    """,
+                    (cursor_value.tenant_id, job_id),
+                )
+                job = db.fetchone()
+                if job is None:
+                    raise PermissionError("resume queue lease is missing or expired")
+                run_id, job_kind, job_attempt_id, owner, token = job
+                if (
+                    job_kind != "resume" or job_attempt_id != cursor_value.attempt_id
+                    or owner != worker_id or token != lease_token
+                    or run_id != cursor_value.run_id
+                ):
+                    raise PermissionError("resume queue lease does not match cursor identity")
+
+                db.execute(
+                    f"""
+                    SELECT run_id, step_index, action, resource, plan_digest,
+                           manifest_digest, policy_revision, status, lease_owner,
+                           lease_token, lease_expires_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    FOR UPDATE
+                    """,
+                    (cursor_value.tenant_id, cursor_value.attempt_id),
+                )
+                attempt = db.fetchone()
+                if attempt is None:
+                    raise KeyError("browser resume attempt not found")
+                (
+                    attempt_run_id, step_index, action, resource, plan_digest,
+                    manifest_digest, policy_revision, status, attempt_owner,
+                    attempt_token, expires_at,
+                ) = attempt
+                if (
+                    attempt_run_id != cursor_value.run_id
+                    or step_index != cursor_value.step_index
+                    or action != cursor_value.action
+                    or resource != cursor_value.resource
+                    or plan_digest.strip() != cursor_value.plan_digest
+                    or manifest_digest.strip() != cursor_value.manifest_digest
+                    or policy_revision.strip() != cursor_value.policy_revision
+                    or status != "claimed" or attempt_owner != worker_id
+                    or attempt_token != lease_token or expires_at is None
+                ):
+                    raise PermissionError("resume attempt does not match the derived cursor or lease")
+                db.execute("SELECT %s > NOW()", (expires_at,))
+                if not bool(db.fetchone()[0]):
+                    raise PermissionError("resume attempt lease is expired")
+
+                db.execute(
+                    f"""
+                    INSERT INTO {cursors_table} (
+                        tenant_id, attempt_id, run_id, step_index, action, resource,
+                        bootstrap_url, plan_digest, manifest_digest, policy_revision,
+                        checkpoint_digest
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, attempt_id) DO NOTHING
+                    """,
+                    (
+                        cursor_value.tenant_id, cursor_value.attempt_id,
+                        cursor_value.run_id, cursor_value.step_index,
+                        cursor_value.action, cursor_value.resource,
+                        cursor_value.bootstrap_url, cursor_value.plan_digest,
+                        cursor_value.manifest_digest, cursor_value.policy_revision,
+                        cursor_value.checkpoint_digest,
+                    ),
+                )
+                db.execute(
+                    f"""
+                    SELECT tenant_id, attempt_id, run_id, step_index, action, resource,
+                           bootstrap_url, plan_digest, manifest_digest, policy_revision,
+                           checkpoint_digest
+                    FROM {cursors_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    """,
+                    (cursor_value.tenant_id, cursor_value.attempt_id),
+                )
+                stored = db.fetchone()
+                expected = (
+                    cursor_value.tenant_id, cursor_value.attempt_id, cursor_value.run_id,
+                    cursor_value.step_index, cursor_value.action, cursor_value.resource,
+                    cursor_value.bootstrap_url, cursor_value.plan_digest,
+                    cursor_value.manifest_digest, cursor_value.policy_revision,
+                    cursor_value.checkpoint_digest,
+                )
+                if stored is None or tuple(
+                    item.strip() if isinstance(item, str) and index in {7, 8, 9, 10} else item
+                    for index, item in enumerate(stored)
+                ) != expected:
+                    raise PermissionError("an immutable cursor already exists with different bindings")
+
+        return cursor_value
+
+    def load_cursor(
+        self,
+        tenant_id: str,
+        attempt_id: str,
+        *,
+        cursors_table: str = "agentproof_browser_resume_cursors",
+    ) -> Any | None:
+        """Load immutable cursor evidence; callers must separately validate the active lease."""
+        from agentproof.resume_cursor import TrustedResumeCursor
+
+        self._identity("tenant_id", tenant_id)
+        self._identity("attempt_id", attempt_id)
+        if not re.fullmatch(r"agentproof_[a-z0-9_]{1,40}", cursors_table):
+            raise ValueError("cursors_table must be a safe agentproof_ SQL identifier")
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as db:
+                db.execute(
+                    f"""
+                    SELECT run_id, step_index, action, resource, bootstrap_url,
+                           plan_digest, manifest_digest, policy_revision, checkpoint_digest
+                    FROM {cursors_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    """,
+                    (tenant_id, attempt_id),
+                )
+                row = db.fetchone()
+        if row is None:
+            return None
+        run_id, step_index, action, resource, bootstrap_url, plan_digest, manifest_digest, policy_revision, checkpoint_digest = row
+        attempt = self.get(tenant_id, attempt_id)
+        if attempt is None:
+            raise KeyError("browser resume attempt not found")
+        cursor_value = TrustedResumeCursor(
+            tenant_id=tenant_id,
+            run_id=run_id,
+            attempt_id=attempt_id,
+            step_index=step_index,
+            action=action,
+            resource=resource,
+            bootstrap_url=bootstrap_url,
+            plan_digest=plan_digest.strip(),
+            manifest_digest=manifest_digest.strip(),
+            policy_revision=policy_revision.strip(),
+            checkpoint_digest=checkpoint_digest.strip(),
+        )
+        if (
+            cursor_value.run_id != attempt.run_id
+            or cursor_value.step_index != attempt.step_index
+            or cursor_value.action != attempt.action
+            or cursor_value.resource != attempt.resource
+            or cursor_value.plan_digest != attempt.plan_digest
+            or cursor_value.manifest_digest != attempt.manifest_digest
+            or cursor_value.policy_revision != attempt.policy_revision
+        ):
+            raise PermissionError("persisted resume cursor no longer matches its attempt")
+        return cursor_value
+
     def get(self, tenant_id: str, attempt_id: str) -> BrowserResumeAttempt | None:
         self._identity("tenant_id", tenant_id)
         self._identity("attempt_id", attempt_id)
