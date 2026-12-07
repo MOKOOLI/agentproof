@@ -626,7 +626,7 @@ class PostgresBrowserApprovalResumeStore:
         cursors_table: str = "agentproof_browser_resume_cursors",
     ) -> Any | None:
         """Load immutable cursor evidence; callers must separately validate the active lease."""
-        from agentproof.resume_cursor import TrustedResumeCursor
+        from agentproof.resume_cursor import (TrustedResumeCursor, canonical_resource, compute_resume_cursor_digest)
 
         self._identity("tenant_id", tenant_id)
         self._identity("attempt_id", attempt_id)
@@ -673,6 +673,28 @@ class PostgresBrowserApprovalResumeStore:
             or cursor_value.policy_revision != attempt.policy_revision
         ):
             raise PermissionError("persisted resume cursor no longer matches its attempt")
+        expected_digest = compute_resume_cursor_digest(
+            tenant_id=tenant_id,
+            run_id=cursor_value.run_id,
+            attempt_id=attempt_id,
+            step_index=cursor_value.step_index,
+            action=cursor_value.action,
+            resource=cursor_value.resource,
+            plan_digest=cursor_value.plan_digest,
+            manifest_digest=cursor_value.manifest_digest,
+            policy_revision=cursor_value.policy_revision,
+        )
+        if cursor_value.checkpoint_digest != expected_digest:
+            raise PermissionError("persisted resume cursor checkpoint digest is invalid")
+        if cursor_value.action == "browser.navigate":
+            if cursor_value.bootstrap_url is not None:
+                raise PermissionError("persisted navigation cursor has invalid bootstrap context")
+        elif (
+            cursor_value.action != "browser.read"
+            or not isinstance(cursor_value.bootstrap_url, str)
+            or canonical_resource(cursor_value.bootstrap_url) != cursor_value.resource
+        ):
+            raise PermissionError("persisted read cursor has invalid bootstrap context")
         return cursor_value
 
     def get(self, tenant_id: str, attempt_id: str) -> BrowserResumeAttempt | None:
