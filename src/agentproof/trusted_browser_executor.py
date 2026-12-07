@@ -16,6 +16,7 @@ from agentproof.browser_queue import BrowserJob
 from agentproof.manifest import AgentManifest
 from agentproof.registry import PublishedAgent
 from agentproof.browser_runtime import PolicyGatedBrowserRuntime
+from agentproof.manifest_policy import ManifestBoundAgentProof
 
 
 class TrustedRunStore(Protocol):
@@ -123,6 +124,14 @@ class TrustedBrowserExecutor:
         async with self.runtime_context_factory(job, run, manifest) as runtime:
             if runtime.tenant_id != job.tenant_id or runtime.run_id != job.run_id:
                 raise PermissionError("runtime factory returned a mismatched run identity")
+            if not isinstance(runtime.engine, ManifestBoundAgentProof):
+                raise PermissionError("runtime policy must enforce the pinned manifest permission ceiling")
+            if (
+                runtime.engine.manifest_digest != published.manifest_digest
+                or runtime.engine.manifest_slug != run.agent_slug
+                or runtime.engine.manifest_version != run.agent_version
+            ):
+                raise PermissionError("runtime policy is not bound to the pinned agent manifest")
             worker = BrowserWorker(
                 self.run_store,  # type: ignore[arg-type]
                 runtime,
