@@ -11,6 +11,7 @@ from agentproof.engine import AgentProof, evaluate_policy
 from agentproof.middleware import EnforcementResult, authorize_and_execute
 from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 from agentproof.manifest import AgentManifest, AgentPermissions
+from agentproof.manifest_policy import ManifestBoundAgentProof
 from agentproof.registry import InstallationConsent, PublishedAgent, SQLiteAgentRegistry
 from agentproof.postgres_registry import PostgresAgentRegistry
 from agentproof.package import PackageInspection, inspect_agent_package
@@ -65,6 +66,7 @@ __all__ = [
     "SQLiteBrowserRunStore",
     "PolicyGatedBrowserRuntime",
     "AgentManifest",
+    "ManifestBoundAgentProof",
     "AgentPermissions",
     "ApprovalGrant",
     "ApprovalManager",
