@@ -235,7 +235,7 @@ class PostgresBrowserJobQueue:
                     """,
                     (job_id, worker_id, lease_token),
                 )
-                return cursor.rowcount == 1
+                return int(cursor.rowcount) == 1
 
     def fail(
         self,
