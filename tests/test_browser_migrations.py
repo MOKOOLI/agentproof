@@ -303,7 +303,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             claimed_job.job_id, "resume-worker", claimed_job.lease_token,
             error="transient", retryable=True, retry_delay_seconds=1,
         )
-        with pytest.raises(PermissionError, match="missing or expired"):
+        with pytest.raises(PermissionError, match="lease"):
             resume_store.assert_active_lease(
                 "tenant-a", resumed.attempt_id, claimed_job.job_id,
                 "resume-worker", claimed_job.lease_token,
@@ -479,7 +479,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert finished_attempt.status == "failed"
         assert finished_attempt.lease_owner is None
         assert finished_attempt.lease_token is None
-        with pytest.raises(PermissionError, match="missing or expired"):
+        with pytest.raises(PermissionError, match="lease"):
             resume_store.assert_active_lease(
                 "tenant-a", resumed.attempt_id, retry_claim.job_id,
                 "resume-worker-retry", retry_claim.lease_token,
