@@ -14,6 +14,7 @@ from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.browser_runs import BrowserRunStatus
+from agentproof.resume_cursor import TrustedResumeCursor
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
@@ -47,16 +48,30 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0007_browser_resume_lease_binding.sql"
         ).read_text(encoding="utf-8")
+        browser_plans_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0003_browser_plans.sql"
+        ).read_text(encoding="utf-8")
+        resume_cursor_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0008_browser_resume_cursors.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
                 cursor.execute(migration_sql)
+                cursor.execute(browser_plans_migration)
+                cursor.execute(browser_plans_migration)
                 cursor.execute(approval_binding_migration)
                 cursor.execute(approval_binding_migration)
                 cursor.execute(resume_attempts_migration)
                 cursor.execute(resume_attempts_migration)
                 cursor.execute(resume_lease_migration)
                 cursor.execute(resume_lease_migration)
+                cursor.execute(resume_cursor_migration)
+                cursor.execute(resume_cursor_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
@@ -305,6 +320,36 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             "tenant-a", resumed.attempt_id, retry_claim.job_id,
             "resume-worker-retry", retry_claim.lease_token,
         )
+        cursor_evidence = TrustedResumeCursor(
+            tenant_id="tenant-a",
+            run_id=run_a.run_id,
+            attempt_id=resumed.attempt_id,
+            step_index=resumed.step_index,
+            action=resumed.action,
+            resource=resumed.resource,
+            bootstrap_url=None,
+            plan_digest=resumed.plan_digest,
+            manifest_digest=resumed.manifest_digest,
+            policy_revision=resumed.policy_revision,
+            checkpoint_digest="d" * 64,
+        )
+        assert resume_store.persist_cursor(
+            cursor_evidence,
+            job_id=retry_claim.job_id,
+            worker_id="resume-worker-retry",
+            lease_token=retry_claim.lease_token,
+        ) == cursor_evidence
+        assert resume_store.load_cursor(
+            "tenant-a", resumed.attempt_id
+        ) == cursor_evidence
+        with pytest.raises(PermissionError, match="different bindings"):
+            from dataclasses import replace
+            resume_store.persist_cursor(
+                replace(cursor_evidence, checkpoint_digest="e" * 64),
+                job_id=retry_claim.job_id,
+                worker_id="resume-worker-retry",
+                lease_token=retry_claim.lease_token,
+            )
         with pytest.raises(PermissionError, match="identity"):
             resume_store.assert_active_lease(
                 "tenant-a", resumed.attempt_id, retry_claim.job_id,
