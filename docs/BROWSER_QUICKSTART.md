@@ -61,7 +61,7 @@ Stop the relay with Ctrl+C. The token is regenerated on every launch.
 - No arbitrary JavaScript, cookie export, credential collection, message sending, post publishing, bulk actions, or account changes.
 - Requests are loopback-only, require a random bearer token, reject non-local origins, and send no-store response headers.
 - The CLI supplies a narrow AgentProof policy allowing only LinkedIn navigation and visible-page reads; programmatic `create_app()` defaults to deny unless an explicit policy engine is injected. Each operation is separately authorized and appended to the in-memory audit log.
-- CAPTCHA, MFA, and anti-bot controls are not bypassed.
+- Off-domain top-level/document navigations and redirects are blocked before navigation; normal external subresources may still load as part of LinkedIn itself.\n- CAPTCHA, MFA, and anti-bot controls are not bypassed.
 
 ## Latency benchmark
 
