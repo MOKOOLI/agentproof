@@ -238,7 +238,9 @@ async def test_mismatched_grant_cannot_authorize_another_action() -> None:
     await runtime.start()
     with pytest.raises(PermissionError, match="does not match"):
         await runtime.execute_resume_instruction(
-            authorization, execution_grant=forged
+            authorization,
+            expected_lease_owner="worker-a",
+            execution_grant=forged
         )
 
     assert store.actions_used == 0
@@ -246,7 +248,7 @@ async def test_mismatched_grant_cannot_authorize_another_action() -> None:
 
 @pytest.mark.asyncio
 async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
-    runtime, store, page, engine, policy, _ = make_runtime(
+    runtime, store, page, _engine, policy, _ = make_runtime(
         RuleEffect.ALLOW, "browser.navigate"
     )
     instruction = ResumeInstruction(
@@ -264,7 +266,9 @@ async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
     )
 
     await runtime.start()
-    result = await runtime.execute_resume_instruction(authorization)
+    result = await runtime.execute_resume_instruction(
+        authorization, expected_lease_owner="worker-a"
+    )
 
     assert result.executed is True
     assert page.goto_calls == ["https://example.com/context"]
@@ -338,6 +342,7 @@ async def test_runtime_rejects_policy_change_after_authorization() -> None:
     with pytest.raises(PermissionError, match="active policy changed"):
         await runtime.execute_resume_instruction(
             authorization,
+            expected_lease_owner="worker-a",
             execution_grant=make_grant(authorization),
         )
 
