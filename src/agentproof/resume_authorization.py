@@ -52,12 +52,38 @@ def authorize_resume_instruction(
     """
     if not isinstance(engine, ManifestBoundAgentProof):
         raise TypeError("engine must enforce the pinned manifest permission ceiling")
-    if (
-        engine.manifest_digest != resume_plan.manifest_digest
-        or not isinstance(resume_plan.plan_digest, str)
-        or len(resume_plan.plan_digest) != 64
+    if not isinstance(resume_plan, TrustedResumePlan):
+        raise TypeError("resume_plan must be a TrustedResumePlan")
+    for name, value in (
+        ("plan_digest", resume_plan.plan_digest),
+        ("manifest_digest", resume_plan.manifest_digest),
+        ("policy_revision", resume_plan.policy_revision),
     ):
+        if (
+            not isinstance(value, str)
+            or len(value) != 64
+            or any(char not in "0123456789abcdef" for char in value)
+        ):
+            raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+    if engine.manifest_digest != resume_plan.manifest_digest:
         raise PermissionError("resume runtime is not bound to the pinned plan manifest")
+    if instruction not in resume_plan.instructions:
+        raise PermissionError("instruction is not part of the trusted resume blueprint")
+    if (
+        isinstance(instruction.step_index, bool)
+        or not isinstance(instruction.step_index, int)
+        or instruction.step_index < 0
+    ):
+        raise ValueError("instruction step_index must be a non-negative integer")
+    if instruction.purpose not in {"bootstrap", "approved_action", "continuation"}:
+        raise ValueError("instruction purpose is unsupported")
+    if (
+        not isinstance(instruction.resource, str)
+        or not instruction.resource
+        or instruction.resource != instruction.resource.lower()
+        or canonical_resource(f"https://{instruction.resource}") != instruction.resource
+    ):
+        raise ValueError("instruction resource must be a canonical lowercase hostname")
     for name, value in (
         ("agent_id", agent_id),
         ("requester_id", requester_id),
