@@ -174,25 +174,27 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert approval_store.get("tenant-b", approval.approval_id) is None
 
         dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
-        assert dispatcher.dispatch_pending("tenant-a") == 1
+        assert dispatcher.dispatch_pending("tenant-a") == 2
         assert dispatcher.dispatch_pending("tenant-a") == 0
 
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT tenant_id, run_id, status
+                    SELECT tenant_id, run_id, status, job_kind, attempt_id
                     FROM agentproof_browser_jobs
-                    ORDER BY tenant_id
+                    ORDER BY job_kind
                     """
                 )
                 jobs = cursor.fetchall()
-                assert len(jobs) == 1
-                assert jobs[0] == ("tenant-a", run_a.run_id, "pending")
+                assert len(jobs) == 2
+                assert ("tenant-a", run_a.run_id, "pending", "run", None) in jobs
+                assert (
+                    "tenant-a", run_a.run_id, "pending", "resume", resumed.attempt_id
+                ) in jobs
         queue = PostgresBrowserJobQueue(scoped_dsn)
-        resume_job = queue.enqueue_resume(
-            "tenant-a", run_a.run_id, resumed.attempt_id
-        )
+        resume_job = queue.get_resume("tenant-a", resumed.attempt_id)
+        assert resume_job is not None
         assert resume_job.job_kind == "resume"
         assert resume_job.attempt_id == resumed.attempt_id
         duplicate_resume_job = queue.enqueue_resume(
