@@ -97,8 +97,22 @@ def compute_resume_cursor_digest(
     policy_revision: str,
 ) -> str:
     """Compute the canonical integrity digest for a cursor's immutable bindings."""
-    body = json.dumps(
-        {
+    for name, value in (
+        ("tenant_id", tenant_id), ("run_id", run_id), ("attempt_id", attempt_id),
+        ("resource", resource),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+        raise ValueError("step_index must be a non-negative integer")
+    if action not in {"browser.navigate", "browser.read"}:
+        raise ValueError("action is not supported by the browser resume protocol")
+    for name, value in (
+        ("plan_digest", plan_digest), ("manifest_digest", manifest_digest),
+        ("policy_revision", policy_revision),
+    ):
+        _digest(value, name)
+    body = json.dumps(        {
             "tenant_id": tenant_id,
             "run_id": run_id,
             "attempt_id": attempt_id,
