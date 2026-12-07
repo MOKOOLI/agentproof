@@ -141,3 +141,52 @@ def test_distributed_worker_validates_heartbeat_and_lease_configuration() -> Non
         assert "heartbeat interval" in str(exc)
     else:
         raise AssertionError("heartbeat interval must be shorter than lease")
+
+
+
+def test_distributed_worker_run_forever_polls_until_graceful_stop() -> None:
+    queue = FakeQueue()
+    claims = 0
+    original_claim = queue.claim
+
+    def claim_once(worker_id: str, *, lease_seconds: int = 60):
+        nonlocal claims
+        claims += 1
+        if claims == 1:
+            return original_claim(worker_id, lease_seconds=lease_seconds)
+        return None
+
+    queue.claim = claim_once  # type: ignore[method-assign]
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    stop = asyncio.Event()
+    observed: list[str] = []
+
+    async def execute(job: BrowserJob) -> None:
+        observed.append(job.run_id)
+        stop.set()
+
+    processed = asyncio.run(
+        worker.run_forever(execute, stop_event=stop, idle_sleep_seconds=0.01)
+    )
+    assert processed == 1
+    assert observed == ["run-1"]
+    assert claims == 1
+
+
+def test_distributed_worker_run_forever_validates_idle_interval() -> None:
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+
+    async def execute(_job: BrowserJob) -> None:
+        return None
+
+    try:
+        asyncio.run(
+            worker.run_forever(
+                execute, stop_event=asyncio.Event(), idle_sleep_seconds=0
+            )
+        )
+    except ValueError as exc:
+        assert "idle_sleep_seconds" in str(exc)
+    else:
+        raise AssertionError("invalid idle interval was accepted")
