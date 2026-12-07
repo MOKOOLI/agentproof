@@ -35,6 +35,17 @@ def _safe_linkedin_url(url: str) -> str:
     return url
 
 
+def _is_allowed_browser_request(url: str, *, navigation: bool) -> bool:
+    """Constrain top-level/document navigations while permitting site subresources."""
+    if not navigation:
+        return True
+    try:
+        _safe_linkedin_url(url)
+    except ValueError:
+        return False
+    return True
+
+
 def _authorize_local_browser_action(
     engine: AgentProof, principal: Principal, action: str, url: str
 ) -> Decision:
@@ -120,6 +131,17 @@ def create_app(
             args=["--disable-background-networking", "--disable-component-update"],
         )
         page = context.pages[0] if context.pages else await context.new_page()
+
+        async def guard_navigation(route: Any) -> None:
+            request = route.request
+            if not _is_allowed_browser_request(
+                request.url, navigation=request.is_navigation_request()
+            ):
+                await route.abort("blockedbyclient")
+                return
+            await route.continue_()
+
+        await page.route("**/*", guard_navigation)
         await page.goto("https://www.linkedin.com/", wait_until="domcontentloaded", timeout=45000)
         state.update({"playwright": playwright, "context": context, "page": page})
         try:
