@@ -238,13 +238,13 @@ def build_trusted_resume_cursor(
             )
         elif event_type == "worker.approval_required":
             checkpoint_count += 1
+            if event_index != index:
+                raise PermissionError("approval event step index does not match checkpoint")
             if any(payload.get(key) != checkpoint.get(key) for key in (
-                "index", "action", "resource", "plan_digest",
+                "action", "resource", "plan_digest",
                 "manifest_digest", "policy_revision",
             )):
                 raise PermissionError("event history contains a different approval checkpoint")
-            if event_index != index:
-                raise PermissionError("approval event step index does not match checkpoint")
             progress.append(("approval", index))
 
     expected_progress = [
