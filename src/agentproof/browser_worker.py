@@ -12,6 +12,8 @@ from agentproof.models import DecisionStatus
 class BrowserWorkerRunStoreProtocol(BrowserRunStoreProtocol, Protocol):
     """Run-store operations required by the worker lifecycle."""
 
+    def get_run(self, tenant_id: str, run_id: str) -> BrowserRun | None: ...
+
     def transition(
         self, tenant_id: str, run_id: str, target: BrowserRunStatus, *,
         error: str | None = None,
