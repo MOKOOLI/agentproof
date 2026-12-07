@@ -7,6 +7,7 @@ from dataclasses import asdict
 from typing import Any
 
 from agentproof.browser_runs import BrowserRunEvent, SQLiteBrowserRunStore
+from agentproof.browser_approvals import SQLiteBrowserApprovalStore
 from agentproof.marketplace_api import MarketplaceIdentity
 from agentproof.registry import SQLiteAgentRegistry
 
@@ -20,6 +21,7 @@ def create_browser_router(
     run_store: SQLiteBrowserRunStore,
     registry: SQLiteAgentRegistry,
     identity_resolver: BrowserIdentityResolver,
+    approval_store: SQLiteBrowserApprovalStore | None = None,
 ) -> Any:
     """Create an authenticated browser-run API router.
 
@@ -35,6 +37,9 @@ def create_browser_router(
 
     globals()["Request"] = Request
     router = APIRouter(prefix="/v1/browser", tags=["browser-runs"])
+    approvals = approval_store or SQLiteBrowserApprovalStore(run_store)
+    if approvals.run_store is not run_store:
+        raise ValueError("approval_store must use the same run_store")
 
     async def resolve_identity(request: Any) -> tuple[MarketplaceIdentity, str]:
         try:
@@ -194,5 +199,69 @@ def create_browser_router(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return asdict(run)
+
+
+    @router.post("/runs/{run_id}/approvals", status_code=201)
+    async def request_approval(
+        run_id: str, request: Request, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        identity, tenant_id = await resolve_identity(request)
+        allowed = {"step_index", "action", "resource"}
+        if set(payload) != allowed:
+            raise HTTPException(
+                status_code=422,
+                detail="Approval request requires only step_index, action, and resource",
+            )
+        run = run_store.get_run(tenant_id, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Browser run not found")
+        if run.created_by != identity.user_id:
+            raise HTTPException(status_code=403, detail="Only the run creator may request approval")
+        try:
+            approval = approvals.request(
+                tenant_id, run_id, identity.user_id,
+                step_index=payload["step_index"],
+                action=payload["action"],
+                resource=payload["resource"],
+            )
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return asdict(approval)
+
+    @router.get("/runs/{run_id}/approvals")
+    async def list_approvals(run_id: str, request: Request) -> dict[str, Any]:
+        _, tenant_id = await resolve_identity(request)
+        if run_store.get_run(tenant_id, run_id) is None:
+            raise HTTPException(status_code=404, detail="Browser run not found")
+        items = approvals.list_for_run(tenant_id, run_id)
+        return {"items": [asdict(item) for item in items], "count": len(items)}
+
+    @router.post("/approvals/{approval_id}/decision")
+    async def decide_approval(
+        approval_id: str, request: Request, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        identity, tenant_id = await resolve_identity(request)
+        if not {"tenant_admin", "admin"}.intersection(identity.roles):
+            raise HTTPException(status_code=403, detail="Tenant administrator approval role required")
+        allowed = {"decision", "request_digest", "reason"}
+        if not {"decision", "request_digest"}.issubset(payload) or set(payload) - allowed:
+            raise HTTPException(
+                status_code=422,
+                detail="Decision requires decision and request_digest; reason is optional",
+            )
+        try:
+            approval = approvals.decide(
+                tenant_id, approval_id, identity.user_id,
+                decision=payload["decision"],
+                expected_request_digest=payload["request_digest"],
+                reason=payload.get("reason"),
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Browser approval not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return asdict(approval)
 
     return router
