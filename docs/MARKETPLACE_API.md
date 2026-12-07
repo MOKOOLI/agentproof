@@ -46,7 +46,7 @@ Returns immutable ZIP bytes, `X-AgentProof-SHA256`, attachment disposition, `nos
 
 Body: `{"manifest_digest":"<sha256>"}`
 
-The tenant and user are taken from the authenticated identity. Extra body fields are rejected. Consent is pinned to the exact manifest digest; a mismatch returns `409`. Consent does not execute or activate the package.
+The tenant and user are taken from the authenticated identity. Extra body fields are rejected. Consent is pinned to the exact manifest digest; a mismatch returns `409`. Consent does not execute or activate the package.\n\n### List installations\n\n`GET /v1/marketplace/installations?limit=100`\n\nReturns only the authenticated tenant’s consent records. The tenant ID is derived from the verified identity, never from a query or request body.
 
 ## Not implemented yet
 
