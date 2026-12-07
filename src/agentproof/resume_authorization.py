@@ -179,7 +179,8 @@ def authorize_resume_instruction(
         raise PermissionError("approval evidence cannot be reused for bootstrap or continuation")
     if decision.status is not DecisionStatus.ALLOW:
         raise PermissionError(
-            "bootstrap and continuation instructions require a fresh ordinary ALLOW decision"
+            "bootstrap and continuation instructions require a fresh ordinary ALLOW decision: "
+            f"{decision.reason}"
         )
     return ResumeInstructionAuthorization(
         instruction=instruction,
