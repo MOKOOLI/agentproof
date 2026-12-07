@@ -181,8 +181,8 @@ class PostgresBrowserRunStore:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError(f"{name} must be an integer between 1 and {maximum}")
-        for name, value in (("agent_slug", agent_slug), ("agent_version", agent_version)):
-            if not isinstance(value, str) or not value.strip():
+        for name, text_value in (("agent_slug", agent_slug), ("agent_version", agent_version)):
+            if not isinstance(text_value, str) or not text_value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
 
         run_id = uuid.uuid4().hex
