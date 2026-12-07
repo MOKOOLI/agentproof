@@ -74,6 +74,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Revalidate queue + attempt lease identity at action boundaries, including expiry checks (point-in-time check only; not atomic with browser side effects)
 - [x] Derive a deterministic trusted resume cursor from the immutable plan, exact approval checkpoint, and ordered contiguous worker event history (pure validation primitive only; not executable)
 - [x] Build an identity-bound resume instruction blueprint that excludes completed logical steps, separates context-only bootstrap from the approved action, and requires fresh authorization for every instruction (pure planner only; not executable)
+- [x] Add a fresh per-instruction resume authorization gate: exact approved action may use matching REQUIRE_APPROVAL evidence; bootstrap and continuation require ordinary ALLOW; current DENY, stale policy revision, manifest mismatch, and identity mismatch fail closed (no browser side effects)
 - [x] Derive, persist, and reload immutable PostgreSQL resume cursor evidence from the authoritative plan + ordered event history under the exact active queue lease; reject cancelled runs, stale leases, invalid digests, and cursor mutation (migration 0008; not executable)
 - [ ] Derive and persist the cursor from authoritative plan + event history inside a dedicated resume executor, and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
