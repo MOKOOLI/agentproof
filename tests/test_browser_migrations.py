@@ -11,6 +11,7 @@ from psycopg.conninfo import make_conninfo
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
+from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.browser_runs import BrowserRunStatus
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
@@ -35,12 +36,19 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0004_browser_approval_binding.sql"
         ).read_text(encoding="utf-8")
+        resume_attempts_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0005_browser_resume_attempts.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
                 cursor.execute(migration_sql)
                 cursor.execute(approval_binding_migration)
                 cursor.execute(approval_binding_migration)
+                cursor.execute(resume_attempts_migration)
+                cursor.execute(resume_attempts_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
@@ -106,6 +114,29 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             decision="approved", expected_request_digest=approval.request_digest,
         )
         assert decided.status == "approved"
+        resume_store = PostgresBrowserApprovalResumeStore(run_store)
+        resumed = resume_store.consume_approved(
+            "tenant-a", approval.approval_id, "admin-2",
+            expected_request_digest=approval.request_digest,
+        )
+        assert resumed.status == "queued"
+        assert resumed.step_index == 0
+        assert resumed.plan_digest == "a" * 64
+        duplicate_resume = resume_store.consume_approved(
+            "tenant-a", approval.approval_id, "admin-2",
+            expected_request_digest=approval.request_digest,
+        )
+        assert duplicate_resume.attempt_id == resumed.attempt_id
+        queued = run_store.get_run("tenant-a", run_a.run_id)
+        assert queued is not None and queued.status is BrowserRunStatus.QUEUED
+        with run_store._tenant_connection("tenant-a") as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM agentproof_browser_resume_outbox "
+                    "WHERE tenant_id = %s AND attempt_id = %s AND status = 'pending'",
+                    ("tenant-a", resumed.attempt_id),
+                )
+                assert cursor.fetchone()[0] == 1
         running_again = run_store.transition(
             "tenant-a", run_a.run_id, BrowserRunStatus.RUNNING
         )
