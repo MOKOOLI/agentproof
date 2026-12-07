@@ -167,3 +167,46 @@ def test_resume_cursor_rejects_wrong_action_and_resource() -> None:
             plan=plan, checkpoint={**cp, "resource": "evil.example"},
             events=history(cp),
         )
+
+
+
+def test_resume_cursor_rejects_approval_event_with_wrong_step_index() -> None:
+    plan = make_plan()
+    cp = checkpoint(plan)
+    events = history(cp)
+    events[-1] = {
+        "event_type": "worker.approval_required",
+        "payload": {**cp, "index": 0},
+    }
+    with pytest.raises(PermissionError, match="event step index"):
+        build_trusted_resume_cursor(
+            tenant_id="tenant-a",
+            run_id="run-a",
+            attempt_id="attempt-wrong-event-index",
+            plan=plan,
+            checkpoint=cp,
+            events=events,
+        )
+
+
+def test_resume_cursor_rejects_plan_with_missing_or_invalid_typed_fields() -> None:
+    plan = make_plan()
+    cp = checkpoint(plan)
+    with pytest.raises(ValueError, match="step collection"):
+        build_trusted_resume_cursor(
+            tenant_id="tenant-a",
+            run_id="run-a",
+            attempt_id="attempt-invalid-steps",
+            plan=replace(plan, steps=None),  # type: ignore[arg-type]
+            checkpoint=cp,
+            events=history(cp),
+        )
+    with pytest.raises(ValueError, match="digests are missing"):
+        build_trusted_resume_cursor(
+            tenant_id="tenant-a",
+            run_id="run-a",
+            attempt_id="attempt-invalid-digest",
+            plan=replace(plan, plan_digest=None),  # type: ignore[arg-type]
+            checkpoint=cp,
+            events=history(cp),
+        )
