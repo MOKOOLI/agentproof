@@ -2,11 +2,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Protocol, Literal
 
-from agentproof.browser_runs import BrowserRun, BrowserRunStatus, SQLiteBrowserRunStore
-from agentproof.browser_runtime import BrowserActionResult, PolicyGatedBrowserRuntime
+from agentproof.browser_runs import BrowserRun, BrowserRunStatus
+from agentproof.browser_runtime import BrowserActionResult, BrowserRunStoreProtocol, PolicyGatedBrowserRuntime
 from agentproof.models import DecisionStatus
+
+
+class BrowserWorkerRunStoreProtocol(BrowserRunStoreProtocol, Protocol):
+    """Run-store operations required by the worker lifecycle."""
+
+    def transition(
+        self, tenant_id: str, run_id: str, target: BrowserRunStatus, *,
+        error: str | None = None,
+    ) -> BrowserRun: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,13 +38,14 @@ class BrowserStep:
 class BrowserWorker:
     """Execute a bounded read-only plan for one already-created browser run.
 
-    This is an in-process orchestration primitive, not a distributed queue worker.
+    This is an execution primitive. It can use SQLite or PostgreSQL run stores;
+    queue leasing and browser process isolation are separate responsibilities.
     It coordinates durable run state, per-action policy checks, budgets, and events.
     """
 
     def __init__(
         self,
-        run_store: SQLiteBrowserRunStore,
+        run_store: BrowserWorkerRunStoreProtocol,
         runtime: PolicyGatedBrowserRuntime,
         *,
         tenant_id: str,
