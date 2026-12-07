@@ -6,10 +6,12 @@ It does not expose arbitrary JavaScript, cookies, credentials, or write actions.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import hmac
 import secrets
 import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
@@ -30,10 +32,10 @@ def _safe_linkedin_url(url: str) -> str:
     return url
 
 
-def create_app(profile_dir=DEFAULT_PROFILE, token: str | None = None):
+def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) -> Any:
     """Create the local relay app. FastAPI is an optional dependency."""
     try:
-        from fastapi import FastAPI, Header, HTTPException, Request
+        from fastapi import FastAPI, Header, HTTPException
         from pydantic import BaseModel
         from playwright.async_api import async_playwright
     except ImportError as exc:
@@ -42,13 +44,13 @@ def create_app(profile_dir=DEFAULT_PROFILE, token: str | None = None):
         ) from exc
 
     secret = token or secrets.token_urlsafe(32)
-    state: dict[str, object] = {"playwright": None, "context": None, "page": None}
+    state: dict[str, Any] = {"playwright": None, "context": None, "page": None}
 
     class NavigateRequest(BaseModel):
         url: str
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(app: Any) -> AsyncIterator[None]:
         playwright = await async_playwright().start()
         path = profile_dir.expanduser().resolve()
         path.mkdir(parents=True, exist_ok=True)
@@ -77,7 +79,7 @@ def create_app(profile_dir=DEFAULT_PROFILE, token: str | None = None):
     )
 
     @app.middleware("http")
-    async def local_only(request: Request, call_next):
+    async def local_only(request: Any, call_next: Any) -> Any:
         peer = request.client.host if request.client else None
         from fastapi.responses import JSONResponse
 
@@ -96,7 +98,7 @@ def create_app(profile_dir=DEFAULT_PROFILE, token: str | None = None):
         response.headers["Pragma"] = "no-cache"
         return response
 
-    async def require_token(authorization: str | None):
+    async def require_token(authorization: str | None) -> None:
         supplied = ""
         if authorization and authorization.startswith("Bearer "):
             supplied = authorization[7:]
