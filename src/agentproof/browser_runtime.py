@@ -20,6 +20,8 @@ from agentproof.models import Decision, DecisionStatus, Principal, ToolAction
 class BrowserRunStoreProtocol(Protocol):
     """Minimal durable run-store interface consumed by the browser runtime."""
 
+    def get_run(self, tenant_id: str, run_id: str) -> Any: ...
+
     def append_event(
         self, tenant_id: str, run_id: str, event_type: str, payload: Mapping[str, Any]
     ) -> Any: ...
@@ -134,6 +136,11 @@ class PolicyGatedBrowserRuntime:
             or not run_id.strip()
         ):
             raise ValueError("tenant_id and run_id must be non-empty strings")
+        if run_store is not None and tenant_id is not None and run_id is not None:
+            run = run_store.get_run(tenant_id, run_id)
+            if run is None:
+                raise ValueError("browser run does not exist in the supplied tenant")
+            max_text_chars = min(max_text_chars, run.max_page_chars)
         self.max_text_chars = max_text_chars
         self.run_store = run_store
         self.tenant_id = tenant_id
