@@ -12,7 +12,6 @@ import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Literal
 
 from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
