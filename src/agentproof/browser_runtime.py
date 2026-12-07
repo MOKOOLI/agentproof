@@ -337,6 +337,7 @@ class PolicyGatedBrowserRuntime:
                 or approved.action != action
                 or approved.resource != instruction.resource
                 or approved.manifest_digest != getattr(self.engine, "manifest_digest", None)
+                or approved.policy_revision != authorization.policy_revision
                 or grant.tenant_id != self.tenant_id
                 or grant.run_id != self.run_id
                 or grant.attempt_id != approved.attempt_id
