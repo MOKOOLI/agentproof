@@ -342,6 +342,22 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert resume_store.load_cursor(
             "tenant-a", resumed.attempt_id
         ) == cursor_evidence
+        with pytest.raises(PermissionError, match="queue lease"):
+            resume_store.persist_cursor(
+                cursor_evidence,
+                job_id=retry_claim.job_id,
+                worker_id="stale-worker",
+                lease_token="stale-token",
+            )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+                    cursor.execute(
+                        "UPDATE agentproof_browser_resume_cursors "
+                        "SET resource = 'tampered.example' "
+                        "WHERE tenant_id = %s AND attempt_id = %s",
+                        ("tenant-a", resumed.attempt_id),
+                    )
         with pytest.raises(PermissionError, match="different bindings"):
             from dataclasses import replace
             resume_store.persist_cursor(
