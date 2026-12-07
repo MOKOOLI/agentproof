@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from agentproof.browser_queue import BrowserJob
 
@@ -121,8 +121,12 @@ class LeasedBrowserWorker:
         )
         execution_task: asyncio.Future[None] = asyncio.ensure_future(executor(job))
         try:
+            wait_set: set[asyncio.Future[object]] = {
+                cast(asyncio.Future[object], execution_task),
+                cast(asyncio.Future[object], heartbeat_task),
+            }
             done, _ = await asyncio.wait(
-                {execution_task, heartbeat_task},
+                wait_set,
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if heartbeat_task in done and heartbeat_task.result():
