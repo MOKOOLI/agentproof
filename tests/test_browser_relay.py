@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentproof.browser_relay import _is_loopback_peer, _safe_linkedin_url
+from agentproof.browser_relay import (\n    _is_allowed_browser_request,\n    _is_loopback_peer,\n    _safe_linkedin_url,\n)
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost"])
@@ -76,3 +76,15 @@ def test_cli_policy_explicitly_allows_only_linkedin_read_only_actions() -> None:
 
     assert navigation.allowed
     assert reading.allowed
+
+
+def test_browser_relay_blocks_external_document_navigation_but_allows_subresources() -> None:
+    assert _is_allowed_browser_request(
+        "https://www.linkedin.com/feed/", navigation=True
+    )
+    assert not _is_allowed_browser_request(
+        "https://attacker.example/redirect", navigation=True
+    )
+    assert _is_allowed_browser_request(
+        "https://static.example-cdn.test/asset.js", navigation=False
+    )
