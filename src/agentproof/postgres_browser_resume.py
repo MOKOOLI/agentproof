@@ -1105,3 +1105,172 @@ class PostgresBrowserApprovalResumeStore:
             lease_owner=worker_id,
             consumed_at=consumed[0],
         )
+
+
+    def finish_attempt(
+        self,
+        tenant_id: str,
+        attempt_id: str,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+        outcome: str,
+        error_code: str | None = None,
+    ) -> Any:
+        """Atomically finish a claimed resume attempt and its authoritative run.
+
+        Only the exact, still-live queue lease may perform this transition.
+        The run and attempt rows are locked in one tenant transaction; terminal
+        state and audit events are committed together. Queue acknowledgement is
+        deliberately separate and remains fenced by the queue's own token.
+        """
+        from agentproof.browser_runs import BrowserRunStatus
+
+        for name, value in (
+            ("tenant_id", tenant_id),
+            ("attempt_id", attempt_id),
+            ("job_id", job_id),
+            ("worker_id", worker_id),
+            ("lease_token", lease_token),
+        ):
+            self._identity(name, value)
+        if outcome not in {"succeeded", "failed", "cancelled"}:
+            raise ValueError("outcome must be succeeded, failed, or cancelled")
+        if error_code is not None and (
+            not isinstance(error_code, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", error_code)
+        ):
+            raise ValueError("error_code must be a short non-sensitive identifier")
+        target = {
+            "succeeded": BrowserRunStatus.SUCCEEDED,
+            "failed": BrowserRunStatus.FAILED,
+            "cancelled": BrowserRunStatus.CANCELLED,
+        }[outcome]
+
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT run_id, job_kind, attempt_id, lease_owner, lease_token
+                    FROM {self.jobs_table}
+                    WHERE tenant_id = %s AND job_id = %s
+                      AND status = 'leased' AND lease_expires_at > NOW()
+                    FOR UPDATE
+                    """,
+                    (tenant_id, job_id),
+                )
+                job = cursor.fetchone()
+                if job is None:
+                    raise PermissionError("resume queue lease is missing or expired")
+                run_id, job_kind, job_attempt_id, owner, token = job
+                if (
+                    job_kind != "resume"
+                    or job_attempt_id != attempt_id
+                    or owner != worker_id
+                    or token != lease_token
+                ):
+                    raise PermissionError("resume queue lease identity does not match")
+
+                cursor.execute(
+                    f"""
+                    SELECT run_id, status, lease_owner, lease_token, lease_expires_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    FOR UPDATE
+                    """,
+                    (tenant_id, attempt_id),
+                )
+                attempt = cursor.fetchone()
+                if attempt is None:
+                    raise KeyError("browser resume attempt not found")
+                attempt_run_id, attempt_status, attempt_owner, attempt_token, attempt_expiry = attempt
+                if (
+                    attempt_run_id != run_id
+                    or attempt_status != "claimed"
+                    or attempt_owner != worker_id
+                    or attempt_token != lease_token
+                    or attempt_expiry is None
+                ):
+                    raise PermissionError("resume attempt is not owned by the active worker lease")
+                cursor.execute("SELECT %s > NOW()", (attempt_expiry,))
+                if not bool(cursor.fetchone()[0]):
+                    raise PermissionError("resume attempt lease is expired")
+
+                cursor.execute(
+                    f"""
+                    SELECT status, cancel_requested
+                    FROM {self.run_store.runs_table}
+                    WHERE tenant_id = %s AND run_id = %s
+                    FOR UPDATE
+                    """,
+                    (tenant_id, run_id),
+                )
+                run = cursor.fetchone()
+                if run is None:
+                    raise KeyError("browser run not found")
+                current = BrowserRunStatus(run[0])
+                cancel_requested = bool(run[1])
+                if current is not BrowserRunStatus.RUNNING:
+                    raise ValueError("only a running browser run can finish a resume attempt")
+                if cancel_requested and target is not BrowserRunStatus.CANCELLED:
+                    raise RuntimeError("run cancellation has been requested")
+                if target is BrowserRunStatus.CANCELLED and not cancel_requested:
+                    raise ValueError("cancelled outcome requires a durable cancellation request")
+
+                now = datetime.now(UTC)
+                attempt_target = "completed" if target is BrowserRunStatus.SUCCEEDED else "failed"
+                cursor.execute(
+                    f"""
+                    UPDATE {self.attempts_table}
+                    SET status = %s, lease_owner = NULL, lease_token = NULL,
+                        lease_expires_at = NULL, updated_at = %s
+                    WHERE tenant_id = %s AND attempt_id = %s AND status = 'claimed'
+                    """,
+                    (attempt_target, now, tenant_id, attempt_id),
+                )
+                if int(cursor.rowcount) != 1:
+                    raise RuntimeError("resume attempt changed while being finalized")
+                cursor.execute(
+                    f"""
+                    UPDATE {self.run_store.runs_table}
+                    SET status = %s, error = %s, updated_at = %s
+                    WHERE tenant_id = %s AND run_id = %s AND status = 'running'
+                    """,
+                    (
+                        target.value,
+                        error_code if target is BrowserRunStatus.FAILED else None,
+                        now,
+                        tenant_id,
+                        run_id,
+                    ),
+                )
+                if int(cursor.rowcount) != 1:
+                    raise RuntimeError("browser run changed while being finalized")
+                self.run_store._append_event(
+                    cursor,
+                    tenant_id,
+                    run_id,
+                    "approval.resume_attempt_finished",
+                    {
+                        "attempt_id": attempt_id,
+                        "outcome": outcome,
+                        "error_code": error_code,
+                        "worker_id": worker_id,
+                    },
+                )
+                self.run_store._append_event(
+                    cursor,
+                    tenant_id,
+                    run_id,
+                    "run.status_changed",
+                    {
+                        "from": current.value,
+                        "to": target.value,
+                        "error": error_code if target is BrowserRunStatus.FAILED else None,
+                    },
+                )
+
+        result = self.run_store.get_run(tenant_id, run_id)
+        if result is None:
+            raise RuntimeError("finished browser run could not be retrieved")
+        return result
