@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import io
+import zipfile
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from agentproof.browser_api import create_browser_router
+from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
+from agentproof.manifest import AgentManifest
+from agentproof.marketplace_api import MarketplaceIdentity
+from agentproof.registry import SQLiteAgentRegistry
+
+
+def make_manifest() -> AgentManifest:
+    return AgentManifest.from_dict(
+        {
+            "schema_version": 1,
+            "slug": "web-research",
+            "name": "Web Research",
+            "version": "1.0.0",
+            "description": "Read-only web research agent.",
+            "publisher_id": "publisher-one",
+            "runtime": "python3.12",
+            "entrypoint": "agent.main:run",
+            "permissions": {
+                "actions": ["browser.read", "browser.navigate"],
+                "domains": ["docs.example.com"],
+                "data_access": ["public_web"],
+            },
+        }
+    )
+
+
+def make_package(manifest: AgentManifest) -> bytes:
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("agentproof.yaml", manifest.canonical_json())
+        archive.writestr("agent.py", "def run(): return {}")
+    return output.getvalue()
+
+
+@pytest.fixture
+def browser_api(tmp_path):
+    registry = SQLiteAgentRegistry(tmp_path / "marketplace.sqlite")
+    manifest = make_manifest()
+    published = registry.publish(
+        manifest,
+        make_package(manifest),
+        authenticated_publisher_id="publisher-one",
+    )
+    registry.grant_installation_consent(
+        "tenant-a",
+        manifest.slug,
+        manifest.version,
+        authenticated_user_id="user-a",
+        expected_manifest_digest=published.manifest_digest,
+    )
+    run_store = SQLiteBrowserRunStore(tmp_path / "runs.sqlite")
+    identity = MarketplaceIdentity(
+        user_id="user-a",
+        publisher_id="publisher-one",
+        tenant_id="tenant-a",
+        roles=("publisher",),
+    )
+    app = FastAPI()
+    app.include_router(create_browser_router(run_store, registry, lambda request: identity))
+    return TestClient(app), run_store, registry, published
+
+
+def test_create_run_requires_exact_tenant_consent_and_derives_identity(browser_api) -> None:
+    client, run_store, _, _ = browser_api
+    response = client.post(
+        "/v1/browser/runs",
+        json={
+            "agent_slug": "web-research",
+            "agent_version": "1.0.0",
+            "max_actions": 12,
+            "max_duration_seconds": 300,
+            "max_page_chars": 4000,
+        },
+    )
+    assert response.status_code == 201
+    run = response.json()
+    assert run["tenant_id"] == "tenant-a"
+    assert run["created_by"] == "user-a"
+    assert run["status"] == BrowserRunStatus.QUEUED.value
+    assert run["max_actions"] == 12
+    assert run_store.get_run("tenant-a", run["run_id"]) is not None
+
+    spoofed = client.post(
+        "/v1/browser/runs",
+        json={
+            "agent_slug": "web-research",
+            "agent_version": "1.0.0",
+            "tenant_id": "tenant-attacker",
+        },
+    )
+    assert spoofed.status_code == 422
+
+
+def test_run_creation_is_blocked_without_installation_consent(tmp_path) -> None:
+    registry = SQLiteAgentRegistry(tmp_path / "marketplace.sqlite")
+    manifest = make_manifest()
+    registry.publish(
+        manifest,
+        make_package(manifest),
+        authenticated_publisher_id="publisher-one",
+    )
+    run_store = SQLiteBrowserRunStore(tmp_path / "runs.sqlite")
+    app = FastAPI()
+    app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda request: MarketplaceIdentity(user_id="user-a", tenant_id="tenant-b"),
+        )
+    )
+
+    response = TestClient(app).post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    )
+    assert response.status_code == 403
+    assert run_store.list_events("tenant-b", "missing-run") == ()
+
+
+def test_browser_run_reads_and_cancellation_are_tenant_scoped(browser_api) -> None:
+    client, run_store, _, _ = browser_api
+    created = client.post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    ).json()
+    run_id = created["run_id"]
+
+    events = client.get(f"/v1/browser/runs/{run_id}/events")
+    assert events.status_code == 200
+    assert events.json()["count"] == 1
+    assert events.json()["items"][0]["event_type"] == "run.created"
+
+    cancelled = client.post(f"/v1/browser/runs/{run_id}/cancel")
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == BrowserRunStatus.CANCELLED.value
+    assert run_store.get_run("tenant-a", run_id).cancel_requested is True
+
+    other_app = FastAPI()
+    other_app.include_router(
+        create_browser_router(
+            run_store,
+            browser_api[2],
+            lambda request: MarketplaceIdentity(user_id="other-user", tenant_id="tenant-other"),
+        )
+    )
+    other_client = TestClient(other_app)
+    assert other_client.get(f"/v1/browser/runs/{run_id}").status_code == 404
+    assert other_client.get(f"/v1/browser/runs/{run_id}/events").status_code == 404
+    assert other_client.post(f"/v1/browser/runs/{run_id}/cancel").status_code == 404
+
+
+def test_browser_api_rejects_missing_tenant_identity(browser_api) -> None:
+    _, run_store, registry, _ = browser_api
+    app = FastAPI()
+    app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda request: MarketplaceIdentity(user_id="user-no-tenant"),
+        )
+    )
+    response = TestClient(app).get("/v1/browser/runs/not-a-run")
+    assert response.status_code == 403
