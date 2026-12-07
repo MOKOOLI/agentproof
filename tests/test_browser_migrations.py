@@ -11,10 +11,11 @@ from psycopg.conninfo import make_conninfo
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.browser_queue import PostgresBrowserJobQueue
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+from agentproof.postgres_browser_plans import PostgresBrowserPlanStore
+from agentproof.browser_worker import BrowserStep
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.browser_runs import BrowserRunStatus
-from agentproof.resume_cursor import TrustedResumeCursor, compute_resume_cursor_digest
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
@@ -110,13 +111,25 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert run_store.get_run("tenant-b", run_a.run_id) is None
         assert len(run_store.list_runs("tenant-a", created_by="user-1")) == 1
 
+        plan_store = PostgresBrowserPlanStore(scoped_dsn)
+        plan = plan_store.save_plan(
+            "tenant-a",
+            run_a.run_id,
+            (BrowserStep("navigate", "https://example.com/"),),
+            authenticated_user_id="user-1",
+            expected_manifest_digest="b" * 64,
+        )
         running = run_store.transition("tenant-a", run_a.run_id, BrowserRunStatus.RUNNING)
         assert running.status is BrowserRunStatus.RUNNING
+        run_store.append_event(
+            "tenant-a", run_a.run_id, "worker.step_started",
+            {"index": 0, "action": "navigate"},
+        )
         awaiting = run_store.pause_for_approval(
             "tenant-a", run_a.run_id,
             {
                 "index": 0, "action": "browser.navigate", "resource": "example.com",
-                "plan_digest": "a" * 64, "manifest_digest": "b" * 64,
+                "plan_digest": plan.plan_digest, "manifest_digest": "b" * 64,
                 "policy_revision": "c" * 64,
             },
         )
@@ -131,7 +144,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             step_index=0, action="browser.navigate", resource="example.com",
         )
         assert duplicate.approval_id == approval.approval_id
-        assert approval.plan_digest == "a" * 64
+        assert approval.plan_digest == plan.plan_digest
         assert approval.manifest_digest == "b" * 64
         assert approval.policy_revision == "c" * 64
         with pytest.raises(PermissionError):
@@ -144,7 +157,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             decision="approved", expected_request_digest=approval.request_digest,
         )
         assert decided.status == "approved"
-        resume_store = PostgresBrowserApprovalResumeStore(run_store)
+        resume_store = PostgresBrowserApprovalResumeStore(run_store, plan_store=plan_store)
         with pytest.raises(ValueError, match="digest"):
             resume_store.consume_approved(
                 "tenant-a", approval.approval_id, "admin-2",
@@ -161,7 +174,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert resumed.status == "queued"
         assert resumed.step_index == 0
-        assert resumed.plan_digest == "a" * 64
+        assert resumed.plan_digest == plan.plan_digest
         duplicate_resume = resume_store.consume_approved(
             "tenant-a", approval.approval_id, "admin-2",
             expected_request_digest=approval.request_digest,
@@ -320,36 +333,15 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             "tenant-a", resumed.attempt_id, retry_claim.job_id,
             "resume-worker-retry", retry_claim.lease_token,
         )
-        cursor_digest = compute_resume_cursor_digest(
-            tenant_id="tenant-a",
-            run_id=run_a.run_id,
-            attempt_id=resumed.attempt_id,
-            step_index=resumed.step_index,
-            action=resumed.action,
-            resource=resumed.resource,
-            plan_digest=resumed.plan_digest,
-            manifest_digest=resumed.manifest_digest,
-            policy_revision=resumed.policy_revision,
-        )
-        cursor_evidence = TrustedResumeCursor(
-            tenant_id="tenant-a",
-            run_id=run_a.run_id,
-            attempt_id=resumed.attempt_id,
-            step_index=resumed.step_index,
-            action=resumed.action,
-            resource=resumed.resource,
-            bootstrap_url=None,
-            plan_digest=resumed.plan_digest,
-            manifest_digest=resumed.manifest_digest,
-            policy_revision=resumed.policy_revision,
-            checkpoint_digest=cursor_digest,
-        )
-        assert resume_store.persist_cursor(
-            cursor_evidence,
+        cursor_evidence = resume_store.derive_and_persist_cursor(
+            "tenant-a",
+            resumed.attempt_id,
             job_id=retry_claim.job_id,
             worker_id="resume-worker-retry",
             lease_token=retry_claim.lease_token,
-        ) == cursor_evidence
+        )
+        assert cursor_evidence.step_index == resumed.step_index
+        assert cursor_evidence.plan_digest == plan.plan_digest
         assert resume_store.load_cursor(
             "tenant-a", resumed.attempt_id
         ) == cursor_evidence
