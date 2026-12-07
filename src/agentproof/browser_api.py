@@ -109,6 +109,50 @@ def create_browser_router(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return asdict(run)
 
+    @router.get("/runs")
+    async def list_runs(
+        request: Request,
+        limit: int = 50,
+        before_created_at: str | None = None,
+        before_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        identity, tenant_id = await resolve_identity(request)
+        if (before_created_at is None) != (before_run_id is None):
+            raise HTTPException(
+                status_code=400,
+                detail="before_created_at and before_run_id must be supplied together",
+            )
+        before = (
+            (before_created_at, before_run_id)
+            if before_created_at is not None and before_run_id is not None
+            else None
+        )
+        creator_scope = (
+            None
+            if {"tenant_admin", "admin"}.intersection(identity.roles)
+            else identity.user_id
+        )
+        try:
+            runs = run_store.list_runs(
+                tenant_id,
+                created_by=creator_scope,
+                limit=limit,
+                before=before,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        next_cursor = None
+        if len(runs) == limit and runs:
+            next_cursor = {
+                "before_created_at": runs[-1].created_at,
+                "before_run_id": runs[-1].run_id,
+            }
+        return {
+            "items": [asdict(run) for run in runs],
+            "count": len(runs),
+            "next_cursor": next_cursor,
+        }
+
     @router.get("/runs/{run_id}")
     async def get_run(run_id: str, request: Request) -> dict[str, Any]:
         _, tenant_id = await resolve_identity(request)
