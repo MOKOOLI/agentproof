@@ -29,6 +29,10 @@ from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_plans import BrowserPlan, PostgresBrowserPlanStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
+from agentproof.resume_authorization import (
+    ResumeInstructionAuthorization,
+    authorize_resume_instruction,
+)
 from agentproof.resume_plan import (
     ResumeInstruction,
     TrustedResumePlan,
@@ -70,6 +74,8 @@ __all__ = [
     "PostgresBrowserApprovalStore",
     "BrowserResumeAttempt",
     "ResumeInstruction",
+    "ResumeInstructionAuthorization",
+    "authorize_resume_instruction",
     "TrustedResumePlan",
     "build_resume_instructions",
     "PostgresBrowserApprovalResumeStore",
