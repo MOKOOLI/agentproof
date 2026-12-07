@@ -173,6 +173,7 @@ def make_grant(authorization: ResumeInstructionAuthorization):
         approval_digest=approval.approval_digest,
         checkpoint_digest="c" * 64,
         lease_owner="worker-a",
+        lease_token="lease-token-a",
         consumed_at=datetime.now(UTC),
     )
 
@@ -194,6 +195,7 @@ async def test_approved_read_executes_only_with_matching_consumed_grant() -> Non
     result = await runtime.execute_resume_instruction(
         authorization,
         expected_lease_owner="worker-a",
+        expected_lease_token="lease-token-a",
         execution_grant=make_grant(authorization),
     )
 
@@ -250,6 +252,7 @@ async def test_mismatched_grant_cannot_authorize_another_action() -> None:
         approval_digest="d" * 64,
         checkpoint_digest="c" * 64,
         lease_owner="worker-a",
+        lease_token="lease-token-a",
         consumed_at=datetime.now(UTC),
     )
 
