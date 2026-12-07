@@ -10,9 +10,9 @@ import hmac
 import secrets
 import sys
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 from agentproof.browser import DEFAULT_PROFILE, ALLOWED_HOSTS, _validate_url
@@ -106,11 +106,11 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
             raise HTTPException(status_code=401, detail="Missing or invalid local relay token")
 
     @app.get("/health")
-    async def health():
+    async def health() -> dict[str, object]:
         return {"ok": True, "service": "agentproof-local-relay", "auth_required_for_control": True}
 
     @app.get("/v1/status")
-    async def status(authorization: str | None = Header(default=None)):
+    async def status(authorization: str | None = Header(default=None)) -> dict[str, object]:
         await require_token(authorization)
         page = state.get("page")
         if page is None:
@@ -129,7 +129,7 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         }
 
     @app.post("/v1/navigate")
-    async def navigate(payload: NavigateRequest, authorization: str | None = Header(default=None)):
+    async def navigate(\n        payload: NavigateRequest, authorization: str | None = Header(default=None)\n    ) -> dict[str, object]:
         await require_token(authorization)
         try:
             target = _safe_linkedin_url(payload.url)
@@ -144,7 +144,7 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         return {"ok": True, "url": page.url, "title": await page.title()}
 
     @app.get("/v1/read-page")
-    async def read_page(authorization: str | None = Header(default=None)):
+    async def read_page(authorization: str | None = Header(default=None)) -> dict[str, object]:
         await require_token(authorization)
         page = state.get("page")
         if page is None:
@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         import uvicorn
-        app = create_app(profile_dir=__import__("pathlib").Path(args.profile_dir))
+        app = create_app(profile_dir=Path(args.profile_dir))
         token = app.state.relay_token
         print("AgentProof local relay starting.")
         print(f"Base URL: http://{args.host}:{args.port}")
