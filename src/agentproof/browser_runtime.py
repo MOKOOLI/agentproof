@@ -281,3 +281,153 @@ class PolicyGatedBrowserRuntime:
                 "text": visible_text[: self.max_text_chars],
             },
         )
+
+
+    async def execute_resume_instruction(
+        self,
+        authorization: Any,
+        *,
+        execution_grant: Any | None = None,
+    ) -> BrowserActionResult:
+        """Execute one freshly authorized resume instruction in this run context.
+
+        An approved action requires the durable one-time grant returned by
+        PostgresBrowserApprovalResumeStore.consume_execution_grant. Bootstrap
+        and continuation instructions require a fresh ordinary ALLOW and must
+        not receive approval evidence or an execution grant. Lease fencing is
+        checked by the resume executor immediately before this method; this
+        method independently rechecks run state, policy revision, decision,
+        exact hostname, network guard, and action budget.
+        """
+        from agentproof.approval_gate import ApprovalAuthorization
+        from agentproof.models import DecisionStatus
+        from agentproof.policy import policy_revision_digest
+        from agentproof.postgres_browser_resume import ConsumedBrowserExecutionGrant
+        from agentproof.resume_authorization import ResumeInstructionAuthorization
+
+        if not isinstance(authorization, ResumeInstructionAuthorization):
+            raise TypeError("authorization must be a ResumeInstructionAuthorization")
+        if self.run_store is None or self.tenant_id is None or self.run_id is None:
+            raise RuntimeError("resume execution requires a durable tenant-scoped run store")
+        instruction = authorization.instruction
+        action = (
+            "browser.navigate" if instruction.action == "navigate" else
+            "browser.read" if instruction.action == "read_page" else None
+        )
+        if action is None:
+            raise ValueError("resume instruction action is unsupported")
+        if policy_revision_digest(self.engine.policy) != authorization.policy_revision:
+            raise PermissionError("active policy changed after resume authorization")
+
+        if instruction.purpose == "approved_action":
+            if not isinstance(authorization.approval, ApprovalAuthorization):
+                raise PermissionError("approved resume action has no validated approval evidence")
+            if not isinstance(execution_grant, ConsumedBrowserExecutionGrant):
+                raise PermissionError("approved resume action requires a consumed durable execution grant")
+            approved = authorization.approval
+            grant = execution_grant
+            if (
+                authorization.decision.status is not DecisionStatus.REQUIRE_APPROVAL
+                or grant.tenant_id != self.tenant_id
+                or grant.run_id != self.run_id
+                or grant.attempt_id != approved.attempt_id
+                or grant.step_index != instruction.step_index
+                or grant.action != approved.action
+                or grant.resource != instruction.resource
+                or grant.approval_digest != approved.approval_digest
+                or not isinstance(grant.checkpoint_digest, str)
+                or len(grant.checkpoint_digest) != 64
+                or not isinstance(grant.lease_owner, str)
+                or not grant.lease_owner.strip()
+            ):
+                raise PermissionError("consumed execution grant does not match the approved resume action")
+        else:
+            if execution_grant is not None or authorization.approval is not None:
+                raise PermissionError("approval grants cannot be reused for bootstrap or continuation")
+            if authorization.decision.status is not DecisionStatus.ALLOW:
+                raise PermissionError("bootstrap and continuation require a fresh ALLOW decision")
+
+        current = self.run_store.get_run(self.tenant_id, self.run_id)
+        if current is None:
+            raise RuntimeError("browser run no longer exists")
+        if current.status.value != "running" or current.cancel_requested:
+            raise RuntimeError("browser run is not active or cancellation was requested")
+        if not self._guard_installed:
+            raise RuntimeError("call start() to install the browser network guard first")
+
+        if instruction.action == "navigate":
+            if not isinstance(instruction.url, str):
+                raise ValueError("navigate instruction requires a URL")
+            host = self._validate_url(instruction.url)
+            if host != instruction.resource:
+                raise PermissionError("resume navigation host does not match its authorized resource")
+        else:
+            host = self._validate_url(self.page.url)
+            if host != instruction.resource:
+                raise PermissionError("live page host does not match the authorized read resource")
+
+        fresh_decision = self._authorize(action, host)
+        expected_status = (
+            DecisionStatus.REQUIRE_APPROVAL
+            if instruction.purpose == "approved_action"
+            else DecisionStatus.ALLOW
+        )
+        if (
+            fresh_decision.status is not expected_status
+            or fresh_decision.matched_rule_ids != authorization.decision.matched_rule_ids
+        ):
+            raise PermissionError("fresh policy decision changed before the browser action boundary")
+
+        self._record_event(
+            "browser.policy_decision",
+            {
+                "action": action,
+                "domain": host,
+                "decision": fresh_decision.status.value,
+                "matched_rule_ids": list(fresh_decision.matched_rule_ids),
+                "resume_purpose": instruction.purpose,
+                "step_index": instruction.step_index,
+            },
+        )
+        self.run_store.consume_action_budget(self.tenant_id, self.run_id)
+        self._record_event(
+            "worker.resume_step_started",
+            {"index": instruction.step_index, "action": instruction.action,
+             "purpose": instruction.purpose},
+        )
+
+        if instruction.action == "navigate":
+            await self.page.goto(
+                instruction.url,
+                wait_until="domcontentloaded",
+                timeout=self._bounded_timeout_ms(self.navigation_timeout_ms),
+            )
+            final_host = self._validate_url(self.page.url)
+            if final_host != host:
+                raise RuntimeError("resume navigation changed host unexpectedly; result withheld")
+            output = {"url": self.page.url, "title": await self.page.title()}
+            self._record_event("browser.navigation_completed", {"domain": final_host})
+        else:
+            visible_text = await self.page.locator("body").inner_text(
+                timeout=self._bounded_timeout_ms(self.read_timeout_ms)
+            )
+            output = {
+                "url": self.page.url,
+                "title": await self.page.title(),
+                "text": visible_text[: self.max_text_chars],
+            }
+            self._record_event(
+                "browser.page_read",
+                {"domain": host, "characters_returned": min(len(visible_text), self.max_text_chars)},
+            )
+
+        self._record_event(
+            "worker.resume_step_completed",
+            {"index": instruction.step_index, "action": instruction.action,
+             "purpose": instruction.purpose},
+        )
+        return BrowserActionResult(
+            decision=fresh_decision,
+            executed=True,
+            output=output,
+        )
