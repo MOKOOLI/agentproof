@@ -1,0 +1,305 @@
+"""Atomic one-time consumption of approved browser checkpoints.
+
+This store creates durable resume attempts and a transactional outbox entry.
+It deliberately does not dispatch jobs or execute browser actions; those remain
+disabled until queue fencing and executor revalidation are implemented.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserResumeAttempt:
+    tenant_id: str
+    attempt_id: str
+    approval_id: str
+    run_id: str
+    request_digest: str
+    step_index: int
+    action: str
+    resource: str
+    plan_digest: str
+    manifest_digest: str
+    policy_revision: str
+    status: str
+    resumed_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class PostgresBrowserApprovalResumeStore:
+    """Consume one approved checkpoint exactly once within a tenant transaction."""
+
+    def __init__(
+        self,
+        run_store: Any,
+        *,
+        attempts_table: str = "agentproof_browser_resume_attempts",
+        outbox_table: str = "agentproof_browser_resume_outbox",
+        approvals_table: str = "agentproof_browser_approvals",
+    ) -> None:
+        for name, value in (
+            ("attempts_table", attempts_table),
+            ("outbox_table", outbox_table),
+            ("approvals_table", approvals_table),
+        ):
+            if not isinstance(value, str) or not re.fullmatch(
+                r"agentproof_[a-z0-9_]{1,40}", value
+            ):
+                raise ValueError(f"{name} must be a safe agentproof_ SQL identifier")
+        if not callable(getattr(run_store, "_tenant_connection", None)) or not callable(
+            getattr(run_store, "_append_event", None)
+        ):
+            raise ValueError("run_store must be a compatible PostgreSQL browser run store")
+        self.run_store = run_store
+        self.attempts_table = attempts_table
+        self.outbox_table = outbox_table
+        self.approvals_table = approvals_table
+
+    @staticmethod
+    def _identity(name: str, value: str) -> None:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+
+    @staticmethod
+    def _digest(
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        step_index: int,
+        action: str,
+        resource: str,
+        plan_digest: str,
+        manifest_digest: str,
+        policy_revision: str,
+    ) -> str:
+        value = json.dumps(
+            {
+                "tenant_id": tenant_id,
+                "run_id": run_id,
+                "requested_by": requested_by,
+                "step_index": step_index,
+                "action": action,
+                "resource": resource,
+                "plan_digest": plan_digest,
+                "manifest_digest": manifest_digest,
+                "policy_revision": policy_revision,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _from_row(row: tuple[Any, ...]) -> BrowserResumeAttempt:
+        if len(row) != 15:
+            raise ValueError("stored browser resume attempt has an invalid shape")
+        if isinstance(row[5], bool) or not isinstance(row[5], int) or row[5] < 0:
+            raise ValueError("stored browser resume step index is invalid")
+        for index in (0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12):
+            if not isinstance(row[index], str):
+                raise ValueError("stored browser resume attempt contains invalid text fields")
+        for index in (4, 8, 9, 10):
+            if not re.fullmatch(r"[0-9a-f]{64}", row[index].strip()):
+                raise ValueError("stored browser resume attempt contains an invalid digest")
+        return BrowserResumeAttempt(*row)
+
+    def consume_approved(
+        self,
+        tenant_id: str,
+        approval_id: str,
+        resumed_by: str,
+        *,
+        expected_request_digest: str,
+    ) -> BrowserResumeAttempt:
+        """Atomically consume approval, rebind checkpoint, queue run, and write outbox.
+
+        The caller must enforce tenant-admin authorization before invoking this
+        method. This transaction is evidence and scheduling intent only; no
+        queue dispatcher or browser executor is enabled by this store.
+        """
+        self._identity("tenant_id", tenant_id)
+        self._identity("approval_id", approval_id)
+        self._identity("resumed_by", resumed_by)
+        if not isinstance(expected_request_digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", expected_request_digest
+        ):
+            raise ValueError("expected_request_digest must be a SHA-256 digest")
+
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT approval_id, run_id, requested_by, step_index, action,
+                           resource, request_digest, status, decided_by,
+                           plan_digest, manifest_digest, policy_revision
+                    FROM {self.approvals_table}
+                    WHERE tenant_id = %s AND approval_id = %s
+                    FOR UPDATE
+                    """,
+                    (tenant_id, approval_id),
+                )
+                approval = cursor.fetchone()
+                if approval is None:
+                    raise KeyError("browser approval not found")
+                (
+                    stored_approval_id, run_id, requested_by, step_index, action,
+                    resource, request_digest, decision, decided_by,
+                    plan_digest, manifest_digest, policy_revision,
+                ) = approval
+                if request_digest != expected_request_digest:
+                    raise ValueError("approval request digest does not match")
+                if decision != "approved" or not decided_by:
+                    raise ValueError("only an approved browser action can be resumed")
+                if requested_by == decided_by or requested_by == resumed_by:
+                    raise PermissionError("requester cannot resume their own browser action")
+
+                cursor.execute(
+                    f"""
+                    SELECT tenant_id, attempt_id, approval_id, run_id, request_digest,
+                           step_index, action, resource, plan_digest, manifest_digest,
+                           policy_revision, status, resumed_by, created_at, updated_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND approval_id = %s
+                    """,
+                    (tenant_id, approval_id),
+                )
+                existing = cursor.fetchone()
+                if existing is not None:
+                    attempt = self._from_row(existing)
+                    if attempt.request_digest != expected_request_digest:
+                        raise ValueError("existing resume attempt has a different request digest")
+                    return attempt
+
+                cursor.execute(
+                    f"""
+                    SELECT status, cancel_requested
+                    FROM {self.run_store.runs_table}
+                    WHERE tenant_id = %s AND run_id = %s
+                    FOR UPDATE
+                    """,
+                    (tenant_id, run_id),
+                )
+                run = cursor.fetchone()
+                if run is None:
+                    raise KeyError("browser run not found")
+                if run[0] != "awaiting_approval" or bool(run[1]):
+                    raise ValueError("browser run is no longer eligible for resume")
+
+                cursor.execute(
+                    f"""
+                    SELECT payload FROM {self.run_store.events_table}
+                    WHERE tenant_id = %s AND run_id = %s
+                      AND event_type = 'worker.approval_required'
+                    ORDER BY sequence DESC LIMIT 1
+                    """,
+                    (tenant_id, run_id),
+                )
+                checkpoint_row = cursor.fetchone()
+                if checkpoint_row is None:
+                    raise ValueError("durable browser approval checkpoint is missing")
+                checkpoint = checkpoint_row[0]
+                if isinstance(checkpoint, str):
+                    checkpoint = json.loads(checkpoint)
+                if not isinstance(checkpoint, dict):
+                    raise ValueError("durable browser approval checkpoint is malformed")
+                expected_checkpoint = {
+                    "index": step_index,
+                    "action": action,
+                    "resource": resource,
+                    "plan_digest": plan_digest,
+                    "manifest_digest": manifest_digest,
+                    "policy_revision": policy_revision,
+                }
+                if any(checkpoint.get(key) != value for key, value in expected_checkpoint.items()):
+                    raise ValueError("approval no longer matches the durable browser checkpoint")
+                recomputed = self._digest(
+                    tenant_id, run_id, requested_by, step_index, action, resource,
+                    plan_digest, manifest_digest, policy_revision,
+                )
+                if recomputed != request_digest:
+                    raise ValueError("stored approval digest is invalid")
+
+                now = datetime.now(UTC)
+                attempt_id = uuid.uuid4().hex
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.attempts_table} (
+                        tenant_id, attempt_id, approval_id, run_id, request_digest,
+                        step_index, action, resource, plan_digest, manifest_digest,
+                        policy_revision, status, resumed_by, created_at, updated_at
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        'queued', %s, %s, %s
+                    )
+                    """,
+                    (
+                        tenant_id, attempt_id, stored_approval_id, run_id,
+                        request_digest, step_index, action, resource, plan_digest,
+                        manifest_digest, policy_revision, resumed_by, now, now,
+                    ),
+                )
+                cursor.execute(
+                    f"""
+                    UPDATE {self.run_store.runs_table}
+                    SET status = 'queued', updated_at = %s
+                    WHERE tenant_id = %s AND run_id = %s
+                      AND status = 'awaiting_approval' AND cancel_requested = FALSE
+                    """,
+                    (now, tenant_id, run_id),
+                )
+                if int(cursor.rowcount) != 1:
+                    raise RuntimeError("browser run changed during approval consumption")
+                outbox_id = uuid.uuid4().hex
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.outbox_table} (
+                        tenant_id, outbox_id, attempt_id, run_id, status,
+                        attempts, available_at, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, 'pending', 0, %s, %s, %s)
+                    """,
+                    (tenant_id, outbox_id, attempt_id, run_id, now, now, now),
+                )
+                self.run_store._append_event(
+                    cursor, tenant_id, run_id, "approval.resume_queued",
+                    {
+                        "approval_id": approval_id,
+                        "attempt_id": attempt_id,
+                        "request_digest": request_digest,
+                        "resumed_by": resumed_by,
+                    },
+                )
+                self.run_store._append_event(
+                    cursor, tenant_id, run_id, "run.status_changed",
+                    {"from": "awaiting_approval", "to": "queued", "error": None},
+                )
+
+        result = self.get(tenant_id, attempt_id)
+        if result is None:
+            raise RuntimeError("created browser resume attempt could not be retrieved")
+        return result
+
+    def get(self, tenant_id: str, attempt_id: str) -> BrowserResumeAttempt | None:
+        self._identity("tenant_id", tenant_id)
+        self._identity("attempt_id", attempt_id)
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT tenant_id, attempt_id, approval_id, run_id, request_digest,
+                           step_index, action, resource, plan_digest, manifest_digest,
+                           policy_revision, status, resumed_by, created_at, updated_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    """,
+                    (tenant_id, attempt_id),
+                )
+                row = cursor.fetchone()
+        return self._from_row(row) if row else None
