@@ -24,6 +24,15 @@ async def execute_authorized_run(job):
     ...
 
 outcome = await worker.run_once(execute_authorized_run)
+
+# For a supervised long-running process, stop_event is set by the
+# application's signal/shutdown handler. An active job is allowed to finish.
+stop_event = asyncio.Event()
+processed_attempts = await worker.run_forever(
+    execute_authorized_run,
+    stop_event=stop_event,
+    idle_sleep_seconds=1.0,
+)
 ```
 
 ## Safety and delivery semantics
@@ -33,6 +42,7 @@ outcome = await worker.run_once(execute_authorized_run)
 - Acknowledgement and failure updates are fenced by job ID, worker ID, and lease token.
 - Exceptions are non-retryable by default. A caller must explicitly supply a retry classifier, and may classify only failures known to precede externally visible effects.
 - Error details are not copied into the queue; only the exception class is recorded to reduce accidental secret leakage.
+- run_forever polls with bounded idle backoff and observes graceful shutdown between jobs; it does not abruptly interrupt an active browser operation.
 - This is at-least-once job delivery, not exactly-once browser execution. A process can crash after a remote side effect and before acknowledgement. Such runs require reconciliation, not blind replay.
 - Cancellation of the executor coroutine is cooperative. A production Playwright adapter must close its browser context/process on cancellation and enforce a hard process-level deadline.
 
