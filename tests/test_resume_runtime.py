@@ -224,7 +224,7 @@ async def test_approved_action_without_grant_fails_before_budget_or_page_read() 
     await runtime.start()
     with pytest.raises(PermissionError, match="consumed durable execution grant"):
         await runtime.execute_resume_instruction(
-            authorization, expected_lease_owner="worker-a"
+            authorization, expected_lease_owner="worker-a",
             expected_lease_token="lease-token-a",
         )
 
@@ -290,7 +290,7 @@ async def test_bootstrap_navigation_requires_fresh_allow_and_no_grant() -> None:
 
     await runtime.start()
     result = await runtime.execute_resume_instruction(
-        authorization, expected_lease_owner="worker-a"
+        authorization, expected_lease_owner="worker-a",
         expected_lease_token="lease-token-a",
     )
 
