@@ -75,6 +75,12 @@ def authorize_resume_instruction(
         raise PermissionError("runtime agent identity does not match the pinned manifest slug")
     if principal.id != requester_id:
         raise PermissionError("runtime principal does not match the original run requester")
+    if (
+        not isinstance(resume_plan.instructions, tuple)
+        or not resume_plan.instructions
+        or any(not isinstance(item, ResumeInstruction) for item in resume_plan.instructions)
+    ):
+        raise ValueError("trusted resume plan contains an invalid instruction collection")
     if instruction not in resume_plan.instructions:
         raise PermissionError("instruction is not part of the trusted resume blueprint")
     if (
