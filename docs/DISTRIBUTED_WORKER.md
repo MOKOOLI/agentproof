@@ -46,6 +46,12 @@ processed_attempts = await worker.run_forever(
 - This is at-least-once job delivery, not exactly-once browser execution. A process can crash after a remote side effect and before acknowledgement. Such runs require reconciliation, not blind replay.
 - Cancellation of the executor coroutine is cooperative. A production Playwright adapter must close its browser context/process on cancellation and enforce a hard process-level deadline.
 
+## Trusted execution composition boundary
+
+`TrustedBrowserExecutor` is the next integration layer. It treats queue rows as references, reloads the tenant-scoped run, resolves the exact immutable Marketplace version, verifies the canonical manifest digest and exact tenant installation consent, and loads a server-controlled tenant-scoped browser plan before creating a runtime context.
+
+The injected runtime-context factory is responsible for a fresh isolated browser context per invocation and for constructing policy from the pinned manifest permissions. The executor verifies that the returned runtime is bound to the same tenant and run. It never imports or executes Marketplace package code. The current Registry is SQLite-only, so this composition is a prototype boundary until the Marketplace registry is moved to PostgreSQL and the hosted composition layer supplies production adapters.
+
 ## Not included yet
 
 This class does not load a browser plan, create browser contexts, check Marketplace installation consent, resolve approvals, update PostgreSQL run lifecycle state, stream events, or enforce tenant concurrency. Those responsibilities belong in the next trusted executor adapter and hosted composition layer.
