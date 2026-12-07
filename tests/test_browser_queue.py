@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import psycopg
+import pytest
+
+from agentproof.browser_queue import PostgresBrowserJobQueue
+
+DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
+pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
+
+
+def make_queue() -> tuple[PostgresBrowserJobQueue, str]:
+    assert DSN is not None
+    table = f"agentproof_jobs_{uuid4().hex[:16]}"
+    return PostgresBrowserJobQueue(DSN, table_name=table), table
+
+
+def drop_table(table: str) -> None:
+    assert DSN is not None
+    with psycopg.connect(DSN) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+
+
+def test_postgres_queue_claim_is_exclusive_across_workers() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        queue.enqueue("tenant-a", "run-1")
+        queue.enqueue("tenant-a", "run-2")
+
+        def claim(index: int):
+            return queue.claim(f"worker-{index}")
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            jobs = list(executor.map(claim, range(16)))
+
+        claimed = [job for job in jobs if job is not None]
+        assert len(claimed) == 2
+        assert len({job.run_id for job in claimed}) == 2
+        assert all(job.status == "leased" and job.attempts == 1 for job in claimed)
+    finally:
+        drop_table(table)
+
+
+def test_postgres_queue_is_idempotent_and_tenant_scoped() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        first = queue.enqueue("tenant-a", "same-run")
+        repeated = queue.enqueue("tenant-a", "same-run", max_attempts=9)
+        assert repeated.job_id == first.job_id
+        assert queue.get("tenant-b", "same-run") is None
+        assert queue.enqueue("tenant-b", "same-run").job_id != first.job_id
+    finally:
+        drop_table(table)
+
+
+def test_postgres_queue_fences_stale_workers_and_retries_to_dead_letter() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        queued = queue.enqueue("tenant-a", "run-retry", max_attempts=2)
+        first = queue.claim("worker-old", lease_seconds=60)
+        assert first is not None and first.job_id == queued.job_id
+        assert not queue.acknowledge(first.job_id, "worker-other", first.lease_token or "")
+        assert queue.fail(
+            first.job_id, "worker-old", first.lease_token or "",
+            error="temporary upstream failure", retryable=True, retry_delay_seconds=1,
+        )
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET available_at = NOW() - INTERVAL '1 second' "
+                    "WHERE job_id = %s",
+                    (first.job_id,),
+                )
+        second = queue.claim("worker-new")
+        assert second is not None and second.attempts == 2
+        assert not queue.heartbeat(
+            second.job_id, "worker-old", first.lease_token or ""
+        )
+        assert queue.fail(
+            second.job_id, "worker-new", second.lease_token or "",
+            error="retry budget exhausted", retryable=True,
+        )
+        final = queue.get("tenant-a", "run-retry")
+        assert final is not None and final.status == "dead"
+        assert final.attempts == 2
+    finally:
+        drop_table(table)
+
+
+def test_postgres_queue_reaps_expired_lease() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        queued = queue.enqueue("tenant-a", "run-expired", max_attempts=2)
+        leased = queue.claim("worker-crashed", lease_seconds=60)
+        assert leased is not None and leased.job_id == queued.job_id
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET lease_expires_at = NOW() - INTERVAL '1 second' "
+                    "WHERE job_id = %s",
+                    (leased.job_id,),
+                )
+        assert queue.reap_expired() == 1
+        recovered = queue.get("tenant-a", "run-expired")
+        assert recovered is not None
+        assert recovered.status == "pending"
+        assert recovered.lease_token is None
+        assert queue.claim("worker-recovered") is not None
+    finally:
+        drop_table(table)
+
+def test_postgres_queue_keeps_resume_attempts_distinct_and_idempotent() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        original = queue.enqueue("tenant-a", "same-run")
+        resume = queue.enqueue_resume("tenant-a", "same-run", "attempt-1")
+        duplicate = queue.enqueue_resume("tenant-a", "same-run", "attempt-1")
+        second_resume = queue.enqueue_resume("tenant-a", "same-run", "attempt-2")
+
+        assert original.job_id != resume.job_id
+        assert duplicate.job_id == resume.job_id
+        assert resume.job_kind == "resume"
+        assert resume.attempt_id == "attempt-1"
+        assert second_resume.job_id != resume.job_id
+        assert queue.get("tenant-a", "same-run").job_kind == "run"  # type: ignore[union-attr]
+        assert queue.get_resume("tenant-a", "attempt-1").job_id == resume.job_id  # type: ignore[union-attr]
+        assert queue.get_resume("tenant-b", "attempt-1") is None
+
+        claimed = [queue.claim("resume-worker") for _ in range(3)]
+        jobs = [job for job in claimed if job is not None]
+        assert len(jobs) == 3
+        assert {job.job_kind for job in jobs} == {"run", "resume"}
+        assert {job.attempt_id for job in jobs if job.job_kind == "resume"} == {
+            "attempt-1", "attempt-2"
+        }
+    finally:
+        drop_table(table)
+

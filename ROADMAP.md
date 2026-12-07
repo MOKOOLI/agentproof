@@ -39,3 +39,44 @@ This roadmap describes intended work, not completed functionality.
 - [ ] External developer feedback
 
 No feature is complete until it has tests, documentation, and a clearly stated security boundary.
+
+## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
+- [x] Authenticated Marketplace API router prototype (injected identity resolver; publish, search, list, detail, download, consent, tenant installations)
+- [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
+- [x] Agent Marketplace: v1 manifests, ZIP package safety inspection, immutable SQLite and PostgreSQL artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (PostgreSQL tenant-consent RLS migration included)
+- [x] Embeddable read-only browser action runtime with per-action AgentProof authorization and exact-host egress guard
+- [x] Optional browser runtime integration with durable tenant-scoped run events, action budgets, and per-run page-text limits
+- [x] Typed read-only browser executor supports SQLite and PostgreSQL run stores; lifecycle, policy decisions, approval pauses, and cooperative cancellation
+- [x] Authenticated tenant-scoped Browser Run Control API prototype (consent-pinned run creation, state, events, and cancellation)
+- [x] Single-host SQLite run ledger with tenant scoping, sequenced events, lifecycle transitions, cancellation requests, and action/time budgets
+- [x] PostgreSQL leased browser job queue with SKIP LOCKED claims, fenced leases, heartbeat, retries, and dead-letter recovery
+- [x] Async lease-fenced worker consumer with heartbeat supervision, stale-lease cancellation, safe error classification, and opt-in retry classification
+- [x] PostgreSQL browser control-plane migration with tenant-scoped runs, events, approvals, transactional outbox, and RLS policies
+- [x] PostgreSQL run store with RLS tenant context, lifecycle transitions, event sequencing, cancellation, action budgets, and atomic run + event + outbox creation
+- [x] PostgreSQL approval store with tenant context, idempotent requests, requester/approver separation, immutable decisions, and transactional audit events
+- [x] Tenant-scoped transactional outbox dispatcher that atomically inserts queue references and marks outbox events delivered
+- [x] Browser API router supports explicit PostgreSQL run/approval store injection (Marketplace registry remains SQLite)
+- [x] Trusted executor composition boundary: authoritative tenant/run lookup, immutable pinned manifest digest, exact-version tenant consent, server-controlled plan loading, runtime identity binding (injected runtime isolation factory remains deployment-specific)
+- [x] Durable PostgreSQL browser plan store with immutable plan digest, tenant RLS, run-creator binding, and exact manifest-digest verification in trusted executor
+- [ ] Production executor adapter that composes PostgreSQL run/approval stores, policy reauthorization, and approval resume
+- [x] Ephemeral per-run Playwright process/context factory with no persistent profile or cross-run storage reuse (runtime policy builder remains injected)
+- [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
+- [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
+- [x] Atomic durable browser pause checkpoint: exact step index, action, canonical hostname, plan digest, and manifest digest committed with the awaiting-approval transition
+- [x] Fail-closed approval-resume design contract documenting exact plan/manifest/policy binding, one-time consumption, transactional outbox, lease fencing, and mandatory revalidation
+- [x] PostgreSQL one-time approval consumption with immutable checkpoint revalidation and atomic resume-attempt/outbox creation (queue dispatch and execution remain disabled)
+- [x] Bind approval records to tenant, requester, run, exact checkpoint step/action/resource, plan digest, manifest digest, and deterministic policy snapshot revision (SQLite schema upgrade + PostgreSQL migration 0004)
+- [x] Atomically consume an approved PostgreSQL record once, revalidate its checkpoint digest, transition the run to queued, and write a unique resume-attempt + tenant-scoped resume-outbox record (migration 0005)
+- [x] Add attempt-aware queue identity: one normal run job per tenant/run plus distinct idempotent resume jobs per tenant/resume-attempt (migration 0006)
+- [x] Dispatch normal and approval-resume outbox rows atomically to distinct attempt-aware queue jobs (migration 0006; resume dispatch keyed by tenant + attempt ID)
+- [x] Bind durable resume attempts to exact active queue leases with worker/token/expiry fencing; a new active queue token supersedes an old fence after retry/release (migration 0007; execution remains disabled)
+- [x] Revalidate queue + attempt lease identity at action boundaries, including expiry checks (point-in-time check only; not atomic with browser side effects)
+- [x] Derive a deterministic trusted resume cursor from the immutable plan, exact approval checkpoint, and ordered contiguous worker event history (pure validation primitive only; not executable)
+- [x] Derive, persist, and reload immutable PostgreSQL resume cursor evidence from the authoritative plan + ordered event history under the exact active queue lease; reject cancelled runs, stale leases, invalid digests, and cursor mutation (migration 0008; not executable)
+- [ ] Derive and persist the cursor from authoritative plan + event history inside a dedicated resume executor, and fence duplicate/stale resume workers
+- [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
+- [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
+- [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
+- [ ] Marketplace evaluations, moderation, creator analytics, and billing
+
+See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.

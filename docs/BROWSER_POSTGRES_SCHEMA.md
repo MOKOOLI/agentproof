@@ -1,0 +1,152 @@
+# PostgreSQL browser control-plane schema
+
+The first PostgreSQL control-plane migration is available at
+`migrations/0001_browser_control_plane.sql`. Approval checkpoint binding is added by
+`migrations/0004_browser_approval_binding.sql`; one-time resume attempts and their dedicated outbox are added by `migrations/0005_browser_resume_attempts.sql`. Attempt-aware queue jobs are added by `migrations/0006_attempt_aware_browser_jobs.sql`. Apply the migrations in order after the initial control-plane migration and before using the updated PostgreSQL adapters.
+
+It creates tenant-scoped tables for:
+- browser run lifecycle and bounded action budgets;
+- append-only run events with per-run sequence numbers;
+- approval decisions bound to request digests;
+- a transactional outbox row linked to each requested browser run.
+
+## Tenant isolation
+
+The migration enables and forces row-level security on all four tables. Policies
+compare `tenant_id` with the transaction-local PostgreSQL setting
+`agentproof.tenant_id`.
+
+Trusted server code must set that value on every transaction that accesses
+these tables, for example:
+
+```sql
+BEGIN;
+SET LOCAL agentproof.tenant_id = 'tenant-from-authentication';
+-- tenant-scoped reads/writes
+COMMIT;
+```
+
+The `PostgresBrowserOutboxDispatcher` sets this context from its explicit
+tenant argument using transaction-local `set_config`. That argument must be
+resolved by trusted server authentication code, never copied from an untrusted
+request body, URL parameter, queue message, or browser page. Use a dedicated
+least-privilege application role; database superusers and roles with BYPASSRLS
+are not constrained by RLS.
+
+## Transactional outbox dispatcher
+
+The dispatcher is implemented in `agentproof.browser_outbox`:
+
+```python
+from agentproof import (
+    PostgresBrowserJobQueue,
+    PostgresBrowserOutboxDispatcher,
+    PostgresBrowserRunStore,
+)
+
+run_store = PostgresBrowserRunStore(database_url)
+run = run_store.create_run(tenant_id, user_id, agent_slug, agent_version)
+queue = PostgresBrowserJobQueue(database_url)  # creates the leased jobs table
+dispatcher = PostgresBrowserOutboxDispatcher(database_url)
+
+# Call only with tenant_id from the trusted authentication context.
+count = dispatcher.dispatch_pending(tenant_id, limit=50)
+```
+
+For each tenant, it selects ready pending outbox rows with
+`FOR UPDATE SKIP LOCKED`, inserts only tenant/run references into the leased
+job table, and marks the outbox row delivered in the **same database
+transaction**. A process crash rolls back both operations. The normal-run partial unique index on (tenant_id, run_id) makes initial dispatch idempotent. Resume jobs use a separate partial unique index on (tenant_id, attempt_id), allowing multiple separately fenced resume attempts for the same run without colliding with its original job.
+Concurrent dispatchers do not claim the same row while its transaction is
+open. The dispatcher does not lease rows separately or execute browser work.
+
+The `PostgresBrowserRunStore` is now implemented. Its `create_run` operation
+inserts the queued run, appends `run.created`, and inserts
+`browser.run.requested` in one PostgreSQL transaction. The store applies the
+tenant context on every operation and implements run listing, transitions,
+event history, cancellation, and atomic action-budget consumption.
+
+The Browser Run router now accepts an injected run-store/approval-store pair,
+including the PostgreSQL implementations. For PostgreSQL, pass both explicitly:
+
+```python
+from agentproof import (
+    PostgresBrowserApprovalStore,
+    PostgresBrowserRunStore,
+    create_browser_router,
+)
+
+runs = PostgresBrowserRunStore(database_url)
+approvals = PostgresBrowserApprovalStore(runs)
+router = create_browser_router(runs, sqlite_registry, identity_resolver, approvals)
+```
+
+The SQLite Marketplace registry remains the current registry implementation;
+a PostgreSQL registry and full hosted application composition are still
+pending. The PostgreSQL approval store uses the same tenant-scoped transaction
+context, enforces requester/approver separation, and appends approval audit
+events in the same transaction as the decision. The separate
+`PostgresBrowserApprovalResumeStore` atomically consumes an approved record,
+validates its durable checkpoint and request digest, transitions the run to
+`queued`, records a unique resume attempt, and writes a dedicated tenant-scoped
+resume-outbox row. The `PostgresBrowserOutboxDispatcher` now publishes this
+resume outbox to attempt-aware queue jobs in the same transaction that marks
+each row delivered. It carries only tenant/run/attempt references and never
+executes browser work. No resume API endpoint or trusted resume worker is enabled. Approval requests now load the
+latest worker checkpoint inside the tenant transaction and bind the exact plan,
+manifest, and policy-revision digests; caller-supplied action/resource values
+must match that checkpoint.
+
+## Remaining integration
+
+- PostgreSQL Marketplace registry and complete hosted application composition.
+- Deployment-managed migrations and database-role/RLS provisioning.
+- Deployment-managed migrations and database-role/RLS provisioning.
+- A supervised dispatcher loop and isolated browser workers.
+- End-to-end recovery, cancellation, and approval-resume tests.
+
+Do not enable distributed browser workers solely because the queue and
+outbox-dispatch primitives exist.
+
+## Validation
+
+`tests/test_browser_migrations.py` applies the migration twice in an isolated
+schema, creates the queue table, verifies that dispatch is idempotent, and
+checks that one tenant's dispatch does not publish another tenant's outbox row.
+CI runs this test when `AGENTPROOF_TEST_POSTGRES_DSN` is set.
+
+
+## PostgreSQL Marketplace registry
+
+Apply \`migrations/0002_marketplace_registry.sql\` after the browser control-plane migration. The PostgreSQL Marketplace adapter implements the same registry interface used by the Marketplace API and \`TrustedBrowserExecutor\`:
+
+\`\`\`python
+from agentproof import PostgresAgentRegistry, create_marketplace_router
+
+registry = PostgresAgentRegistry(database_url)
+router = create_marketplace_router(registry, trusted_identity_resolver)
+\`\`\`
+
+Published metadata and artifacts are globally discoverable to authenticated Marketplace users. Tenant installation-consent rows use forced RLS with the transaction-local \`agentproof.tenant_id\` context. Published versions are immutable through a database trigger; deployment grants must additionally deny UPDATE and DELETE to the application role. The API role needs SELECT/INSERT on versions, SELECT/INSERT/UPDATE on tenant consents, and must not own the tables or have \`BYPASSRLS\`.
+
+The migration does not provision roles or grants: those are environment-specific deployment responsibilities. The application must use a least-privilege role and must not apply migrations with its runtime credentials.
+
+
+## Immutable PostgreSQL browser plans
+
+Apply \`migrations/0003_browser_plans.sql\` after \`0001_browser_control_plane.sql\`. \`PostgresBrowserPlanStore\` stores a bounded JSON plan (maximum 100 steps / 64 KiB), bound to a tenant, run, creator, and exact Marketplace manifest digest. Plans are immutable at the database layer and protected by forced tenant RLS.
+
+The trusted executor reloads the plan and verifies that its manifest digest matches the exact published version before constructing a browser runtime. This prevents a plan created for one permission set from being replayed against another version. The plan store does not authorize destinations: the runtime must still enforce exact-domain permissions and policy on each navigation/read action.
+
+Example:
+
+\`\`\`python
+from agentproof import PostgresBrowserPlanStore
+
+plans = PostgresBrowserPlanStore(database_url)
+plans.save_plan(
+    tenant_id, run_id, steps,
+    authenticated_user_id=authenticated_user_id,
+    expected_manifest_digest=published.manifest_digest,
+)
+\`\`\`

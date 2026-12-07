@@ -1,0 +1,72 @@
+# Approval Resume Protocol (design contract)
+
+**Status: atomic approval consumption, durable resume-outbox creation, attempt-aware queue dispatch, lease fencing, and pure trusted cursor derivation are implemented for PostgreSQL; browser execution resume remains disabled.** The current implementation creates a one-time resume attempt and returns the run to queued in the same transaction as the outbox event. The dispatcher can create a distinct resume job, but the normal trusted executor rejects that job kind until a dedicated resume-aware executor is complete.
+
+## Security invariant
+
+An approval is not a general permission and must never turn a policy denial into an allow. It is a one-time, narrowly scoped human attestation for one exact pending action in one exact immutable run plan. At resume time, the current tenant policy and pinned manifest permission ceiling must independently permit the action or explicitly classify it as eligible for human approval.
+
+## Approval binding
+
+Before a resume implementation is enabled, each approval request must bind all of the following in a canonical SHA-256 digest:
+
+- tenant ID and run ID
+- requesting user ID and step index
+- exact action identifier and canonical resource
+- immutable browser plan digest
+- pinned Marketplace slug, version, publisher ID, and manifest digest
+- policy revision or policy snapshot identifier used when the approval was requested
+
+The approval record must be immutable after its single decision. Repeated decision requests must fail closed; duplicate request creation must return the same pending record only when every bound field is identical.
+
+## Required state machine
+
+1. `RUNNING`: worker evaluates the next step.
+2. `AWAITING_APPROVAL`: policy returns `REQUIRE_APPROVAL`; the worker atomically records the exact step index, action, canonical hostname, plan digest, manifest digest, and deterministic policy snapshot revision with the state transition. The action is not executed. The approval store derives these values from that checkpoint and binds them into the request digest.
+3. `APPROVED`: a different authenticated tenant administrator records a one-time decision against the exact request digest. This is evidence only.
+4. `RESUME_QUEUED`: the PostgreSQL resume store locks the approval and run, verifies the stored checkpoint and digest, inserts a unique resume-attempt row, changes the run to `queued`, and inserts a tenant-scoped resume-outbox row in one transaction. Duplicate consumption returns the same attempt; it does not create another one.
+5. `RUNNING` (not yet enabled): a future queue dispatcher and trusted worker must validate the resume attempt before opening a fresh isolated browser context.
+
+A denied, cancelled, expired, malformed, mismatched, already-consumed, or stale approval must never produce a resume job.
+
+## Mandatory revalidation before the approved step
+
+The trusted executor must reload and verify, in this order:
+
+1. The authoritative run is queued for this specific resume attempt and is not cancelled or expired.
+2. The approval decision is approved, belongs to the same tenant/run, is decided by a different user, and has not been consumed.
+3. The approval digest matches the exact step and canonical resource in the currently stored immutable plan.
+4. The current plan digest and pinned manifest digest are byte-for-byte identical to the approved values.
+5. The tenant still has installation consent for the exact immutable manifest version and digest.
+6. The current tenant policy is loaded. A current explicit `DENY` always wins. The manifest permission ceiling must still contain the exact action and hostname.
+7. The action budget and remaining run deadline are still valid.
+8. Only the approved step may receive the one-time approval evidence. All later steps must undergo ordinary policy evaluation.
+
+If the policy revision changed since the approval request, the implementation must re-evaluate against the new policy. A new deny blocks execution; a new approval requirement requires a new human decision. An approval must never override an explicit deny or expand manifest permissions.
+
+## Queue and idempotency requirements
+
+- Resume scheduling must use a transactional outbox in the same database transaction as approval consumption and run-state transition.
+- The queue message carries only tenant/run/resume-attempt references, never browser plans, credentials, cookies, or page contents.
+- Queue delivery is at-least-once. A unique resume-attempt ID and a database uniqueness constraint must make processing idempotent.
+- A stale worker lease must be fenced from acknowledging, failing, or changing the state of a newer attempt.
+- A fresh policy decision must still be REQUIRE_APPROVAL for the exact action; explicit DENY always wins. The approval binding is validated against the current tenant/run/step/action/resource/plan/manifest/policy revision.
+- Before a browser side effect, the authorization must be consumed once under the exact active queue lease. The immutable execution-grant row is an at-most-once authorization claim, not proof that the external action completed. A crash after consumption intentionally prevents replay and may require a new run; this favors safety over automatic retry.
+
+## Browser continuity
+
+Resume starts in a new isolated browser process and context. It does not restore cookies, storage state, or a persistent profile from the paused worker. For a read-page checkpoint, the trusted cursor may identify the most recent prior navigation as context bootstrap; that bootstrap must not be recorded as replaying a completed logical step. The approved step itself remains the next logical action. This does not restore authentication or page-local state and may require the user to authenticate again through a separately designed, tenant-scoped credential provider. Credentials must not be stored in approval records, plans, queue rows, or audit events.
+
+## Current implementation boundary
+
+Currently implemented: tenant-scoped approval records, immutable decisions, requester/approver separation, atomic pause checkpoints, checkpoint-bound request digests, and PostgreSQL one-time approval consumption.  Migrations `0004_browser_approval_binding.sql` and `0005_browser_resume_attempts.sql` add immutable binding fields plus unique resume-attempt and tenant-scoped resume-outbox records. `PostgresBrowserApprovalResumeStore.consume_approved` locks and validates the approval/run/checkpoint, re-computes the digest, and atomically inserts the attempt, queues the run, appends audit events, and writes the outbox. Repeated consumption returns the same attempt. SQLite schema upgrades remain in place for checkpoint-bound approvals.
+
+Implemented after the initial resume store: the PostgreSQL browser queue supports distinct `resume` jobs keyed by tenant + immutable attempt ID, alongside the original run job. Migration `0006_attempt_aware_browser_jobs.sql` replaces the queue's one-job-per-run uniqueness rule with separate partial unique indexes for normal runs and resume attempts. Migration `0007_browser_resume_lease_binding.sql` adds lease owner, token, and expiry to the durable resume-attempt row. `claim_for_lease` locks and validates the exact active queue lease and attempt, rejects mismatched worker/token/tenant/run identities, and permits lease replacement when a different active queue token supersedes the previous fence; this handles early retry/release before the old cached expiry. `assert_active_lease` rechecks queue and attempt identities at a point-in-time action boundary. This is not an atomic lock held across browser side effects, and it does not authorize an action or override policy.
+
+New pure primitive: `src/agentproof/resume_cursor.py` recomputes the canonical plan digest, binds the cursor to tenant/run/attempt, verifies the exact approval action and hostname, validates the matching durable checkpoint event, and requires an ordered, contiguous event path of completed prior steps plus the started-but-unfinished approved step. For a read-page continuation it records the most recent earlier navigation as context bootstrap only. It never executes a browser action and never marks a prior step complete.
+
+Durable cursor persistence is now implemented as evidence only. Migration `0008_browser_resume_cursors.sql` adds a tenant-RLS-protected, immutable cursor table. `PostgresBrowserApprovalResumeStore.derive_and_persist_cursor` loads the immutable plan through an injected trusted plan store, pages the tenant-scoped ordered run-event history, derives the cursor with the pure validator, and persists it. `persist_cursor` verifies the exact active queue lease, attempt binding, queued/non-cancelled run state, bootstrap resource, and recomputed checkpoint digest under row locks before inserting once; a conflicting existing cursor is rejected. `load_cursor` reconstructs the immutable value and revalidates its digest, bootstrap context, and run/step/action/resource/plan/manifest/policy bindings against the authoritative resume attempt. PostgreSQL integration coverage applies migration 0008 idempotently and exercises the authoritative derivation, persistence, reload, stale-lease rejection, and database-level immutability.
+
+Action-bound approval validation is implemented in `src/agentproof/approval_gate.py`: a fresh policy decision must be REQUIRE_APPROVAL, and approval evidence must match the exact tenant, run, requester, step, action, resource, plan digest, manifest digest, and policy revision. Explicit DENY is never overridden. Migration `0009_browser_resume_execution_grants.sql` adds a tenant-RLS-protected immutable one-time grant ledger. `PostgresBrowserApprovalResumeStore.consume_execution_grant` locks the active queue lease, attempt, cursor, and queued run, then inserts a unique grant row. Duplicate use, stale leases, cancelled runs, and binding mismatches fail closed. This is an at-most-once authorization claim; it is not an execution receipt and does not provide exactly-once external side effects.
+
+Not yet implemented: a dedicated resume-aware executor that invokes fresh policy + manifest revalidation and consumes the one-time grant immediately before the exact approved browser action, retry-safe completion transitions, and an authenticated resume API. Resume outbox rows can be dispatched to attempt-aware queue jobs, and lease-bound attempt claim/persistence primitives exist, but the normal trusted executor still rejects resume jobs. No worker executes resumed work. Do not enable a resume executor until the remaining pieces are implemented and integration-tested.
