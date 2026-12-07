@@ -205,3 +205,21 @@ def test_continuation_reads_are_bound_to_the_most_recent_navigation_host() -> No
         (2, "navigate", "example.org"),
         (3, "read_page", "example.org"),
     ]
+
+
+def test_resume_rejects_cursor_from_another_tenant_or_attempt() -> None:
+    plan = Plan((BrowserStep("navigate", "https://example.com"),))
+    cursor = cursor_for(
+        plan, index=0, action="browser.navigate", resource="example.com"
+    )
+
+    with pytest.raises(PermissionError, match="identity mismatch"):
+        build_resume_instructions(
+            plan=plan, cursor=cursor, tenant_id="tenant-b",
+            run_id="run-a", attempt_id="attempt-a",
+        )
+    with pytest.raises(PermissionError, match="identity mismatch"):
+        build_resume_instructions(
+            plan=plan, cursor=cursor, tenant_id="tenant-a",
+            run_id="run-a", attempt_id="attempt-b",
+        )
