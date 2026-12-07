@@ -332,6 +332,43 @@ class PostgresBrowserRunStore:
             raise RuntimeError("browser run disappeared after transition")
         return result
 
+    def pause_for_approval(
+        self, tenant_id: str, run_id: str, payload: Mapping[str, Any]
+    ) -> BrowserRun:
+        """Atomically pause a running job and persist its exact step checkpoint."""
+        self._event_payload(payload)
+        with self._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT status, cancel_requested FROM {self.runs_table} "
+                    "WHERE tenant_id = %s AND run_id = %s FOR UPDATE",
+                    (tenant_id, run_id),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise KeyError("browser run not found")
+                current = BrowserRunStatus(row[0])
+                if current is not BrowserRunStatus.RUNNING or bool(row[1]):
+                    raise ValueError("only an active running browser run can pause for approval")
+                now = self._now()
+                cursor.execute(
+                    f"UPDATE {self.runs_table} SET status = %s, updated_at = %s "
+                    "WHERE tenant_id = %s AND run_id = %s",
+                    (BrowserRunStatus.AWAITING_APPROVAL.value, now, tenant_id, run_id),
+                )
+                self._append_event(
+                    cursor, tenant_id, run_id, "run.status_changed",
+                    {"from": current.value, "to": BrowserRunStatus.AWAITING_APPROVAL.value,
+                     "error": None},
+                )
+                self._append_event(
+                    cursor, tenant_id, run_id, "worker.approval_required", payload
+                )
+        result = self.get_run(tenant_id, run_id)
+        if result is None:
+            raise RuntimeError("paused browser run could not be retrieved")
+        return result
+
     def append_event(
         self,
         tenant_id: str,
