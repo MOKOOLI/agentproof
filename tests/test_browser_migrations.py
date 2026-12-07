@@ -14,7 +14,7 @@ from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.browser_runs import BrowserRunStatus
-from agentproof.resume_cursor import TrustedResumeCursor
+from agentproof.resume_cursor import TrustedResumeCursor, compute_resume_cursor_digest
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
@@ -320,6 +320,17 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             "tenant-a", resumed.attempt_id, retry_claim.job_id,
             "resume-worker-retry", retry_claim.lease_token,
         )
+        cursor_digest = compute_resume_cursor_digest(
+            tenant_id="tenant-a",
+            run_id=run_a.run_id,
+            attempt_id=resumed.attempt_id,
+            step_index=resumed.step_index,
+            action=resumed.action,
+            resource=resumed.resource,
+            plan_digest=resumed.plan_digest,
+            manifest_digest=resumed.manifest_digest,
+            policy_revision=resumed.policy_revision,
+        )
         cursor_evidence = TrustedResumeCursor(
             tenant_id="tenant-a",
             run_id=run_a.run_id,
@@ -331,7 +342,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             plan_digest=resumed.plan_digest,
             manifest_digest=resumed.manifest_digest,
             policy_revision=resumed.policy_revision,
-            checkpoint_digest="d" * 64,
+            checkpoint_digest=cursor_digest,
         )
         assert resume_store.persist_cursor(
             cursor_evidence,
@@ -358,7 +369,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                         "WHERE tenant_id = %s AND attempt_id = %s",
                         ("tenant-a", resumed.attempt_id),
                     )
-        with pytest.raises(PermissionError, match="different bindings"):
+        with pytest.raises(PermissionError, match="checkpoint digest is invalid"):
             from dataclasses import replace
             resume_store.persist_cursor(
                 replace(cursor_evidence, checkpoint_digest="e" * 64),
