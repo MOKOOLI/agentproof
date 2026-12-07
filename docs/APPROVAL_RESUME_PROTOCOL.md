@@ -1,6 +1,6 @@
 # Approval Resume Protocol (design contract)
 
-**Status: atomic approval consumption and durable resume-outbox creation are implemented for PostgreSQL; queue dispatch and browser execution resume remain disabled.** The current implementation creates a one-time resume attempt and returns the run to `queued` in the same transaction as the outbox event. It does not yet dispatch or execute that attempt.
+**Status: atomic approval consumption, durable resume-outbox creation, and attempt-aware queue dispatch are implemented for PostgreSQL; browser execution resume remains disabled.** The current implementation creates a one-time resume attempt and returns the run to `queued` in the same transaction as the outbox event. The dispatcher can create a distinct resume job, but the normal trusted executor now rejects that job kind until a dedicated resume-aware executor is complete.
 
 ## Security invariant
 
