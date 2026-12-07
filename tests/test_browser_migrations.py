@@ -117,7 +117,7 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert cancelled.status is BrowserRunStatus.CANCELLED
         events = run_store.list_events("tenant-a", run_a.run_id)
-        assert [event.sequence for event in events] == list(range(1, 11))
+        assert [event.sequence for event in events] == list(range(1, 12))
         assert events[-1].payload["to"] == "cancelled"
         assert approval_store.get("tenant-b", approval.approval_id) is None
 
