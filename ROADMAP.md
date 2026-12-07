@@ -69,6 +69,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Atomically consume an approved PostgreSQL record once, revalidate its checkpoint digest, transition the run to queued, and write a unique resume-attempt + tenant-scoped resume-outbox record (migration 0005)
 - [x] Add attempt-aware queue identity: one normal run job per tenant/run plus distinct idempotent resume jobs per tenant/resume-attempt (migration 0006)
 - [x] Dispatch normal and approval-resume outbox rows atomically to distinct attempt-aware queue jobs (migration 0006; resume dispatch keyed by tenant + attempt ID)
+- [x] Bind durable resume attempts to exact active queue leases with worker/token/expiry fencing and expired-lease-only rebinding (migration 0007; execution remains disabled)
 - [ ] Preserve the approved step cursor in a trusted resume executor and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
