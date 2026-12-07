@@ -71,6 +71,12 @@ def test_publish_and_list_derive_publisher_from_authenticated_identity(client) -
     listed = test_client.get("/v1/marketplace/agents")
     assert listed.status_code == 200
     assert listed.json()["count"] == 1
+    filtered = test_client.get(
+        "/v1/marketplace/agents?query=web&publisher_id=publisher-one"
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["count"] == 1
+    assert test_client.get("/v1/marketplace/agents?query=%20").status_code == 400
     assert registry.get("web-research", "1.0.0") is not None
 
 
