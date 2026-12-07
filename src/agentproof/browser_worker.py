@@ -129,6 +129,9 @@ class BrowserWorker:
                     resource = urlparse(current_url or "").hostname
                     if not resource:
                         raise RuntimeError("approval checkpoint has no canonical browser resource")
+                    policy_action = (
+                        "browser.navigate" if step.action == "navigate" else "browser.read"
+                    )
                     policy_rules = [
                         {
                             "id": rule.id, "effect": rule.effect.value,
@@ -142,7 +145,7 @@ class BrowserWorker:
                         json.dumps(policy_rules, sort_keys=True, separators=(",", ":")).encode("utf-8")
                     ).hexdigest()
                     checkpoint: dict[str, object] = {
-                        "index": index, "action": step.action, "resource": resource,
+                        "index": index, "action": policy_action, "resource": resource,
                         "plan_digest": plan_digest, "manifest_digest": manifest_digest,
                         "policy_revision": policy_revision,
                     }
