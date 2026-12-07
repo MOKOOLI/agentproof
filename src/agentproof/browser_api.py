@@ -36,7 +36,7 @@ def create_browser_router(
     globals()["Request"] = Request
     router = APIRouter(prefix="/v1/browser", tags=["browser-runs"])
 
-    async def resolve_identity(request: Any) -> MarketplaceIdentity:
+    async def resolve_identity(request: Any) -> tuple[MarketplaceIdentity, str]:
         try:
             resolved = identity_resolver(request)
             identity = await resolved if inspect.isawaitable(resolved) else resolved
@@ -48,9 +48,10 @@ def create_browser_router(
             or not identity.user_id.strip()
         ):
             raise HTTPException(status_code=401, detail="Authenticated identity required")
-        if not isinstance(identity.tenant_id, str) or not identity.tenant_id.strip():
+        tenant_id = identity.tenant_id
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise HTTPException(status_code=403, detail="Tenant membership required")
-        return identity
+        return identity, tenant_id
 
     def event_payload(event: BrowserRunEvent) -> dict[str, Any]:
         return {
@@ -63,7 +64,7 @@ def create_browser_router(
 
     @router.post("/runs", status_code=201)
     async def create_run(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
-        identity = await resolve_identity(request)
+        identity, tenant_id = await resolve_identity(request)
         allowed_fields = {
             "agent_slug",
             "agent_version",
@@ -85,7 +86,7 @@ def create_browser_router(
         if published is None:
             raise HTTPException(status_code=404, detail="Agent version not found")
         if not registry.has_installation_consent(
-            identity.tenant_id, slug, version, published.manifest_digest
+            tenant_id, slug, version, published.manifest_digest
         ):
             raise HTTPException(
                 status_code=403,
@@ -98,7 +99,7 @@ def create_browser_router(
         }
         try:
             run = run_store.create_run(
-                identity.tenant_id,
+                tenant_id,
                 identity.user_id,
                 slug,
                 version,
@@ -111,7 +112,7 @@ def create_browser_router(
     @router.get("/runs/{run_id}")
     async def get_run(run_id: str, request: Request) -> dict[str, Any]:
         identity = await resolve_identity(request)
-        run = run_store.get_run(identity.tenant_id, run_id)
+        run = run_store.get_run(tenant_id, run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Browser run not found")
         return asdict(run)
@@ -128,7 +129,7 @@ def create_browser_router(
             raise HTTPException(status_code=404, detail="Browser run not found")
         try:
             events = run_store.list_events(
-                identity.tenant_id,
+                tenant_id,
                 run_id,
                 after_sequence=after_sequence,
                 limit=limit,
@@ -141,7 +142,7 @@ def create_browser_router(
     async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
         identity = await resolve_identity(request)
         try:
-            run = run_store.request_cancel(identity.tenant_id, run_id)
+            run = run_store.request_cancel(tenant_id, run_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Browser run not found") from exc
         except ValueError as exc:
