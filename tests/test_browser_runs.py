@@ -149,6 +149,8 @@ def test_event_payload_validation_and_pagination(tmp_path) -> None:
         store.append_event("tenant-a", run.run_id, "page.read", {"text": "x" * 70_000})
     with pytest.raises(ValueError, match="event_type"):
         store.append_event("tenant-a", run.run_id, "INVALID EVENT", {})
+    with pytest.raises(ValueError, match="JSON-compatible"):
+        store.append_event("tenant-a", run.run_id, "invalid.number", {"value": float("nan")})
 
 
 @pytest.mark.parametrize(
