@@ -139,6 +139,8 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         if page is None:
             raise HTTPException(status_code=503, detail="Browser is not ready")
         await page.goto(target, wait_until="domcontentloaded", timeout=45000)
+        if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+            raise HTTPException(status_code=400, detail="Navigation left the LinkedIn host allowlist")
         return {"ok": True, "url": page.url, "title": await page.title()}
 
     @app.get("/v1/read-page")
@@ -147,6 +149,8 @@ def create_app(profile_dir: Path = DEFAULT_PROFILE, token: str | None = None) ->
         page = state.get("page")
         if page is None:
             raise HTTPException(status_code=503, detail="Browser is not ready")
+        if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+            raise HTTPException(status_code=403, detail="Page inspection is restricted to LinkedIn")
         # Return visible text only; never expose cookies, local storage, or page scripts.
         text = await page.locator("body").inner_text(timeout=10000)
         return {"url": page.url, "title": await page.title(), "text": text[:12000]}
