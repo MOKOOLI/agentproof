@@ -76,9 +76,14 @@ class FakeRegistry:
         return self.consent
 
 
+class FakePlan:
+    manifest_digest = manifest().content_digest()
+    steps = (BrowserStep("navigate", "https://example.com"),)
+
+
 class FakePlans:
-    def load_steps(self, tenant_id: str, run_id: str):
-        return (BrowserStep("navigate", "https://example.com"),)
+    def load_plan(self, tenant_id: str, run_id: str):
+        return FakePlan()
 
 
 class DummyRuntime:
