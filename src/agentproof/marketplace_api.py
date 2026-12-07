@@ -73,6 +73,22 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
             not isinstance(identity, MarketplaceIdentity)
             or not isinstance(identity.user_id, str)
             or not identity.user_id.strip()
+            or not isinstance(identity.roles, tuple)
+            or any(not isinstance(role, str) or not role.strip() for role in identity.roles)
+            or (
+                identity.publisher_id is not None
+                and (
+                    not isinstance(identity.publisher_id, str)
+                    or not identity.publisher_id.strip()
+                )
+            )
+            or (
+                identity.tenant_id is not None
+                and (
+                    not isinstance(identity.tenant_id, str)
+                    or not identity.tenant_id.strip()
+                )
+            )
         ):
             raise HTTPException(status_code=401, detail="Authenticated identity required")
         return identity
