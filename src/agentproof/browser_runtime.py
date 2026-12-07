@@ -227,7 +227,7 @@ class PolicyGatedBrowserRuntime:
             raise RuntimeError("navigation changed host unexpectedly; result withheld")
         self._record_event(
             "browser.navigation_completed",
-            {"domain": final_host, "path": urlparse(self.page.url).path},
+            {"domain": final_host},
         )
         return BrowserActionResult(
             decision=decision,
