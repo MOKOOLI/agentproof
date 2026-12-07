@@ -18,6 +18,7 @@ from agentproof.browser_runtime import BrowserActionResult, PolicyGatedBrowserRu
 from agentproof.browser_runs import BrowserRun, BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
 from agentproof.browser_api import create_browser_router
 from agentproof.browser_worker import BrowserStep, BrowserWorker
+from agentproof.browser_approvals import BrowserApproval, SQLiteBrowserApprovalStore
 from agentproof.policy import Policy, PolicyRule, RuleEffect
 from agentproof.sqlite_store import SQLiteApprovalStore
 from agentproof.signed_receipts import (
@@ -36,6 +37,8 @@ from agentproof.simulation import (
 __all__ = [
     "AgentProof",
     "BrowserActionResult",
+    "BrowserApproval",
+    "SQLiteBrowserApprovalStore",
     "BrowserStep",
     "BrowserWorker",
     "BrowserRun",
