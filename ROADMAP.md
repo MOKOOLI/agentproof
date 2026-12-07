@@ -43,7 +43,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 ## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
 - [x] Authenticated Marketplace API router prototype (injected identity resolver; publish, search, list, detail, download, consent, tenant installations)
 - [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
-- [x] Agent Marketplace: v1 manifests, ZIP package safety inspection, immutable SQLite artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (single-host prototype)
+- [x] Agent Marketplace: v1 manifests, ZIP package safety inspection, immutable SQLite and PostgreSQL artifact versions, authenticated publisher binding, permission-digest-bound tenant installation consent (PostgreSQL tenant-consent RLS migration included)
 - [x] Embeddable read-only browser action runtime with per-action AgentProof authorization and exact-host egress guard
 - [x] Optional browser runtime integration with durable tenant-scoped run events, action budgets, and per-run page-text limits
 - [x] Typed read-only browser executor supports SQLite and PostgreSQL run stores; lifecycle, policy decisions, approval pauses, and cooperative cancellation
@@ -56,11 +56,13 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] PostgreSQL approval store with tenant context, idempotent requests, requester/approver separation, immutable decisions, and transactional audit events
 - [x] Tenant-scoped transactional outbox dispatcher that atomically inserts queue references and marks outbox events delivered
 - [x] Browser API router supports explicit PostgreSQL run/approval store injection (Marketplace registry remains SQLite)
-- [ ] Production executor adapter that loads trusted plans and composes PostgreSQL run/approval stores, consent checks, policy reauthorization, and isolated Playwright contexts
+- [x] Trusted executor composition boundary: authoritative tenant/run lookup, immutable pinned manifest digest, exact-version tenant consent, server-controlled plan loading, runtime identity binding (injected runtime isolation factory remains deployment-specific)
+- [ ] Production executor adapter that composes PostgreSQL run/approval stores, durable plan storage, policy reauthorization, and isolated Playwright contexts
 - [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
-- [ ] Hosted API composition, deployment-managed migrations/RLS roles, PostgreSQL Marketplace registry, artifact retention, metering, quotas, and live event streaming
+- [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
+- [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
 See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.
