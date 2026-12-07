@@ -10,6 +10,7 @@ from psycopg.conninfo import make_conninfo
 
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+from agentproof.browser_runs import BrowserRunStatus
 
 DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
@@ -54,10 +55,29 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 )
 
         run_store = PostgresBrowserRunStore(scoped_dsn)
-        run_a = run_store.create_run("tenant-a", "user-1", "research", "1.0.0")
+        run_a = run_store.create_run(
+            "tenant-a", "user-1", "research", "1.0.0", max_actions=2
+        )
         run_b = run_store.create_run("tenant-b", "user-2", "research", "1.0.0")
-        assert run_a.status.value == "queued"
-        assert run_b.status.value == "queued"
+        assert run_a.status is BrowserRunStatus.QUEUED
+        assert run_b.status is BrowserRunStatus.QUEUED
+        assert run_store.get_run("tenant-b", run_a.run_id) is None
+        assert len(run_store.list_runs("tenant-a", created_by="user-1")) == 1
+
+        running = run_store.transition("tenant-a", run_a.run_id, BrowserRunStatus.RUNNING)
+        assert running.status is BrowserRunStatus.RUNNING
+        budgeted = run_store.consume_action_budget("tenant-a", run_a.run_id)
+        assert budgeted.actions_used == 1
+        run_store.append_event("tenant-a", run_a.run_id, "page.read", {"chars": 12})
+        cancel_requested = run_store.request_cancel("tenant-a", run_a.run_id)
+        assert cancel_requested.cancel_requested is True
+        cancelled = run_store.transition(
+            "tenant-a", run_a.run_id, BrowserRunStatus.CANCELLED
+        )
+        assert cancelled.status is BrowserRunStatus.CANCELLED
+        events = run_store.list_events("tenant-a", run_a.run_id)
+        assert [event.sequence for event in events] == list(range(1, 7))
+        assert events[-1].payload["to"] == "cancelled"
 
         dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
         assert dispatcher.dispatch_pending("tenant-a") == 1
