@@ -269,3 +269,35 @@ def test_navigation_url_must_match_instruction_resource() -> None:
             requester_id="user-a",
             current_policy_revision=POLICY_REVISION,
         )
+
+
+def test_resume_gate_binds_runtime_agent_and_principal_to_pinned_identity() -> None:
+    instruction = ResumeInstruction(
+        purpose="continuation",
+        step_index=5,
+        action="read_page",
+        resource="example.com",
+    )
+    plan = make_plan(instruction)
+    engine = make_engine(RuleEffect.ALLOW, "browser.read")
+
+    with pytest.raises(PermissionError, match="manifest slug"):
+        authorize_resume_instruction(
+            resume_plan=plan,
+            instruction=instruction,
+            engine=engine,
+            agent_id="different-agent",
+            principal=Principal("user-a"),
+            requester_id="user-a",
+            current_policy_revision=POLICY_REVISION,
+        )
+    with pytest.raises(PermissionError, match="original run requester"):
+        authorize_resume_instruction(
+            resume_plan=plan,
+            instruction=instruction,
+            engine=engine,
+            agent_id="read-only-helper",
+            principal=Principal("attacker"),
+            requester_id="user-a",
+            current_policy_revision=POLICY_REVISION,
+        )
