@@ -175,3 +175,49 @@ def test_browser_api_rejects_missing_tenant_identity(browser_api) -> None:
     )
     response = TestClient(app).get("/v1/browser/runs/not-a-run")
     assert response.status_code == 403
+
+
+def test_run_history_is_creator_scoped_with_tenant_admin_pagination(browser_api) -> None:
+    client, run_store, registry, _ = browser_api
+    own = run_store.create_run("tenant-a", "user-a", "web-research", "1.0.0")
+    run_store.create_run("tenant-a", "user-b", "web-research", "1.0.0")
+
+    own_history = client.get("/v1/browser/runs?limit=1")
+    assert own_history.status_code == 200
+    assert own_history.json()["count"] == 1
+    assert own_history.json()["items"][0]["run_id"] == own.run_id
+    assert own_history.json()["next_cursor"] is not None
+
+    invalid_cursor = client.get("/v1/browser/runs?before_created_at=2026-01-01T00:00:00Z")
+    assert invalid_cursor.status_code == 400
+
+    admin_app = FastAPI()
+    admin_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda request: MarketplaceIdentity(
+                user_id="admin-user",
+                tenant_id="tenant-a",
+                roles=("tenant_admin",),
+            ),
+        )
+    )
+    admin_client = TestClient(admin_app)
+    first_page = admin_client.get("/v1/browser/runs?limit=1")
+    assert first_page.status_code == 200
+    assert first_page.json()["count"] == 1
+    cursor = first_page.json()["next_cursor"]
+    assert cursor is not None
+
+    second_page = admin_client.get(
+        "/v1/browser/runs",
+        params={
+            "limit": 1,
+            "before_created_at": cursor["before_created_at"],
+            "before_run_id": cursor["before_run_id"],
+        },
+    )
+    assert second_page.status_code == 200
+    assert second_page.json()["count"] == 1
+    assert second_page.json()["items"][0]["created_by"] != first_page.json()["items"][0]["created_by"]
