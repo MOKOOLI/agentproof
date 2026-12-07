@@ -23,6 +23,16 @@ class Plan:
         return canonical_plan_digest(self.steps)
 
 
+def build(plan: Plan, cursor: TrustedResumeCursor):
+    return build_resume_instructions(
+        plan=plan,
+        cursor=cursor,
+        tenant_id="tenant-a",
+        run_id="run-a",
+        attempt_id="attempt-a",
+    )
+
+
 def cursor_for(
     plan: Plan,
     *,
@@ -68,7 +78,7 @@ def test_approved_navigation_resumes_at_checkpoint_without_replaying_prefix() ->
         plan, index=2, action="browser.navigate", resource="example.com"
     )
 
-    resumed = build_resume_instructions(plan=plan, cursor=cursor)
+    resumed = build(plan, cursor)
 
     assert [(item.purpose, item.step_index, item.action) for item in resumed.instructions] == [
         ("approved_action", 2, "navigate"),
@@ -114,7 +124,7 @@ def test_resume_rejects_plan_digest_mismatch() -> None:
     changed = Plan((BrowserStep("navigate", "https://example.org"),))
 
     with pytest.raises(PermissionError, match="plan digest"):
-        build_resume_instructions(plan=changed, cursor=cursor)
+        build(changed, cursor)
 
 
 def test_resume_rejects_manifest_digest_mismatch() -> None:
@@ -138,9 +148,9 @@ def test_resume_rejects_cursor_action_or_resource_mismatch() -> None:
     )
 
     with pytest.raises(PermissionError, match="action"):
-        build_resume_instructions(plan=plan, cursor=wrong_action)
+        build(plan, wrong_action)
     with pytest.raises(PermissionError, match="resource"):
-        build_resume_instructions(plan=plan, cursor=wrong_resource)
+        build(plan, wrong_resource)
 
 
 def test_resume_rejects_forged_cursor_digest() -> None:
