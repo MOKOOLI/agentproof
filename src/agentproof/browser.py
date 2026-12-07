@@ -63,7 +63,7 @@ async def open_linkedin(profile_dir: Path = DEFAULT_PROFILE) -> dict[str, object
 
         current_url = page.url
         host = urlparse(current_url).hostname or ""
-        signed_in = host.endswith("linkedin.com") and (
+        signed_in = host in ALLOWED_HOSTS and (
             "/feed" in current_url or "/mynetwork" in current_url or "/in/" in current_url
         )
         result = {
