@@ -64,6 +64,11 @@ class PostgresBrowserApprovalStore:
             raise ValueError("stored browser approval decision identity is invalid")
         if row[12] is not None and not isinstance(row[12], str):
             raise ValueError("stored browser approval reason is invalid")
+        for value in row[13:16]:
+            if value is not None and (
+                not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value.strip())
+            ):
+                raise ValueError("stored browser approval binding digest is malformed")
         return BrowserApproval(
             approval_id=cast(str, row[0]),
             tenant_id=cast(str, row[1]),
