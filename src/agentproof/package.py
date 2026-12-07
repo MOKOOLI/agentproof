@@ -60,6 +60,9 @@ def inspect_agent_package(
                 not name
                 or "\\" in name
                 or name.startswith("/")
+                or "//" in name
+                or "/./" in name
+                or "/../" in name
                 or path.is_absolute()
                 or any(part in {"", ".", ".."} for part in path.parts)
                 or (len(path.parts) > 0 and ":" in path.parts[0])
@@ -91,7 +94,7 @@ def inspect_agent_package(
 
         try:
             manifest_raw = yaml.safe_load(archive.read(manifest_info))
-        except (yaml.YAMLError, OSError, RuntimeError) as exc:
+        except (yaml.YAMLError, OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile) as exc:
             raise ValueError("package manifest is not valid safe YAML") from exc
         if not isinstance(manifest_raw, dict):
             raise ValueError("package manifest must be a YAML object")
