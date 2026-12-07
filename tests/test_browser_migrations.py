@@ -449,7 +449,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 lease_token="stale-token",
                 outcome="succeeded",
             )
-        assert resume_store.get("tenant-a", resumed.attempt_id).status == "claimed"
+        still_claimed = resume_store.get("tenant-a", resumed.attempt_id)
+        assert still_claimed is not None and still_claimed.status == "claimed"
         with pytest.raises(ValueError, match="durable cancellation request"):
             resume_store.finish_attempt(
                 "tenant-a",
