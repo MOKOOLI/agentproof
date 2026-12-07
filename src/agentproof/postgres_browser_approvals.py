@@ -68,11 +68,11 @@ class PostgresBrowserApprovalStore:
             action=cast(str, row[5]),
             resource=cast(str, row[6]),
             request_digest=cast(str, row[7]).strip(),
-            status=cast(ApprovalStatus, row[8]),
+            status=row[8],
             created_at=row[9].isoformat(),
             decided_at=row[10].isoformat() if isinstance(row[10], datetime) else None,
-            decided_by=cast(str | None, row[11]),
-            reason=cast(str | None, row[12]),
+            decided_by=row[11],
+            reason=row[12],
         )
 
     @staticmethod
