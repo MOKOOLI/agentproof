@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, cast
 
 from agentproof.browser_queue import BrowserJob
 from agentproof.browser_runs import BrowserRun
@@ -81,10 +81,10 @@ class IsolatedPlaywrightRuntimeFactory:
                     service_workers="block",
                 )
                 page = await context.new_page()
-                runtime = self.runtime_builder(job, run, manifest, page)
+                runtime = self.runtime_builder(job, run, manifest, cast(PageProtocol, page))
                 if not isinstance(runtime, PolicyGatedBrowserRuntime):
                     raise TypeError("runtime_builder must return PolicyGatedBrowserRuntime")
-                if runtime.page is not page:
+                if cast(object, runtime.page) is not cast(object, page):
                     raise PermissionError("runtime builder returned a different browser page")
                 if runtime.tenant_id != job.tenant_id or runtime.run_id != job.run_id:
                     raise PermissionError("runtime builder returned a mismatched run identity")
