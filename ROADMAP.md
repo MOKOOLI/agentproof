@@ -84,3 +84,5 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
 See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.
+
+- [x] Add an atomic PostgreSQL `finish_attempt` transition: exact live resume lease + claimed attempt + running run are locked together; completion/failure/cancellation state and audit events commit atomically, and stale workers cannot finalize.
