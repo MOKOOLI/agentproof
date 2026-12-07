@@ -63,9 +63,11 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
 - [x] Atomic durable browser pause checkpoint: exact step index, action, canonical hostname, plan digest, and manifest digest committed with the awaiting-approval transition
-- [x] Fail-closed approval-resume design contract documenting exact plan/manifest/policy binding, one-time consumption, transactional outbox, lease fencing, and mandatory revalidation (resume implementation remains unchecked)
+- [x] Fail-closed approval-resume design contract documenting exact plan/manifest/policy binding, one-time consumption, transactional outbox, lease fencing, and mandatory revalidation
+- [x] PostgreSQL one-time approval consumption with immutable checkpoint revalidation and atomic resume-attempt/outbox creation (queue dispatch and execution remain disabled)
 - [x] Bind approval records to tenant, requester, run, exact checkpoint step/action/resource, plan digest, manifest digest, and deterministic policy snapshot revision (SQLite schema upgrade + PostgreSQL migration 0004)
-- [ ] Atomically consume an approved record once and transition the run with a resume outbox event
+- [x] Atomically consume an approved PostgreSQL record once, revalidate its checkpoint digest, transition the run to queued, and write a unique resume-attempt + tenant-scoped resume-outbox record (migration 0005)
+- [ ] Dispatch resume outbox to attempt-aware queue jobs; preserve step cursor and fence duplicate/stale resume workers
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
 - [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
