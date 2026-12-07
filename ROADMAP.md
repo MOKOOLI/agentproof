@@ -39,3 +39,16 @@ This roadmap describes intended work, not completed functionality.
 - [ ] External developer feedback
 
 No feature is complete until it has tests, documentation, and a clearly stated security boundary.
+
+
+## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
+- [ ] Multi-tenant developer console and authenticated control API
+- [ ] Agent Marketplace: manifests, immutable versions, permission review, publisher workflow
+- [ ] Browser Automation Runtime: isolated Playwright workers, read-only MVP, event streaming
+- [ ] AgentProof policy enforcement before every browser action
+- [ ] Human approval pause/resume for side-effecting browser actions
+- [ ] Durable run events, artifacts, metering, cancellation, and quotas
+- [ ] Marketplace installation consent, evaluations, moderation, and creator analytics
+- [ ] Paid plans and usage-based billing after cost validation
+
+See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline, API outline, run lifecycle, and acceptance criteria.
