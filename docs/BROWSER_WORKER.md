@@ -25,6 +25,6 @@ The first step must navigate. Plans are limited to 100 steps. Clicks, form submi
 ## Important limits
 
 - Approval pause/resume is not yet implemented. A run paused for approval remains paused until a future authenticated approval workflow is connected.
-- Cancellation is cooperative; a currently running browser navigation is bounded by its timeout and is not forcefully interrupted.
+- Each Playwright navigation/read timeout is capped by the remaining run deadline. Cancellation remains cooperative; a currently running browser operation is not forcefully interrupted before its bounded timeout.
 - The worker receives an already-created browser page. Browser process isolation, worker scheduling, and remote access are separate components still required for hosted deployment.
 - The current worker and SQLite ledger are intended for local/single-host development only.
