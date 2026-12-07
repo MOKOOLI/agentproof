@@ -53,7 +53,7 @@ def create_marketplace_router(registry: Any, identity_resolver: IdentityResolver
             identity = await resolved if inspect.isawaitable(resolved) else resolved
         except Exception as exc:
             raise HTTPException(status_code=401, detail="Authentication failed") from exc
-        if not isinstance(identity, MarketplaceIdentity) or not identity.user_id.strip():
+        if (\n            not isinstance(identity, MarketplaceIdentity)\n            or not isinstance(identity.user_id, str)\n            or not identity.user_id.strip()\n        ):
             raise HTTPException(status_code=401, detail="Authenticated identity required")
         return identity
 
