@@ -381,6 +381,74 @@ class PostgresBrowserApprovalResumeStore:
             raise RuntimeError("claimed browser resume attempt could not be retrieved")
         return result
 
+    def assert_active_lease(
+        self,
+        tenant_id: str,
+        attempt_id: str,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+    ) -> bool:
+        """Revalidate the current queue and attempt fence before an action boundary.
+
+        This short transaction is a point-in-time check, not an atomic lock held
+        across a browser side effect. A future executor must also stop promptly
+        on heartbeat loss and must not treat this check as permission to bypass
+        current policy or manifest constraints.
+        """
+        for name, value in (
+            ("tenant_id", tenant_id), ("attempt_id", attempt_id),
+            ("job_id", job_id), ("worker_id", worker_id),
+            ("lease_token", lease_token),
+        ):
+            self._identity(name, value)
+
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT run_id, job_kind, attempt_id, lease_owner, lease_token
+                    FROM {self.jobs_table}
+                    WHERE tenant_id = %s AND job_id = %s
+                      AND status = 'leased' AND lease_expires_at > NOW()
+                    FOR SHARE
+                    """,
+                    (tenant_id, job_id),
+                )
+                job = cursor.fetchone()
+                if job is None:
+                    raise PermissionError("resume queue lease is missing or expired")
+                run_id, job_kind, job_attempt_id, owner, token = job
+                if (
+                    job_kind != "resume" or job_attempt_id != attempt_id
+                    or owner != worker_id or token != lease_token
+                ):
+                    raise PermissionError("resume queue lease identity does not match")
+
+                cursor.execute(
+                    f"""
+                    SELECT run_id, status, lease_owner, lease_token, lease_expires_at
+                    FROM {self.attempts_table}
+                    WHERE tenant_id = %s AND attempt_id = %s
+                    FOR SHARE
+                    """,
+                    (tenant_id, attempt_id),
+                )
+                attempt = cursor.fetchone()
+                if attempt is None:
+                    raise KeyError("browser resume attempt not found")
+                attempt_run_id, status, attempt_owner, attempt_token, expires_at = attempt
+                if (
+                    attempt_run_id != run_id or status != "claimed"
+                    or attempt_owner != worker_id or attempt_token != lease_token
+                    or expires_at is None
+                ):
+                    raise PermissionError("resume attempt lease identity does not match")
+                cursor.execute("SELECT %s > NOW()", (expires_at,))
+                if not bool(cursor.fetchone()[0]):
+                    raise PermissionError("resume attempt lease is expired")
+        return True
+
     def get(self, tenant_id: str, attempt_id: str) -> BrowserResumeAttempt | None:
         self._identity("tenant_id", tenant_id)
         self._identity("attempt_id", attempt_id)
