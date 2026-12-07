@@ -15,7 +15,6 @@ from typing import Any, Protocol
 from agentproof.approval_gate import ApprovalBinding
 from agentproof.browser_queue import BrowserJob
 from agentproof.browser_runs import BrowserRun, BrowserRunStatus
-from agentproof.browser_runtime import PolicyGatedBrowserRuntime
 from agentproof.manifest import AgentManifest
 from agentproof.manifest_policy import ManifestBoundAgentProof
 from agentproof.models import Principal
