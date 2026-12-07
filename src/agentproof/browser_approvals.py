@@ -89,12 +89,14 @@ class SQLiteBrowserApprovalStore:
 
     @staticmethod
     def _digest(
-        run_id: str, step_index: int, action: str, resource: str,
-        plan_digest: str, manifest_digest: str, policy_revision: str,
+        tenant_id: str, run_id: str, requested_by: str, step_index: int,
+        action: str, resource: str, plan_digest: str,
+        manifest_digest: str, policy_revision: str,
     ) -> str:
         value = json.dumps(
-            {"run_id": run_id, "step_index": step_index, "action": action,
-             "resource": resource, "plan_digest": plan_digest,
+            {"tenant_id": tenant_id, "run_id": run_id,
+             "requested_by": requested_by, "step_index": step_index,
+             "action": action, "resource": resource, "plan_digest": plan_digest,
              "manifest_digest": manifest_digest, "policy_revision": policy_revision},
             sort_keys=True,
             separators=(",", ":"),
@@ -189,7 +191,7 @@ class SQLiteBrowserApprovalStore:
                     connection.rollback()
                     raise ValueError(f"checkpoint {field} is missing or malformed")
             digest = self._digest(
-                run_id, step_index, action, resource,
+                tenant_id, run_id, requested_by, step_index, action, resource,
                 bindings["plan_digest"], bindings["manifest_digest"],
                 bindings["policy_revision"],
             )
