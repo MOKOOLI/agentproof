@@ -62,6 +62,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Ephemeral per-run Playwright process/context factory with no persistent profile or cross-run storage reuse (runtime policy builder remains injected)
 - [ ] Remote event streaming, durable cancellation propagation, worker capability routing, and hosted tenant/run orchestration
 - [x] Durable tenant-scoped browser approval records, immutable decisions, request digests, and requester/approver separation (evidence only; no execution bypass)
+- [x] Fail-closed approval-resume design contract documenting exact plan/manifest/policy binding, one-time consumption, transactional outbox, lease fencing, and mandatory revalidation (implementation remains unchecked)
 - [ ] Worker approval resume protocol with current-policy reauthorization and durable authorization evidence for side-effecting browser actions
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
 - [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
