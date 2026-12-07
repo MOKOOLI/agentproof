@@ -2,7 +2,7 @@
 
 The first PostgreSQL control-plane migration is available at
 `migrations/0001_browser_control_plane.sql`. Approval checkpoint binding is added by
-`migrations/0004_browser_approval_binding.sql`; apply it after the initial control-plane migration and before using the updated PostgreSQL approval adapter.
+`migrations/0004_browser_approval_binding.sql`; one-time resume attempts and their dedicated outbox are added by `migrations/0005_browser_resume_attempts.sql`. Apply both after the initial control-plane migration and before using the updated PostgreSQL approval adapters.
 
 It creates tenant-scoped tables for:
 - browser run lifecycle and bounded action budgets;
@@ -86,7 +86,12 @@ The SQLite Marketplace registry remains the current registry implementation;
 a PostgreSQL registry and full hosted application composition are still
 pending. The PostgreSQL approval store uses the same tenant-scoped transaction
 context, enforces requester/approver separation, and appends approval audit
-events in the same transaction as the decision. Approval requests now load the
+events in the same transaction as the decision. The separate
+`PostgresBrowserApprovalResumeStore` atomically consumes an approved record,
+validates its durable checkpoint and request digest, transitions the run to
+`queued`, records a unique resume attempt, and writes a dedicated tenant-scoped
+resume-outbox row. This outbox is not yet dispatched to the browser queue; no
+resume endpoint or worker execution path is enabled. Approval requests now load the
 latest worker checkpoint inside the tenant transaction and bind the exact plan,
 manifest, and policy-revision digests; caller-supplied action/resource values
 must match that checkpoint.
