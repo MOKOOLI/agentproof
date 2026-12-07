@@ -27,6 +27,7 @@ def drop_table(table: str) -> None:
 
 
 def test_postgres_queue_claim_is_exclusive_across_workers() -> None:
+    assert DSN is not None
     queue, table = make_queue()
     try:
         queue.enqueue("tenant-a", "run-1")
@@ -47,6 +48,7 @@ def test_postgres_queue_claim_is_exclusive_across_workers() -> None:
 
 
 def test_postgres_queue_is_idempotent_and_tenant_scoped() -> None:
+    assert DSN is not None
     queue, table = make_queue()
     try:
         first = queue.enqueue("tenant-a", "same-run")
@@ -59,6 +61,7 @@ def test_postgres_queue_is_idempotent_and_tenant_scoped() -> None:
 
 
 def test_postgres_queue_fences_stale_workers_and_retries_to_dead_letter() -> None:
+    assert DSN is not None
     queue, table = make_queue()
     try:
         queued = queue.enqueue("tenant-a", "run-retry", max_attempts=2)
@@ -93,6 +96,7 @@ def test_postgres_queue_fences_stale_workers_and_retries_to_dead_letter() -> Non
 
 
 def test_postgres_queue_reaps_expired_lease() -> None:
+    assert DSN is not None
     queue, table = make_queue()
     try:
         queued = queue.enqueue("tenant-a", "run-expired", max_attempts=2)
