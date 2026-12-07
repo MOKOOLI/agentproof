@@ -155,7 +155,7 @@ class PostgresBrowserApprovalStore:
                     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
                         raise ValueError(f"checkpoint {field} is missing or malformed")
                 digest = self._digest(
-                    run_id, step_index, action, resource,
+                    tenant_id, run_id, requested_by, step_index, action, resource,
                     bindings["plan_digest"], bindings["manifest_digest"],
                     bindings["policy_revision"],
                 )
