@@ -1,0 +1,43 @@
+# Lease-fenced distributed worker
+
+**Status:** async queue-consumer primitive; not yet a production browser executor.
+
+## What it does
+
+`LeasedBrowserWorker` claims one PostgreSQL browser job, starts a lease-heartbeat task, invokes an injected async executor, and acknowledges only after the executor completes while the lease remains valid.
+
+```python
+from agentproof import LeasedBrowserWorker, PostgresBrowserJobQueue
+
+queue = PostgresBrowserJobQueue(DATABASE_URL)
+worker = LeasedBrowserWorker(
+    queue,
+    worker_id="browser-worker-eu-1",
+    lease_seconds=90,
+)
+
+async def execute_authorized_run(job):
+    # Resolve the run by (job.tenant_id, job.run_id) through the trusted
+    # PostgreSQL control plane. Never accept a plan from queue payload.
+    # Check status/cancellation, pinned installation consent and current policy.
+    # Create an isolated browser context and re-authorize every action.
+    ...
+
+outcome = await worker.run_once(execute_authorized_run)
+```
+
+## Safety and delivery semantics
+
+- Queue records contain only tenant/run references; the executor is responsible for retrieving authoritative run and plan data.
+- The worker heartbeats at a bounded interval and cancels its executor coroutine if the lease is lost.
+- Acknowledgement and failure updates are fenced by job ID, worker ID, and lease token.
+- Exceptions are non-retryable by default. A caller must explicitly supply a retry classifier, and may classify only failures known to precede externally visible effects.
+- Error details are not copied into the queue; only the exception class is recorded to reduce accidental secret leakage.
+- This is at-least-once job delivery, not exactly-once browser execution. A process can crash after a remote side effect and before acknowledgement. Such runs require reconciliation, not blind replay.
+- Cancellation of the executor coroutine is cooperative. A production Playwright adapter must close its browser context/process on cancellation and enforce a hard process-level deadline.
+
+## Not included yet
+
+This class does not load a browser plan, create browser contexts, check Marketplace installation consent, resolve approvals, update PostgreSQL run lifecycle state, stream events, or enforce tenant concurrency. Those responsibilities belong in the next trusted executor adapter and hosted composition layer.
+
+Do not expose a worker endpoint publicly or deploy this primitive as a complete browser service.
