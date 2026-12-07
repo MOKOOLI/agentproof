@@ -20,7 +20,7 @@ agentproof-browser = "agentproof.browser:main"
 [project.optional-dependencies]
 mcp = ["mcp>=2,<3"]
 postgres = ["psycopg[binary]>=3.2,<4"]
-signing = ["cryptography>=44,<52"]
+signing = ["cryptography>=44,<52", "playwright>=1.50,<2"]
 browser = ["playwright>=1.50,<2"]
 dev = ["pytest>=8.3", "pytest-cov>=6.0", "ruff>=0.9", "mypy>=1.14", "hypothesis>=6.120", "types-PyYAML>=6.0.12", "mcp>=2,<3", "psycopg[binary]>=3.2,<4", "cryptography>=44,<52"]
 
