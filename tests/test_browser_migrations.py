@@ -9,6 +9,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
+from agentproof.browser_queue import PostgresBrowserJobQueue
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
@@ -69,6 +70,13 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                     )
                     """
                 )
+                queue_attempt_migration = (
+                    Path(__file__).parents[1]
+                    / "migrations"
+                    / "0006_attempt_aware_browser_jobs.sql"
+                ).read_text(encoding="utf-8")
+                cursor.execute(queue_attempt_migration)
+                cursor.execute(queue_attempt_migration)
 
         run_store = PostgresBrowserRunStore(scoped_dsn)
         run_a = run_store.create_run(
@@ -181,6 +189,17 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 jobs = cursor.fetchall()
                 assert len(jobs) == 1
                 assert jobs[0] == ("tenant-a", run_a.run_id, "pending")
+        queue = PostgresBrowserJobQueue(scoped_dsn)
+        resume_job = queue.enqueue_resume(
+            "tenant-a", run_a.run_id, resumed.attempt_id
+        )
+        assert resume_job.job_kind == "resume"
+        assert resume_job.attempt_id == resumed.attempt_id
+        duplicate_resume_job = queue.enqueue_resume(
+            "tenant-a", run_a.run_id, resumed.attempt_id
+        )
+        assert duplicate_resume_job.job_id == resume_job.job_id
+        assert queue.enqueue("tenant-a", run_a.run_id).job_kind == "run"
                 cursor.execute(
                     """
                     SELECT tenant_id, run_id, status
