@@ -215,3 +215,119 @@ def test_runtime_requires_network_guard_before_actions() -> None:
     runtime, _ = make_runtime()
     with pytest.raises(RuntimeError, match="start"):
         asyncio.run(runtime.navigate("https://www.example.com/"))
+
+
+def test_runtime_records_redacted_events_and_consumes_durable_action_budget(tmp_path) -> None:
+    from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
+
+    store = SQLiteBrowserRunStore(tmp_path / "runtime-runs.sqlite")
+    run = store.create_run(
+        "tenant-a", "user-1", "web-research", "1.0.0", max_actions=2
+    )
+    store.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
+    page = FakePage()
+    runtime = PolicyGatedBrowserRuntime(
+        page,
+        make_engine(),
+        agent_id="research-agent",
+        principal=Principal("user-1"),
+        allowed_domains=("www.example.com",),
+        run_store=store,
+        tenant_id="tenant-a",
+        run_id=run.run_id,
+    )
+
+    async def execute():
+        await runtime.start()
+        navigation = await runtime.navigate("https://www.example.com/private/path")
+        reading = await runtime.read_page()
+        return navigation, reading
+
+    navigation, reading = asyncio.run(execute())
+    stored = store.get_run("tenant-a", run.run_id)
+    events = store.list_events("tenant-a", run.run_id)
+
+    assert navigation.executed is True
+    assert reading.executed is True
+    assert stored.actions_used == 2
+    assert any(event.event_type == "browser.navigation_completed" for event in events)
+    read_event = next(event for event in events if event.event_type == "browser.page_read")
+    assert read_event.payload["characters_returned"] == 80
+    assert "private/path" not in read_event.payload_json
+    assert "visible page text" not in read_event.payload_json
+
+
+def test_denied_browser_action_is_recorded_without_consuming_budget(tmp_path) -> None:
+    from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
+
+    store = SQLiteBrowserRunStore(tmp_path / "denied-runs.sqlite")
+    run = store.create_run("tenant-a", "user-1", "web-research", "1.0.0")
+    store.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
+    runtime, _ = make_runtime(navigation_effect=RuleEffect.DENY)
+    runtime.run_store = store
+    runtime.tenant_id = "tenant-a"
+    runtime.run_id = run.run_id
+
+    async def execute():
+        await runtime.start()
+        return await runtime.navigate("https://www.example.com/research")
+
+    result = asyncio.run(execute())
+    stored = store.get_run("tenant-a", run.run_id)
+    events = store.list_events("tenant-a", run.run_id)
+
+    assert result.executed is False
+    assert stored.actions_used == 0
+    policy_event = next(event for event in events if event.event_type == "browser.policy_decision")
+    assert policy_event.payload["decision"] == "DENY"
+
+
+def test_durable_action_budget_exhaustion_stops_before_page_read(tmp_path) -> None:
+    from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
+
+    store = SQLiteBrowserRunStore(tmp_path / "budget-runs.sqlite")
+    run = store.create_run(
+        "tenant-a", "user-1", "web-research", "1.0.0", max_actions=1
+    )
+    store.transition("tenant-a", run.run_id, BrowserRunStatus.RUNNING)
+    page = FakePage()
+    runtime = PolicyGatedBrowserRuntime(
+        page,
+        make_engine(),
+        agent_id="research-agent",
+        principal=Principal("user-1"),
+        allowed_domains=("www.example.com",),
+        run_store=store,
+        tenant_id="tenant-a",
+        run_id=run.run_id,
+    )
+
+    async def execute():
+        await runtime.start()
+        await runtime.navigate("https://www.example.com/")
+        return await runtime.read_page()
+
+    with pytest.raises(RuntimeError, match="action budget exhausted"):
+        asyncio.run(execute())
+
+    stored = store.get_run("tenant-a", run.run_id)
+    events = store.list_events("tenant-a", run.run_id)
+    assert stored.actions_used == 1
+    assert not any(event.event_type == "browser.page_read" for event in events)
+
+
+def test_runtime_requires_run_identity_when_run_store_is_configured(tmp_path) -> None:
+    from agentproof.browser_runs import SQLiteBrowserRunStore
+
+    page = FakePage()
+    store = SQLiteBrowserRunStore(tmp_path / "identity-runs.sqlite")
+    with pytest.raises(ValueError, match="supplied together"):
+        PolicyGatedBrowserRuntime(
+            page,
+            make_engine(),
+            agent_id="research-agent",
+            principal=Principal("user-1"),
+            allowed_domains=("www.example.com",),
+            run_store=store,
+            tenant_id="tenant-a",
+        )
