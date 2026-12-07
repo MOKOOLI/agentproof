@@ -30,6 +30,7 @@ class ConsumedBrowserExecutionGrant:
     approval_digest: str
     checkpoint_digest: str
     lease_owner: str
+    lease_token: str
     consumed_at: datetime
 
 
@@ -1105,6 +1106,7 @@ class PostgresBrowserApprovalResumeStore:
             approval_digest=authorization.approval_digest,
             checkpoint_digest=checkpoint_digest.strip(),
             lease_owner=worker_id,
+            lease_token=lease_token,
             consumed_at=consumed[0],
         )
 
