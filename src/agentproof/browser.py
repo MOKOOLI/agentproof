@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -79,29 +81,44 @@ async def open_linkedin(profile_dir: Path = DEFAULT_PROFILE) -> dict[str, object
         return result
 
 
-async def benchmark(url: str) -> dict[str, object]:
-    """Measure a simple local DOMContentLoaded navigation; not a vendor comparison."""
+async def benchmark(url: str, samples: int = 5) -> dict[str, object]:
+    """Measure repeated local navigation timings; not a vendor comparison."""
     url = _validate_url(url)
+    if not 1 <= samples <= 20:
+        raise ValueError("samples must be between 1 and 20")
     try:
         from playwright.async_api import async_playwright
     except ImportError as exc:
         raise RuntimeError("Install browser support with: pip install 'agentproof[browser]'") from exc
     async with async_playwright() as playwright:
+        startup_started = time.perf_counter()
         browser = await playwright.chromium.launch(headless=True)
-        page = await browser.new_page()
-        started = time.perf_counter()
-        response = await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-        result = {
-            "url": url,
-            "navigation_ms": elapsed_ms,
-            "http_status": response.status if response else None,
-            "title": await page.title(),
-            "measurement": "single local Chromium navigation to DOMContentLoaded",
-            "not_a_vendor_comparison": True,
-        }
-        await browser.close()
-        return result
+        startup_ms = round((time.perf_counter() - startup_started) * 1000, 1)
+        try:
+            page = await browser.new_page()
+            timings: list[float] = []
+            status: int | None = None
+            for _ in range(samples):
+                started = time.perf_counter()
+                response = await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                timings.append((time.perf_counter() - started) * 1000)
+                status = response.status if response else status
+            ordered = sorted(timings)
+            p95_index = max(0, math.ceil(len(ordered) * 0.95) - 1)
+            return {
+                "url": url,
+                "browser_startup_ms": startup_ms,
+                "first_navigation_ms": round(timings[0], 1),
+                "median_navigation_ms": round(statistics.median(timings), 1),
+                "p95_navigation_ms": round(ordered[p95_index], 1),
+                "samples": len(timings),
+                "http_status": status,
+                "title": await page.title(),
+                "measurement": "local Chromium navigation to DOMContentLoaded; repeated on one browser session",
+                "not_a_vendor_comparison": True,
+            }
+        finally:
+            await browser.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -111,12 +128,13 @@ def main(argv: list[str] | None = None) -> int:
     linkedin.add_argument("--profile-dir", type=Path, default=DEFAULT_PROFILE)
     bench = commands.add_parser("benchmark", help="measure local navigation timing")
     bench.add_argument("--url", default="https://www.linkedin.com/")
+    bench.add_argument("--samples", type=int, default=5)
     args = parser.parse_args(argv)
     try:
         if args.command == "linkedin":
             asyncio.run(open_linkedin(args.profile_dir))
         else:
-            print(json.dumps(asyncio.run(benchmark(args.url)), indent=2))
+            print(json.dumps(asyncio.run(benchmark(args.url, args.samples)), indent=2))
         return 0
     except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
         print(f"agentproof-browser: {exc}", file=sys.stderr)
