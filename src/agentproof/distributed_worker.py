@@ -116,8 +116,10 @@ class LeasedBrowserWorker:
             return WorkerOutcome("invalid_lease", job, "missing_lease_identity")
 
         stop = asyncio.Event()
-        heartbeat_task = asyncio.create_task(self._heartbeat_until_stopped(job, stop))
-        execution_task = asyncio.create_task(executor(job))
+        heartbeat_task: asyncio.Task[bool] = asyncio.create_task(
+            self._heartbeat_until_stopped(job, stop)
+        )
+        execution_task: asyncio.Future[None] = asyncio.ensure_future(executor(job))
         try:
             done, _ = await asyncio.wait(
                 {execution_task, heartbeat_task},
