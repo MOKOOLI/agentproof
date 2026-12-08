@@ -90,6 +90,16 @@ class BrowserWorkerService:
             raise ValueError("tenant provider returned duplicate tenant IDs")
         return tenants
 
+    async def reap_expired_once(self) -> int:
+        """Recover expired queue leases when the configured queue supports it."""
+        reaper = getattr(self.worker.queue, "reap_expired", None)
+        if not callable(reaper):
+            return 0
+        recovered = await asyncio.to_thread(reaper)
+        if isinstance(recovered, bool) or not isinstance(recovered, int) or recovered < 0:
+            raise RuntimeError("queue reaper returned an invalid recovery count")
+        return recovered
+
     async def dispatch_once(self) -> int:
         """Dispatch pending outbox rows for the configured trusted tenants."""
         total = 0
@@ -111,6 +121,7 @@ class BrowserWorkerService:
 
     async def run_once(self) -> WorkerOutcome:
         """Dispatch outbox rows, then consume at most one leased queue job."""
+        await self.reap_expired_once()
         await self.dispatch_once()
         return await self.worker.run_once(self.executor)
 
