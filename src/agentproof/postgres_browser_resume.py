@@ -1139,8 +1139,8 @@ class PostgresBrowserApprovalResumeStore:
             ("lease_token", lease_token),
         ):
             self._identity(name, value)
-        if outcome not in {"succeeded", "failed", "cancelled"}:
-            raise ValueError("outcome must be succeeded, failed, or cancelled")
+        if outcome not in {"succeeded", "failed", "cancelled", "paused"}:
+            raise ValueError("outcome must be succeeded, failed, cancelled, or paused")
         if error_code is not None and (
             not isinstance(error_code, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", error_code)
         ):
@@ -1149,6 +1149,7 @@ class PostgresBrowserApprovalResumeStore:
             "succeeded": BrowserRunStatus.SUCCEEDED,
             "failed": BrowserRunStatus.FAILED,
             "cancelled": BrowserRunStatus.CANCELLED,
+            "paused": BrowserRunStatus.AWAITING_APPROVAL,
         }[outcome]
 
         with self.run_store._tenant_connection(tenant_id) as connection:
@@ -1218,13 +1219,19 @@ class PostgresBrowserApprovalResumeStore:
                     raise ValueError("only a queued or running browser run can finish a resume attempt")
                 if target is BrowserRunStatus.SUCCEEDED and current is not BrowserRunStatus.RUNNING:
                     raise ValueError("a resume attempt cannot succeed before execution starts")
+                if target is BrowserRunStatus.AWAITING_APPROVAL and current is not BrowserRunStatus.AWAITING_APPROVAL:
+                    raise ValueError("a paused resume attempt requires a durable approval checkpoint")
                 if cancel_requested and target is not BrowserRunStatus.CANCELLED:
                     raise RuntimeError("run cancellation has been requested")
                 if target is BrowserRunStatus.CANCELLED and not cancel_requested:
                     raise ValueError("cancelled outcome requires a durable cancellation request")
 
                 now = datetime.now(UTC)
-                attempt_target = "completed" if target is BrowserRunStatus.SUCCEEDED else "failed"
+                attempt_target = (
+                    "completed" if target is BrowserRunStatus.SUCCEEDED
+                    else "paused" if target is BrowserRunStatus.AWAITING_APPROVAL
+                    else "failed"
+                )
                 cursor.execute(
                     f"""
                     UPDATE {self.attempts_table}
@@ -1236,23 +1243,24 @@ class PostgresBrowserApprovalResumeStore:
                 )
                 if int(cursor.rowcount) != 1:
                     raise RuntimeError("resume attempt changed while being finalized")
-                cursor.execute(
-                    f"""
-                    UPDATE {self.run_store.runs_table}
-                    SET status = %s, error = %s, updated_at = %s
-                    WHERE tenant_id = %s AND run_id = %s AND status = %s
-                    """,
-                    (
-                        target.value,
-                        error_code if target is BrowserRunStatus.FAILED else None,
-                        now,
-                        tenant_id,
-                        run_id,
-                        current.value,
-                    ),
-                )
-                if int(cursor.rowcount) != 1:
-                    raise RuntimeError("browser run changed while being finalized")
+                if target is not BrowserRunStatus.AWAITING_APPROVAL:
+                    cursor.execute(
+                        f"""
+                        UPDATE {self.run_store.runs_table}
+                        SET status = %s, error = %s, updated_at = %s
+                        WHERE tenant_id = %s AND run_id = %s AND status = %s
+                        """,
+                        (
+                            target.value,
+                            error_code if target is BrowserRunStatus.FAILED else None,
+                            now,
+                            tenant_id,
+                            run_id,
+                            current.value,
+                        ),
+                    )
+                    if int(cursor.rowcount) != 1:
+                        raise RuntimeError("browser run changed while being finalized")
                 self.run_store._append_event(
                     cursor,
                     tenant_id,
