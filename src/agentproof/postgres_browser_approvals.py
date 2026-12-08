@@ -118,8 +118,65 @@ class PostgresBrowserApprovalStore:
                 raise ValueError(f"{name} must be a non-empty string")
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("step_index must be a non-negative integer")
+        lease_values = (resume_store, attempt_id, job_id, worker_id, lease_token)
+        has_lease = any(value is not None for value in lease_values)
+        if has_lease and any(value is None for value in lease_values):
+            raise ValueError("resume_store and complete lease identity must be supplied together")
+        if resume_store is not None:
+            if getattr(resume_store, "run_store", None) is not self.run_store:
+                raise ValueError("resume_store must share the approval store PostgreSQL run_store")
+            for name, value in (
+                ("attempt_id", attempt_id), ("job_id", job_id),
+                ("worker_id", worker_id), ("lease_token", lease_token),
+            ):
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{name} must be a non-empty string")
+
         with self.run_store._tenant_connection(tenant_id) as connection:
             with connection.cursor() as cursor:
+                if resume_store is not None:
+                    cursor.execute(
+                        f"""
+                        SELECT run_id, job_kind, attempt_id, lease_owner,
+                               lease_token, lease_expires_at
+                        FROM {resume_store.jobs_table}
+                        WHERE tenant_id = %s AND job_id = %s
+                          AND status = 'leased' AND lease_expires_at > NOW()
+                        FOR UPDATE
+                        """,
+                        (tenant_id, job_id),
+                    )
+                    job = cursor.fetchone()
+                    if job is None or (
+                        job[0] != run_id or job[1] != "resume"
+                        or job[2] != attempt_id or job[3] != worker_id
+                        or job[4] != lease_token or job[5] is None
+                    ):
+                        raise PermissionError("resume queue lease identity does not match approval pause")
+                    cursor.execute("SELECT %s > NOW()", (job[5],))
+                    if not bool(cursor.fetchone()[0]):
+                        raise PermissionError("resume queue lease expired before approval pause")
+
+                    cursor.execute(
+                        f"""
+                        SELECT run_id, status, lease_owner, lease_token, lease_expires_at
+                        FROM {resume_store.attempts_table}
+                        WHERE tenant_id = %s AND attempt_id = %s
+                        FOR UPDATE
+                        """,
+                        (tenant_id, attempt_id),
+                    )
+                    attempt = cursor.fetchone()
+                    if attempt is None or (
+                        attempt[0] != run_id or attempt[1] != "claimed"
+                        or attempt[2] != worker_id or attempt[3] != lease_token
+                        or attempt[4] is None
+                    ):
+                        raise PermissionError("resume attempt is not owned by the active worker lease")
+                    cursor.execute("SELECT %s > NOW()", (attempt[4],))
+                    if not bool(cursor.fetchone()[0]):
+                        raise PermissionError("resume attempt lease expired before approval pause")
+
                 cursor.execute(
                     f"SELECT created_by, status, cancel_requested "
                     f"FROM {self.run_store.runs_table} "
@@ -226,12 +283,21 @@ class PostgresBrowserApprovalStore:
         plan_digest: str,
         manifest_digest: str,
         policy_revision: str,
+        resume_store: Any | None = None,
+        attempt_id: str | None = None,
+        job_id: str | None = None,
+        worker_id: str | None = None,
+        lease_token: str | None = None,
     ) -> BrowserApproval:
         """Atomically checkpoint a running resume and create its fresh approval.
 
         The run pause, immutable checkpoint event, and pending approval record
         commit together so a worker crash cannot leave an approval pause with
-        no corresponding human-review request.
+        no corresponding human-review request. When a resume lease is supplied,
+        the exact queue lease and claimed attempt are also fenced and marked
+        paused in this same transaction. The queue job remains leased so the
+        worker can acknowledge it; a retry after a crash observes the paused
+        attempt and becomes a no-op.
         """
         for name, value in (
             ("tenant_id", tenant_id), ("run_id", run_id),
@@ -332,6 +398,28 @@ class PostgresBrowserApprovalStore:
                             "step_index": step_index,
                             "action": action,
                             "request_digest": digest,
+                        },
+                    )
+                if resume_store is not None:
+                    cursor.execute(
+                        f"""
+                        UPDATE {resume_store.attempts_table}
+                        SET status = 'paused', lease_owner = NULL, lease_token = NULL,
+                            lease_expires_at = NULL, updated_at = %s
+                        WHERE tenant_id = %s AND attempt_id = %s AND status = 'claimed'
+                          AND lease_owner = %s AND lease_token = %s
+                        """,
+                        (now, tenant_id, attempt_id, worker_id, lease_token),
+                    )
+                    if int(cursor.rowcount) != 1:
+                        raise RuntimeError("resume attempt changed while pausing for approval")
+                    self.run_store._append_event(
+                        cursor, tenant_id, run_id, "approval.resume_attempt_finished",
+                        {
+                            "attempt_id": attempt_id,
+                            "outcome": "paused",
+                            "error_code": None,
+                            "worker_id": worker_id,
                         },
                     )
         result = self.get(tenant_id, approval_id)
