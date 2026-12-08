@@ -17,7 +17,7 @@ WORKDIR /opt/agentproof
 # Install the pinned project dependency range and Chromium system dependencies.
 # For reproducible production builds, resolve and pin the resulting image digest
 # and Python dependency lockfile in the deployment pipeline.
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN python -m pip install --upgrade pip \
     && python -m pip install '.[browser,postgres]' \
