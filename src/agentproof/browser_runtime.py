@@ -395,10 +395,13 @@ class PolicyGatedBrowserRuntime:
         if not self._guard_installed:
             raise RuntimeError("call start() to install the browser network guard first")
 
+        navigation_url: str | None = None
         if instruction.action == "navigate":
-            if not isinstance(instruction.url, str):
+            candidate_url = instruction.url
+            if not isinstance(candidate_url, str):
                 raise ValueError("navigate instruction requires a URL")
-            host = self._validate_url(instruction.url)
+            navigation_url = candidate_url
+            host = self._validate_url(navigation_url)
             if host != instruction.resource:
                 raise PermissionError("resume navigation host does not match its authorized resource")
         else:
@@ -444,8 +447,10 @@ class PolicyGatedBrowserRuntime:
         )
 
         if instruction.action == "navigate":
+            if navigation_url is None:
+                raise RuntimeError("validated navigation URL is unexpectedly missing")
             await self.page.goto(
-                instruction.url,
+                navigation_url,
                 wait_until="domcontentloaded",
                 timeout=self._bounded_timeout_ms(self.navigation_timeout_ms),
             )
