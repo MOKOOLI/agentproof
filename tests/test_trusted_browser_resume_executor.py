@@ -100,6 +100,11 @@ class _State:
         self.grants = []
         self.finished = []
 
+    def get(self, tenant_id, attempt_id):
+        if tenant_id != self.attempt.tenant_id or attempt_id != self.attempt.attempt_id:
+            return None
+        return self.attempt
+
     def claim_for_lease(self, tenant_id, attempt_id, job_id, worker_id, lease_token):
         self.claimed = True
         return self.attempt
@@ -259,6 +264,19 @@ def test_resume_executor_rejects_normal_job_before_claiming_attempt():
     with pytest.raises(ValueError, match="attempt-bound resume"):
         asyncio.run(executor(_job("run")))
     assert not state.claimed
+
+
+def test_resume_executor_ack_retry_after_atomic_pause_does_not_replay_attempt():
+    executor, state, runtime, runs, approvals = _build(renewal=True)
+    state.attempt.status = "paused"
+    runs.run = replace(runs.run, status=BrowserRunStatus.AWAITING_APPROVAL)
+
+    asyncio.run(executor(_job()))
+
+    assert not state.claimed
+    assert runtime.started is False
+    assert runtime.executed == []
+    assert approvals.requests == []
 
 
 def test_resume_executor_runs_approved_instruction_with_one_time_grant():
