@@ -136,15 +136,27 @@ class _State:
 
 
 class _Approvals:
-    def __init__(self, approval):
+    def __init__(self, approval, runs):
         self.approval = approval
+        self.runs = runs
         self.requests = []
 
     def get(self, tenant_id, approval_id):
         return self.approval
 
-    def request(self, tenant_id, run_id, requested_by, **kwargs):
+    def pause_and_request(self, tenant_id, run_id, requested_by, **kwargs):
         self.requests.append((tenant_id, run_id, requested_by, kwargs))
+        self.runs.checkpoints.append({
+            "index": kwargs["step_index"],
+            "action": kwargs["action"],
+            "resource": kwargs["resource"],
+            "plan_digest": kwargs["plan_digest"],
+            "manifest_digest": kwargs["manifest_digest"],
+            "policy_revision": kwargs["policy_revision"],
+        })
+        self.runs.run = replace(
+            self.runs.run, status=BrowserRunStatus.AWAITING_APPROVAL
+        )
         return SimpleNamespace(approval_id="renewed-approval")
 
 
@@ -229,7 +241,7 @@ def _build(*, consent=True, fail=False, renewal=False):
             return plan
 
     state = _State(attempt, cursor, runs)
-    approvals = _Approvals(approval)
+    approvals = _Approvals(approval, runs)
     executor = TrustedBrowserResumeExecutor(
         runs, _Registry(consent=consent), Plans(), approvals,
         state, factory, worker_id="worker-a",
