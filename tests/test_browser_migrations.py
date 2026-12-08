@@ -603,7 +603,9 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         )
         assert renewed.status == "pending"
         assert renewed.step_index == 1
-        assert run_store.get_run("tenant-a", run_c.run_id).status is BrowserRunStatus.AWAITING_APPROVAL
+        paused_run = run_store.get_run("tenant-a", run_c.run_id)
+        assert paused_run is not None
+        assert paused_run.status is BrowserRunStatus.AWAITING_APPROVAL
         paused_attempt = resume_store.get("tenant-a", attempt_c.attempt_id)
         assert paused_attempt is not None and paused_attempt.status == "paused"
         assert paused_attempt.lease_owner is None
@@ -640,7 +642,9 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 )
         pause_retry = queue.claim("pause-worker-retry")
         assert pause_retry is not None and pause_retry.job_id == pause_claim.job_id
-        assert resume_store.get("tenant-a", attempt_c.attempt_id).status == "paused"
+        assert pause_retry.lease_token is not None
+        retry_attempt = resume_store.get("tenant-a", attempt_c.attempt_id)
+        assert retry_attempt is not None and retry_attempt.status == "paused"
         with pytest.raises(ValueError, match="not claimable"):
             resume_store.claim_for_lease(
                 "tenant-a", attempt_c.attempt_id, pause_retry.job_id,
