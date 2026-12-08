@@ -212,28 +212,14 @@ def test_bootstrap_requires_ordinary_allow_and_cannot_reuse_approval() -> None:
         )
 
 
-def test_continuation_requires_fresh_allow_and_no_old_approval() -> None:
+def test_continuation_surfaces_fresh_approval_requirement_without_old_evidence() -> None:
     instruction = ResumeInstruction(
         purpose="continuation",
         step_index=5,
         action="read_page",
         resource="example.com",
     )
-    with pytest.raises(PermissionError, match="fresh ordinary ALLOW"):
-        authorize_resume_instruction(
-            resume_plan=make_plan(instruction),
-            instruction=instruction,
-            engine=make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read"),
-            agent_id="read-only-helper",
-            principal=Principal("user-a"),
-            requester_id="user-a",
-            current_policy_revision=policy_revision_digest(
-                make_policy(RuleEffect.REQUIRE_APPROVAL, "browser.read")
-            ),
-        )
-
-    engine = make_engine(RuleEffect.ALLOW, "browser.read")
-
+    engine = make_engine(RuleEffect.REQUIRE_APPROVAL, "browser.read")
     result = authorize_resume_instruction(
         resume_plan=make_plan(instruction),
         instruction=instruction,
@@ -243,9 +229,21 @@ def test_continuation_requires_fresh_allow_and_no_old_approval() -> None:
         requester_id="user-a",
         current_policy_revision=policy_revision_digest(engine.policy),
     )
-    assert result.decision.status is DecisionStatus.ALLOW
+    assert result.decision.status is DecisionStatus.REQUIRE_APPROVAL
     assert result.approval is None
 
+    allowed_engine = make_engine(RuleEffect.ALLOW, "browser.read")
+    allowed = authorize_resume_instruction(
+        resume_plan=make_plan(instruction),
+        instruction=instruction,
+        engine=allowed_engine,
+        agent_id="read-only-helper",
+        principal=Principal("user-a"),
+        requester_id="user-a",
+        current_policy_revision=policy_revision_digest(allowed_engine.policy),
+    )
+    assert allowed.decision.status is DecisionStatus.ALLOW
+    assert allowed.approval is None
 
 def test_instruction_must_be_part_of_trusted_resume_blueprint() -> None:
     planned = ResumeInstruction(
