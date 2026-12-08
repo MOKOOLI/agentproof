@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from dataclasses import dataclass
 
 import pytest
 from fastapi import FastAPI
@@ -298,3 +299,88 @@ def test_browser_approval_api_requires_tenant_admin_and_persists_decision(browse
     assert listed.json()["items"][0]["status"] == "approved"
     # Approval evidence does not silently resume or execute the paused run.
     assert run_store.get_run("tenant-a", run_id).status is BrowserRunStatus.AWAITING_APPROVAL
+
+
+def test_resume_endpoint_requires_tenant_admin_and_queues_exact_approved_digest(browser_api):
+    client, run_store, registry, _ = browser_api
+    created = client.post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    ).json()
+    run_id = created["run_id"]
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.RUNNING)
+    run_store.pause_for_approval(
+        "tenant-a", run_id,
+        {
+            "index": 0,
+            "action": "browser.navigate",
+            "resource": "docs.example.com",
+            "plan_digest": "a" * 64,
+            "manifest_digest": "b" * 64,
+            "policy_revision": "c" * 64,
+        },
+    )
+    requested = client.post(
+        f"/v1/browser/runs/{run_id}/approvals",
+        json={
+            "step_index": 0,
+            "action": "browser.navigate",
+            "resource": "docs.example.com",
+        },
+    ).json()
+
+    class ResumeStore:
+        def __init__(self):
+            self.calls = []
+
+        def consume_approved(self, tenant_id, approval_id, resumed_by, *, expected_request_digest):
+            self.calls.append((tenant_id, approval_id, resumed_by, expected_request_digest))
+            @dataclass
+            class Attempt:
+                tenant_id: str = tenant_id
+                attempt_id: str = "attempt-1"
+                approval_id: str = approval_id
+                run_id: str = run_id
+                status: str = "queued"
+            return Attempt()
+
+    resume_store = ResumeStore()
+    admin_app = FastAPI()
+    admin_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda request: MarketplaceIdentity(
+                user_id="reviewer", tenant_id="tenant-a", roles=("tenant_admin",)
+            ),
+            resume_store=resume_store,
+        )
+    )
+    admin = TestClient(admin_app)
+    response = admin.post(
+        f"/v1/browser/approvals/{requested['approval_id']}/resume",
+        json={"request_digest": requested["request_digest"]},
+    )
+    assert response.status_code == 202
+    assert response.json()["attempt_id"] == "attempt-1"
+    assert resume_store.calls == [
+        ("tenant-a", requested["approval_id"], "reviewer", requested["request_digest"])
+    ]
+
+    denied_app = FastAPI()
+    denied_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda request: MarketplaceIdentity(
+                user_id="viewer", tenant_id="tenant-a", roles=("viewer",)
+            ),
+            resume_store=resume_store,
+        )
+    )
+    denied = TestClient(denied_app).post(
+        f"/v1/browser/approvals/{requested['approval_id']}/resume",
+        json={"request_digest": requested["request_digest"]},
+    )
+    assert denied.status_code == 403
+    assert len(resume_store.calls) == 1
