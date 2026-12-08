@@ -324,7 +324,7 @@ def test_later_continuation_requiring_approval_pauses_and_creates_new_request():
     assert len(approvals.requests) == 1
     tenant_id, run_id, requested_by, request = approvals.requests[0]
     assert (tenant_id, run_id, requested_by) == ("tenant-a", "run-1", "user-a")
-    assert request == {
+    expected_request = {
         "step_index": 1,
         "action": "browser.read",
         "resource": "example.com",
@@ -332,6 +332,12 @@ def test_later_continuation_requiring_approval_pauses_and_creates_new_request():
         "manifest_digest": checkpoint["manifest_digest"],
         "policy_revision": checkpoint["policy_revision"],
     }
+    assert {key: request[key] for key in expected_request} == expected_request
+    assert request["resume_store"] is state
+    assert request["attempt_id"] == "attempt-1"
+    assert request["job_id"] == "job-resume"
+    assert request["worker_id"] == "worker-a"
+    assert request["lease_token"] == "lease-token"
     assert state.attempt.status == "paused"
     assert state.finished == []  # pause + attempt release committed atomically
     # The previously approved navigate checkpoint must execute exactly once;
