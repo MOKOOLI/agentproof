@@ -335,14 +335,17 @@ def test_resume_endpoint_requires_tenant_admin_and_queues_exact_approved_digest(
 
         def consume_approved(self, tenant_id, approval_id, resumed_by, *, expected_request_digest):
             self.calls.append((tenant_id, approval_id, resumed_by, expected_request_digest))
-            @dataclass
-            class Attempt:
-                tenant_id: str = tenant_id
-                attempt_id: str = "attempt-1"
-                approval_id: str = approval_id
-                run_id: str = run_id
-                status: str = "queued"
-            return Attempt()
+            return type(
+                "Attempt",
+                (),
+                {
+                    "tenant_id": tenant_id,
+                    "attempt_id": "attempt-1",
+                    "approval_id": approval_id,
+                    "run_id": run_id,
+                    "status": "queued",
+                },
+            )()
 
     resume_store = ResumeStore()
     admin_app = FastAPI()
