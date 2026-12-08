@@ -52,10 +52,16 @@ class ResumeApprovalStore(Protocol):
         self, tenant_id: str, run_id: str, requested_by: str, *,
         step_index: int, action: str, resource: str,
         plan_digest: str, manifest_digest: str, policy_revision: str,
+        resume_store: Any | None = None,
+        attempt_id: str | None = None,
+        job_id: str | None = None,
+        worker_id: str | None = None,
+        lease_token: str | None = None,
     ) -> Any: ...
 
 
 class ResumeStateStore(Protocol):
+    def get(self, tenant_id: str, attempt_id: str) -> Any | None: ...
     def claim_for_lease(
         self, tenant_id: str, attempt_id: str, job_id: str,
         worker_id: str, lease_token: str,
