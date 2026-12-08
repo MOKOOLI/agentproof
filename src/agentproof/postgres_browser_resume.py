@@ -1276,17 +1276,18 @@ class PostgresBrowserApprovalResumeStore:
                         "worker_id": worker_id,
                     },
                 )
-                self.run_store._append_event(
-                    cursor,
-                    tenant_id,
-                    run_id,
-                    "run.status_changed",
-                    {
-                        "from": current.value,
-                        "to": target.value,
-                        "error": error_code if target is BrowserRunStatus.FAILED else None,
-                    },
-                )
+                if target is not BrowserRunStatus.AWAITING_APPROVAL:
+                    self.run_store._append_event(
+                        cursor,
+                        tenant_id,
+                        run_id,
+                        "run.status_changed",
+                        {
+                            "from": current.value,
+                            "to": target.value,
+                            "error": error_code if target is BrowserRunStatus.FAILED else None,
+                        },
+                    )
 
         result = self.run_store.get_run(tenant_id, run_id)
         if result is None:
