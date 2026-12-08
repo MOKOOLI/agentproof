@@ -305,6 +305,9 @@ def test_later_continuation_requiring_approval_pauses_and_creates_new_request():
         "step_index": 1,
         "action": "browser.read",
         "resource": "example.com",
+        "plan_digest": checkpoint["plan_digest"],
+        "manifest_digest": checkpoint["manifest_digest"],
+        "policy_revision": checkpoint["policy_revision"],
     }
     assert state.finished[-1]["outcome"] == "paused"
     assert runtime.executed == []
