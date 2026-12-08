@@ -92,13 +92,18 @@ class LeasedBrowserWorker:
                 )
                 return False
             except TimeoutError:
-                valid = await asyncio.to_thread(
-                    self.queue.heartbeat,
-                    job.job_id,
-                    self.worker_id,
-                    token,
-                    lease_seconds=self.lease_seconds,
-                )
+                try:
+                    valid = await asyncio.to_thread(
+                        self.queue.heartbeat,
+                        job.job_id,
+                        self.worker_id,
+                        token,
+                        lease_seconds=self.lease_seconds,
+                    )
+                except Exception:
+                    # An unavailable lease authority cannot prove ownership.
+                    # Fail closed and cancel the browser executor.
+                    return True
                 if not valid:
                     return True
 
