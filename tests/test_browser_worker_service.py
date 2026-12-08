@@ -11,6 +11,13 @@ from agentproof.browser_worker_service import BrowserWorkerService
 
 
 class _Queue:
+    def __init__(self):
+        self.reaped = 0
+
+    def reap_expired(self):
+        self.reaped += 1
+        return 1
+
     def claim(self, worker_id, *, lease_seconds=60):
         return None
 
@@ -61,6 +68,7 @@ def test_service_dispatches_each_trusted_tenant_before_claiming():
     outcome = asyncio.run(service.run_once())
 
     assert outcome.status == "empty"
+    assert service.worker.queue.reaped == 1
     assert dispatcher.calls == [
         ("tenant-a", 12, 4),
         ("tenant-b", 12, 4),
