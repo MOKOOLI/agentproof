@@ -195,7 +195,7 @@ def authorize_resume_instruction(
         )
     if decision.status is not DecisionStatus.ALLOW:
         raise PermissionError(
-            "bootstrap and continuation instructions require a fresh ALLOW "
+            "bootstrap and continuation instructions require a fresh ordinary ALLOW "
             "or an explicit human-approval pause: "
             f"{decision.reason}"
         )
