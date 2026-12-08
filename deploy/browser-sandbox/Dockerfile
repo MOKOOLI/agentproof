@@ -6,7 +6,11 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    HOME=/tmp/agentproof-home \
+    XDG_CACHE_HOME=/tmp/agentproof-cache \
+    XDG_CONFIG_HOME=/tmp/agentproof-config \
+    TMPDIR=/tmp
 
 WORKDIR /opt/agentproof
 
