@@ -4,7 +4,7 @@
 
 ## Router setup
 
-Mount `create_browser_router(run_store, registry, identity_resolver)` on a FastAPI application. The identity resolver must verify the session/token and derive `user_id` and `tenant_id` from trusted authentication state. The router has no anonymous/default identity mode.
+Mount `create_browser_router(run_store, registry, identity_resolver)` on a FastAPI application. For durable resume scheduling, also inject the PostgreSQL `resume_store` as the optional keyword argument; without it, the resume endpoint returns `503`. The identity resolver must verify the session/token and derive `user_id` and `tenant_id` from trusted authentication state. The router has no anonymous/default identity mode.
 
 ## Routes
 
@@ -68,6 +68,10 @@ Lists approval records scoped to the authenticated tenant and run.
 
 Only principals with the trusted `tenant_admin` or `admin` role may decide. The request must include `decision` (`approved` or `denied`) and the exact `request_digest`; `reason` is optional. The requester cannot approve their own action. A decision is immutable and appended to the run's ordered audit events. Existing legacy approval records without the three checkpoint bindings remain readable but are not eligible for any future resume operation.
 
+`POST /v1/browser/approvals/{approval_id}/resume`
+
+Only trusted tenant administrators may request resumption. The request body contains exactly the immutable `request_digest`. The injected durable resume store atomically consumes the approved checkpoint, returns an attempt-bound resume record, and writes the resume outbox entry; the endpoint returns `202`. Repeated requests are handled by the store's one-time/idempotent consumption rules. This schedules work only: it does not execute browser actions inside the API request. A hosted dispatcher and dedicated worker must be configured separately.
+
 **Important:** approval is durable evidence, not an execution bypass. An approved record does not resume a worker, change the policy engine's decision, or execute the requested action. A future worker-resume protocol must re-check the exact action/resource digest, cancellation state, run budgets, current policy, and approval expiry before execution. No side-effecting browser action is enabled by this prototype.
 
 ## Security and deployment limits
@@ -76,5 +80,5 @@ Only principals with the trusted `tenant_admin` or `admin` role may decide. The 
 - Run creation requires tenant consent pinned to the exact Marketplace manifest digest.
 - Cross-tenant reads, event listing, and cancellation are denied.
 - The current run store is SQLite and suitable only for local/single-host prototypes.
-- The API does not yet dispatch jobs, stream events, authenticate workers, or expose state-transition endpoints to end users.
+- The API does not itself dispatch jobs, stream events, or authenticate workers. The resume endpoint only writes durable scheduling intent through the injected PostgreSQL resume store; an outbox dispatcher and dedicated worker are still required.
 - Production requires PostgreSQL, a durable queue, worker authentication, per-tenant quotas, cancellation propagation, artifact retention, live event streaming, and security integration tests.
