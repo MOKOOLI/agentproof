@@ -264,11 +264,10 @@ class TrustedBrowserResumeExecutor:
                         current_policy_revision=policy_revision,
                         approval_binding=binding if instruction.purpose == "approved_action" else None,
                     )
-                    if authorization.decision.status is DecisionStatus.REQUIRE_APPROVAL:
-                        if instruction.purpose != "continuation":
-                            raise PermissionError(
-                                "fresh approval is supported only for a remaining continuation step"
-                            )
+                    if (
+                        authorization.decision.status is DecisionStatus.REQUIRE_APPROVAL
+                        and instruction.purpose == "continuation"
+                    ):
                         action_id = (
                             "browser.navigate"
                             if instruction.action == "navigate"
