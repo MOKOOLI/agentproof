@@ -65,9 +65,13 @@ processed_attempts = await worker.run_forever(
 
 The code primitives now exist, including PostgreSQL Marketplace registry and durable run/approval stores. What remains is a production composition root that constructs the stores, identity resolver, tenant policy builder, isolated runtime factory, executor router, outbox dispatcher, queue reaper, and worker lifecycle from deployment configuration.
 
+## Browser sandbox deployment boundary
+
+A non-root Chromium-capable image base and deployment security contract now live in `deploy/browser-sandbox/`. The image is not a complete sandbox and is not wired to the worker executor. It documents the required disposable one-job container/VM model, read-only filesystem, dropped capabilities, no-new-privileges, resource limits, hard process deadlines, and default-deny network egress through a separately enforced proxy/firewall. Docker bridge networking and Playwright request interception are explicitly not treated as egress isolation. A per-job launcher, enforced proxy/network policy, and deployment-level adversarial tests are still required.
+
 ## Not included yet
 
-Hosted identity/tenant administration, production Marketplace UI, hardened browser sandbox deployment, remote event streaming, per-tenant concurrency/fairness controls, and a production-ready composition/deployment package remain outstanding.
+Hosted identity/tenant administration, production Marketplace UI, a per-job sandbox launcher with enforced OS/network isolation, remote event streaming, per-tenant concurrency/fairness controls, and a production-ready composition/deployment package remain outstanding.
 
 Do not expose a worker endpoint publicly or deploy this platform as a complete browser service until those controls are implemented and tested.
 
