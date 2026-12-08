@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
@@ -42,7 +43,7 @@ class FakeRunStore(PostgresBrowserRunStore):
         self.connection_count = 0
 
     @contextmanager
-    def _tenant_connection(self, tenant_id: str):
+    def _tenant_connection(self, tenant_id: str) -> Iterator[FakeConnection]:
         assert tenant_id == "tenant-a"
         self.connection_count += 1
         yield FakeConnection(self)
