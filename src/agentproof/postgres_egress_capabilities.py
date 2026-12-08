@@ -9,8 +9,6 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import UTC, datetime
-from typing import Any
-
 from agentproof.egress_policy import EgressPolicyError, GatewayCapability
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 
