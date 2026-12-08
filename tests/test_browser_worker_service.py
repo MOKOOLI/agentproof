@@ -37,10 +37,17 @@ async def _noop(_job: BrowserJob) -> None:
     return None
 
 
+class _ResumeNoop:
+    worker_id = "worker-a"
+
+    async def __call__(self, _job: BrowserJob) -> None:
+        return None
+
+
 def _service(*, tenant_ids=lambda: ("tenant-a", "tenant-b")):
     worker = LeasedBrowserWorker(_Queue(), worker_id="worker-a")
     dispatcher = _Dispatcher()
-    router = BrowserExecutorRouter(_noop, _noop, worker_id="worker-a")
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
     service = BrowserWorkerService(
         worker, router, dispatcher, tenant_ids=tenant_ids,
         dispatch_limit=12, max_attempts=4,
