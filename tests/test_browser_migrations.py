@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from uuid import uuid4
 
 import psycopg
@@ -167,6 +169,34 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 run_id=run_a.run_id,
                 policy_revision="policy-1",
             )
+
+        # Two simultaneous consumers must not both obtain the same capability.
+        concurrent_capability = GatewayCapability.issue(
+            signing_key=b"e" * 32,
+            tenant_id="tenant-a",
+            run_id=run_a.run_id,
+            policy_revision="policy-1",
+            target=egress_target,
+        )
+        start_barrier = Barrier(2)
+
+        def consume_concurrently() -> str:
+            start_barrier.wait(timeout=5)
+            try:
+                egress_store.consume(
+                    concurrent_capability,
+                    signing_key=b"e" * 32,
+                    tenant_id="tenant-a",
+                    run_id=run_a.run_id,
+                    policy_revision="policy-1",
+                )
+            except EgressPolicyError:
+                return "rejected"
+            return "consumed"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(lambda _: consume_concurrently(), range(2)))
+        assert sorted(outcomes) == ["consumed", "rejected"]
         assert run_store.get_run("tenant-b", run_a.run_id) is None
         assert len(run_store.list_runs("tenant-a", created_by="user-1")) == 1
 
