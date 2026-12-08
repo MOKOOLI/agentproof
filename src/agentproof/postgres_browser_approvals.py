@@ -305,9 +305,11 @@ class PostgresBrowserApprovalStore:
                     (tenant_id, run_id, digest),
                 )
                 existing = cursor.fetchone()
-                if existing is not None:
+                if existing is not None and existing[8] == "pending":
                     approval_id = cast(str, existing[0])
                 else:
+                    # A prior approved/denied record is immutable evidence and
+                    # must never be recycled as the fresh human decision.
                     approval_id = uuid.uuid4().hex
                     cursor.execute(
                         f"""
