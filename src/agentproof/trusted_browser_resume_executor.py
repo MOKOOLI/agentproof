@@ -2,8 +2,8 @@
 
 The executor composes authoritative PostgreSQL stores, the immutable resume
 blueprint, fresh manifest-bound policy decisions, one-time execution grants,
-and a fresh isolated browser context. It deliberately fails closed when a
-later instruction needs a new approval; approval renewal is a separate flow.
+and a fresh isolated browser context. Later continuation steps that require
+human approval are durably paused and receive a new checkpoint-bound request.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from agentproof.browser_queue import BrowserJob
 from agentproof.browser_runs import BrowserRun, BrowserRunStatus
 from agentproof.manifest import AgentManifest
 from agentproof.manifest_policy import ManifestBoundAgentProof
-from agentproof.models import Principal
+from agentproof.models import DecisionStatus, Principal
 from agentproof.policy import policy_revision_digest
 from agentproof.registry import PublishedAgent
 from agentproof.resume_authorization import authorize_resume_instruction
@@ -29,6 +29,9 @@ class ResumeRunStore(Protocol):
     def transition(
         self, tenant_id: str, run_id: str, target: BrowserRunStatus, *,
         error: str | None = None,
+    ) -> BrowserRun: ...
+    def pause_for_approval(
+        self, tenant_id: str, run_id: str, payload: dict[str, Any]
     ) -> BrowserRun: ...
 
 
@@ -45,6 +48,10 @@ class ResumePlanStore(Protocol):
 
 class ResumeApprovalStore(Protocol):
     def get(self, tenant_id: str, approval_id: str) -> Any | None: ...
+    def request(
+        self, tenant_id: str, run_id: str, requested_by: str, *,
+        step_index: int, action: str, resource: str,
+    ) -> Any: ...
 
 
 class ResumeStateStore(Protocol):
@@ -122,6 +129,7 @@ class TrustedBrowserResumeExecutor:
         attempt = self.resume_store.claim_for_lease(
             tenant_id, attempt_id, job.job_id, self.worker_id, token
         )
+        paused_for_approval = False
         try:
             if attempt.run_id != run_id or attempt.tenant_id != tenant_id:
                 raise PermissionError("resume attempt does not match the queue reference")
@@ -255,6 +263,35 @@ class TrustedBrowserResumeExecutor:
                         current_policy_revision=policy_revision,
                         approval_binding=binding if instruction.purpose == "approved_action" else None,
                     )
+                    if authorization.decision.status is DecisionStatus.REQUIRE_APPROVAL:
+                        if instruction.purpose != "continuation":
+                            raise PermissionError(
+                                "fresh approval is supported only for a remaining continuation step"
+                            )
+                        action_id = (
+                            "browser.navigate"
+                            if instruction.action == "navigate"
+                            else "browser.read"
+                        )
+                        checkpoint = {
+                            "index": instruction.step_index,
+                            "action": action_id,
+                            "resource": instruction.resource,
+                            "plan_digest": resume_plan.plan_digest,
+                            "manifest_digest": resume_plan.manifest_digest,
+                            "policy_revision": authorization.policy_revision,
+                        }
+                        self.run_store.pause_for_approval(tenant_id, run_id, checkpoint)
+                        self.approval_store.request(
+                            tenant_id,
+                            run_id,
+                            run.created_by,
+                            step_index=instruction.step_index,
+                            action=action_id,
+                            resource=instruction.resource,
+                        )
+                        paused_for_approval = True
+                        break
                     grant = None
                     if instruction.purpose == "approved_action":
                         if authorization.approval is None:
@@ -285,7 +322,8 @@ class TrustedBrowserResumeExecutor:
 
             self.resume_store.finish_attempt(
                 tenant_id, attempt_id, job_id=job.job_id,
-                worker_id=self.worker_id, lease_token=token, outcome="succeeded",
+                worker_id=self.worker_id, lease_token=token,
+                outcome="paused" if paused_for_approval else "succeeded",
             )
         except Exception as exc:
             current = self.run_store.get_run(tenant_id, run_id)
