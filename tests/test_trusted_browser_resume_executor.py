@@ -279,6 +279,30 @@ def test_resume_executor_ack_retry_after_atomic_pause_does_not_replay_attempt():
     assert approvals.requests == []
 
 
+def test_paused_resume_replay_rejects_mismatched_attempt_identity():
+    executor, state, runtime, runs, _ = _build()
+    state.attempt.status = "paused"
+    state.attempt.run_id = "another-run"
+    runs.run = replace(runs.run, status=BrowserRunStatus.AWAITING_APPROVAL)
+
+    with pytest.raises(PermissionError, match="queue identity"):
+        asyncio.run(executor(_job()))
+
+    assert not state.claimed
+    assert runtime.started is False
+
+
+def test_paused_resume_replay_requires_approval_waiting_run():
+    executor, state, runtime, runs, _ = _build()
+    state.attempt.status = "paused"
+
+    with pytest.raises(PermissionError, match="approval-waiting run"):
+        asyncio.run(executor(_job()))
+
+    assert not state.claimed
+    assert runtime.started is False
+
+
 def test_resume_executor_runs_approved_instruction_with_one_time_grant():
     executor, state, runtime, runs, _ = _build()
     asyncio.run(executor(_job()))
