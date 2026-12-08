@@ -45,7 +45,7 @@ processed_attempts = await worker.run_forever(
 ## Safety and delivery semantics
 
 - Queue records contain only tenant/run references; the executor is responsible for retrieving authoritative run and plan data.
-- The worker heartbeats at a bounded interval and cancels its executor coroutine if the lease is lost.
+- The worker heartbeats at a bounded interval and cancels its executor coroutine if the lease is lost or the heartbeat authority errors; a database/network failure cannot be treated as proof of continued ownership.
 - Acknowledgement and failure updates are fenced by job ID, worker ID, and lease token.
 - Exceptions are non-retryable by default. A caller must explicitly supply a retry classifier, and may classify only failures known to precede externally visible effects.
 - Error details are not copied into the queue; only the exception class is recorded to reduce accidental secret leakage.
