@@ -8,11 +8,15 @@ database, or sandbox configuration from request data.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Callable, Iterable
 from typing import Protocol
 
 from agentproof.browser_queue import BrowserJob
-from agentproof.distributed_worker import Executor, LeasedBrowserWorker, WorkerOutcome
+from agentproof.distributed_worker import (
+    Executor,
+    LeasedBrowserWorker,
+    WorkerOutcome,
+)
 
 
 class OutboxDispatcher(Protocol):
@@ -58,7 +62,9 @@ class BrowserWorkerService:
             ("max_attempts", max_attempts, 100),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-                raise ValueError(f"{name} must be between 1 and {maximum}")
+                raise ValueError(
+                f"{name} must be between 1 and {maximum}"
+            )
         if (
             isinstance(idle_sleep_seconds, bool)
             or not isinstance(idle_sleep_seconds, (int, float))
@@ -94,7 +100,11 @@ class BrowserWorkerService:
                 limit=self.dispatch_limit,
                 max_attempts=self.max_attempts,
             )
-            if isinstance(dispatched, bool) or not isinstance(dispatched, int) or dispatched < 0:
+            if (
+                isinstance(dispatched, bool)
+                or not isinstance(dispatched, int)
+                or dispatched < 0
+            ):
                 raise RuntimeError("outbox dispatcher returned an invalid dispatch count")
             total += dispatched
         return total
