@@ -533,6 +533,123 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                     ("tenant-a", run_a.run_id),
                 )
                 assert cursor.fetchone() == ("run.created", "research")
+        # Exercise the renewed-approval transaction across queue, attempt,
+        # run, checkpoint event, and pending approval rows. The transaction
+        # must leave no claimed attempt behind if the worker crashes before ack.
+        run_c = run_store.create_run(
+            "tenant-a", "user-1", "research", "1.0.0", max_actions=3
+        )
+        plan_c = plan_store.save_plan(
+            "tenant-a",
+            run_c.run_id,
+            (
+                BrowserStep("navigate", "https://example.com/"),
+                BrowserStep("read_page"),
+            ),
+            authenticated_user_id="user-1",
+            expected_manifest_digest="b" * 64,
+        )
+        run_store.transition("tenant-a", run_c.run_id, BrowserRunStatus.RUNNING)
+        run_store.append_event(
+            "tenant-a", run_c.run_id, "worker.step_started",
+            {"index": 0, "action": "navigate"},
+        )
+        run_store.pause_for_approval(
+            "tenant-a", run_c.run_id,
+            {
+                "index": 0, "action": "browser.navigate", "resource": "example.com",
+                "plan_digest": plan_c.plan_digest, "manifest_digest": "b" * 64,
+                "policy_revision": "c" * 64,
+            },
+        )
+        original_approval = approval_store.request(
+            "tenant-a", run_c.run_id, "user-1",
+            step_index=0, action="browser.navigate", resource="example.com",
+        )
+        approval_store.decide(
+            "tenant-a", original_approval.approval_id, "admin-1",
+            decision="approved",
+            expected_request_digest=original_approval.request_digest,
+        )
+        attempt_c = resume_store.consume_approved(
+            "tenant-a", original_approval.approval_id, "admin-2",
+            expected_request_digest=original_approval.request_digest,
+        )
+        pause_job = queue.enqueue_resume("tenant-a", run_c.run_id, attempt_c.attempt_id)
+        pause_claim = queue.claim("pause-worker")
+        assert pause_claim is not None
+        assert pause_claim.job_id == pause_job.job_id
+        assert pause_claim.lease_token is not None
+        resume_store.claim_for_lease(
+            "tenant-a", attempt_c.attempt_id, pause_claim.job_id,
+            "pause-worker", pause_claim.lease_token,
+        )
+        run_store.transition("tenant-a", run_c.run_id, BrowserRunStatus.RUNNING)
+        renewed = approval_store.pause_and_request(
+            "tenant-a",
+            run_c.run_id,
+            "user-1",
+            step_index=1,
+            action="browser.read",
+            resource="example.com",
+            plan_digest=plan_c.plan_digest,
+            manifest_digest="b" * 64,
+            policy_revision="d" * 64,
+            resume_store=resume_store,
+            attempt_id=attempt_c.attempt_id,
+            job_id=pause_claim.job_id,
+            worker_id="pause-worker",
+            lease_token=pause_claim.lease_token,
+        )
+        assert renewed.status == "pending"
+        assert renewed.step_index == 1
+        assert run_store.get_run("tenant-a", run_c.run_id).status is BrowserRunStatus.AWAITING_APPROVAL
+        paused_attempt = resume_store.get("tenant-a", attempt_c.attempt_id)
+        assert paused_attempt is not None and paused_attempt.status == "paused"
+        assert paused_attempt.lease_owner is None
+        assert paused_attempt.lease_token is None
+        pause_events = run_store.list_events("tenant-a", run_c.run_id)
+        assert any(
+            event.event_type == "worker.approval_required"
+            and event.payload.get("index") == 1
+            and event.payload.get("action") == "browser.read"
+            for event in pause_events
+        )
+        assert any(
+            event.event_type == "approval.resume_attempt_finished"
+            and event.payload.get("outcome") == "paused"
+            for event in pause_events
+        )
+
+        # Simulate the worker dying after the transaction commits but before
+        # queue acknowledgement. A replacement lease must not reclaim the
+        # paused attempt and can safely acknowledge the stale delivery.
+        assert queue.fail(
+            pause_claim.job_id,
+            "pause-worker",
+            pause_claim.lease_token,
+            error="simulated_worker_crash_after_pause",
+            retryable=True,
+            retry_delay_seconds=1,
+        )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE agentproof_browser_jobs SET available_at = NOW() WHERE job_id = %s",
+                    (pause_claim.job_id,),
+                )
+        pause_retry = queue.claim("pause-worker-retry")
+        assert pause_retry is not None and pause_retry.job_id == pause_claim.job_id
+        assert resume_store.get("tenant-a", attempt_c.attempt_id).status == "paused"
+        with pytest.raises(ValueError, match="not claimable"):
+            resume_store.claim_for_lease(
+                "tenant-a", attempt_c.attempt_id, pause_retry.job_id,
+                "pause-worker-retry", pause_retry.lease_token,
+            )
+        assert queue.acknowledge(
+            pause_retry.job_id, "pause-worker-retry", pause_retry.lease_token
+        )
+
     finally:
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
