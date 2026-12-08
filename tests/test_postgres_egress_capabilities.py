@@ -67,8 +67,9 @@ def make_capability() -> GatewayCapability:
 def test_postgres_store_consumes_capability_with_atomic_insert() -> None:
     run_store = FakeRunStore()
     store = PostgresEgressCapabilityStore(run_store)
+    capability = make_capability()
     store.consume(
-        make_capability(),
+        capability,
         signing_key=b"x" * 32,
         tenant_id="tenant-a",
         run_id="run-1",
@@ -78,9 +79,7 @@ def test_postgres_store_consumes_capability_with_atomic_insert() -> None:
     assert run_store.connection_count == 1
     assert "ON CONFLICT (tenant_id, run_id, nonce) DO NOTHING" in run_store.query
     assert "RETURNING nonce" in run_store.query
-    assert run_store.params[:3] == ("tenant-a", "run-1", make_capability().nonce) or (
-        run_store.params[0:2] == ("tenant-a", "run-1")
-    )
+    assert run_store.params[:3] == ("tenant-a", "run-1", capability.nonce)
 
 
 def test_postgres_store_rejects_replayed_capability() -> None:
