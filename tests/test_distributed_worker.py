@@ -123,6 +123,36 @@ def test_distributed_worker_cancels_execution_when_lease_is_lost() -> None:
     assert queue.failed is None
 
 
+def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() -> None:
+    class UnavailableQueue(FakeQueue):
+        def heartbeat(
+            self, job_id: str, worker_id: str, lease_token: str, *,
+            lease_seconds: int = 60,
+        ) -> bool:
+            raise ConnectionError("database temporarily unavailable")
+
+    queue = UnavailableQueue()
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", lease_seconds=3,
+        heartbeat_interval_seconds=0.01,
+    )
+    cancelled = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    result = asyncio.run(worker.run_once(execute))
+    assert result.status == "lease_lost"
+    assert result.error_code == "lease_fenced"
+    assert cancelled.is_set()
+    assert not queue.acknowledged
+    assert queue.failed is None
+
+
 def test_distributed_worker_validates_heartbeat_and_lease_configuration() -> None:
     queue = FakeQueue()
     try:
