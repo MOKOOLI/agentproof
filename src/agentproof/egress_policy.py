@@ -13,9 +13,9 @@ import ipaddress
 import json
 import re
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Iterable
 
 
 class EgressPolicyError(ValueError):
@@ -87,7 +87,7 @@ class EgressTarget:
         *,
         allowed_hosts: Iterable[str],
         port: int = 443,
-    ) -> "EgressTarget":
+    ) -> EgressTarget:
         normalized = normalize_hostname(hostname)
         allowed = {normalize_hostname(item) for item in allowed_hosts}
         if normalized not in allowed:
@@ -150,7 +150,7 @@ class GatewayCapability:
         target: EgressTarget,
         ttl_seconds: int = 60,
         now: datetime | None = None,
-    ) -> "GatewayCapability":
+    ) -> GatewayCapability:
         if not isinstance(signing_key, bytes) or len(signing_key) < 32:
             raise ValueError("signing_key must contain at least 32 bytes")
         if not tenant_id or not run_id or not policy_revision:
@@ -193,16 +193,41 @@ class GatewayCapability:
         consume (tenant_id, run_id, nonce) once before opening a tunnel.
         """
         current = now or datetime.now(UTC)
-        if current.tzinfo is None:
+        if current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
+        if not isinstance(signing_key, bytes) or len(signing_key) < 32:
+            raise ValueError("signing_key must contain at least 32 bytes")
         if (
             self.tenant_id != tenant_id
             or self.run_id != run_id
             or self.policy_revision != policy_revision
         ):
             raise EgressPolicyError("capability identity or policy revision mismatch")
-        if current.astimezone(UTC) >= self.expires_at:
+        if (
+            not isinstance(self.expires_at, datetime)
+            or self.expires_at.tzinfo is None
+            or self.expires_at.utcoffset() is None
+        ):
+            raise EgressPolicyError("capability expiry must be timezone-aware")
+        if current.astimezone(UTC) >= self.expires_at.astimezone(UTC):
             raise EgressPolicyError("capability has expired")
+        if (
+            not self.tenant_id
+            or not self.run_id
+            or not self.policy_revision
+            or not self.nonce
+            or isinstance(self.port, bool)
+            or self.port != 443
+        ):
+            raise EgressPolicyError("capability fields are invalid")
+        if normalize_hostname(self.hostname) != self.hostname:
+            raise EgressPolicyError("capability hostname is not canonical")
+        try:
+            validated_addresses = validate_public_dns_answers(self.pinned_addresses)
+        except EgressPolicyError as exc:
+            raise EgressPolicyError("capability pinned addresses are invalid") from exc
+        if validated_addresses != self.pinned_addresses:
+            raise EgressPolicyError("capability pinned addresses are not canonical")
         target = EgressTarget(self.hostname, self.port, self.pinned_addresses)
         payload = self._payload(
             self.tenant_id,
