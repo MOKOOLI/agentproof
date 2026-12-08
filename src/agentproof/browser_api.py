@@ -22,6 +22,7 @@ def create_browser_router(
     registry: SQLiteAgentRegistry,
     identity_resolver: BrowserIdentityResolver,
     approval_store: Any | None = None,
+    resume_store: Any | None = None,
 ) -> Any:
     """Create an authenticated browser-run API router.
 
@@ -242,6 +243,41 @@ def create_browser_router(
             raise HTTPException(status_code=404, detail="Browser run not found")
         items = approvals.list_for_run(tenant_id, run_id)
         return {"items": [asdict(item) for item in items], "count": len(items)}
+
+    @router.post("/approvals/{approval_id}/resume", status_code=202)
+    async def resume_approved_run(
+        approval_id: str, request: Request, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        identity, tenant_id = await resolve_identity(request)
+        if not {"tenant_admin", "admin"}.intersection(identity.roles):
+            raise HTTPException(
+                status_code=403,
+                detail="Tenant administrator resume role required",
+            )
+        if resume_store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Durable browser resume scheduling is not configured",
+            )
+        if set(payload) != {"request_digest"}:
+            raise HTTPException(
+                status_code=422,
+                detail="Resume request requires only request_digest",
+            )
+        try:
+            attempt = resume_store.consume_approved(
+                tenant_id,
+                approval_id,
+                identity.user_id,
+                expected_request_digest=payload["request_digest"],
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Browser approval not found") from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return asdict(attempt)
 
     @router.post("/approvals/{approval_id}/decision")
     async def decide_approval(
