@@ -70,6 +70,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0009_browser_resume_execution_grants.sql"
         ).read_text(encoding="utf-8")
+        resume_paused_attempts_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0010_browser_resume_paused_attempts.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
@@ -86,6 +91,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(resume_cursor_migration)
                 cursor.execute(resume_execution_grants_migration)
                 cursor.execute(resume_execution_grants_migration)
+                cursor.execute(resume_paused_attempts_migration)
+                cursor.execute(resume_paused_attempts_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
