@@ -127,6 +127,13 @@ class TrustedBrowserResumeExecutor:
 
         tenant_id, run_id, attempt_id = job.tenant_id, job.run_id, job.attempt_id
         token = job.lease_token
+        existing_attempt = self.resume_store.get(tenant_id, attempt_id)
+        if existing_attempt is not None and existing_attempt.status == "paused":
+            if existing_attempt.run_id != run_id:
+                raise PermissionError("paused resume attempt does not match the queue run")
+            # A crash may occur after the atomic pause transaction but before
+            # queue acknowledgement. Do not reclaim or replay the paused attempt.
+            return
         attempt = self.resume_store.claim_for_lease(
             tenant_id, attempt_id, job.job_id, self.worker_id, token
         )
@@ -283,6 +290,11 @@ class TrustedBrowserResumeExecutor:
                             plan_digest=resume_plan.plan_digest,
                             manifest_digest=resume_plan.manifest_digest,
                             policy_revision=authorization.policy_revision,
+                            resume_store=self.resume_store,
+                            attempt_id=attempt_id,
+                            job_id=job.job_id,
+                            worker_id=self.worker_id,
+                            lease_token=token,
                         )
                         paused_for_approval = True
                         break
@@ -306,19 +318,20 @@ class TrustedBrowserResumeExecutor:
                         ),
                     )
 
-                self.resume_store.assert_active_lease(
-                    tenant_id, attempt_id, job.job_id, self.worker_id, token
+                if not paused_for_approval:
+                    self.resume_store.assert_active_lease(
+                        tenant_id, attempt_id, job.job_id, self.worker_id, token
+                    )
+                    current = self.run_store.get_run(tenant_id, run_id)
+                    if current is None or current.cancel_requested:
+                        raise RuntimeError("resume run was cancelled before finalization")
+
+            if not paused_for_approval:
+                self.resume_store.finish_attempt(
+                    tenant_id, attempt_id, job_id=job.job_id,
+                    worker_id=self.worker_id, lease_token=token,
+                    outcome="succeeded",
                 )
-                current = self.run_store.get_run(tenant_id, run_id)
-                if current is None or current.cancel_requested:
-                    raise RuntimeError("resume run was cancelled before finalization")
-
-
-            self.resume_store.finish_attempt(
-                tenant_id, attempt_id, job_id=job.job_id,
-                worker_id=self.worker_id, lease_token=token,
-                outcome="paused" if paused_for_approval else "succeeded",
-            )
         except Exception as exc:
             current = self.run_store.get_run(tenant_id, run_id)
             if current is not None and current.status in {
