@@ -135,8 +135,22 @@ class TrustedBrowserResumeExecutor:
         token = job.lease_token
         existing_attempt = self.resume_store.get(tenant_id, attempt_id)
         if existing_attempt is not None and existing_attempt.status == "paused":
-            if existing_attempt.run_id != run_id:
-                raise PermissionError("paused resume attempt does not match the queue run")
+            if (
+                existing_attempt.tenant_id != tenant_id
+                or existing_attempt.attempt_id != attempt_id
+                or existing_attempt.run_id != run_id
+                or not isinstance(existing_attempt.approval_id, str)
+                or not existing_attempt.approval_id.strip()
+            ):
+                raise PermissionError("paused resume attempt does not match the queue identity")
+            paused_run = self.run_store.get_run(tenant_id, run_id)
+            if (
+                paused_run is None
+                or paused_run.tenant_id != tenant_id
+                or paused_run.run_id != run_id
+                or paused_run.status is not BrowserRunStatus.AWAITING_APPROVAL
+            ):
+                raise PermissionError("paused resume attempt has no matching approval-waiting run")
             # A crash may occur after the atomic pause transaction but before
             # queue acknowledgement. Do not reclaim or replay the paused attempt.
             return
