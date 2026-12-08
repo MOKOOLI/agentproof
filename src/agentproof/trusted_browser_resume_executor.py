@@ -48,9 +48,10 @@ class ResumePlanStore(Protocol):
 
 class ResumeApprovalStore(Protocol):
     def get(self, tenant_id: str, approval_id: str) -> Any | None: ...
-    def request(
+    def pause_and_request(
         self, tenant_id: str, run_id: str, requested_by: str, *,
         step_index: int, action: str, resource: str,
+        plan_digest: str, manifest_digest: str, policy_revision: str,
     ) -> Any: ...
 
 
@@ -273,22 +274,16 @@ class TrustedBrowserResumeExecutor:
                             if instruction.action == "navigate"
                             else "browser.read"
                         )
-                        checkpoint = {
-                            "index": instruction.step_index,
-                            "action": action_id,
-                            "resource": instruction.resource,
-                            "plan_digest": resume_plan.plan_digest,
-                            "manifest_digest": resume_plan.manifest_digest,
-                            "policy_revision": authorization.policy_revision,
-                        }
-                        self.run_store.pause_for_approval(tenant_id, run_id, checkpoint)
-                        self.approval_store.request(
+                        self.approval_store.pause_and_request(
                             tenant_id,
                             run_id,
                             run.created_by,
                             step_index=instruction.step_index,
                             action=action_id,
                             resource=instruction.resource,
+                            plan_digest=resume_plan.plan_digest,
+                            manifest_digest=resume_plan.manifest_digest,
+                            policy_revision=authorization.policy_revision,
                         )
                         paused_for_approval = True
                         break
