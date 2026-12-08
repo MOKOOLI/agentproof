@@ -107,6 +107,29 @@ def test_target_requires_exact_allowlist_and_https_port() -> None:
         )
 
 
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        EgressTarget("WWW.EXAMPLE.COM", 443, ("8.8.8.8",)),
+        EgressTarget("www.example.com", 8443, ("8.8.8.8",)),
+        EgressTarget("www.example.com", 443, ("10.0.0.1",)),
+        EgressTarget("www.example.com", 443, ["8.8.8.8"]),
+    ],
+)
+def test_capability_issue_rejects_directly_constructed_invalid_target(
+    target: EgressTarget,
+) -> None:
+    with pytest.raises(EgressPolicyError):
+        GatewayCapability.issue(
+            signing_key=b"x" * 32,
+            tenant_id="tenant-a",
+            run_id="run-1",
+            policy_revision="policy-7",
+            target=target,
+        )
+
+
 def test_capability_is_bound_to_tenant_run_policy_and_expiry() -> None:
     now = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
     target = EgressTarget.from_resolution(
