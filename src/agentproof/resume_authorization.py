@@ -182,9 +182,21 @@ def authorize_resume_instruction(
 
     if approval_binding is not None:
         raise PermissionError("approval evidence cannot be reused for bootstrap or continuation")
+    if (
+        decision.status is DecisionStatus.REQUIRE_APPROVAL
+        and instruction.purpose == "continuation"
+    ):
+        # The executor must durably pause the run and create a fresh,
+        # checkpoint-bound human approval request. No browser action may run.
+        return ResumeInstructionAuthorization(
+            instruction=instruction,
+            decision=decision,
+            policy_revision=current_policy_revision,
+        )
     if decision.status is not DecisionStatus.ALLOW:
         raise PermissionError(
-            "bootstrap and continuation instructions require a fresh ordinary ALLOW decision: "
+            "bootstrap and continuation instructions require a fresh ALLOW "
+            "or an explicit human-approval pause: "
             f"{decision.reason}"
         )
     return ResumeInstructionAuthorization(
