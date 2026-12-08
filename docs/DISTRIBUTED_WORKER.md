@@ -1,13 +1,13 @@
 # Lease-fenced distributed worker
 
-**Status:** async queue-consumer primitive; not yet a production browser executor.
+**Status:** async lease-fenced queue consumer plus trusted normal/resume executor primitives and fail-closed router. Production composition and hardened sandbox deployment are still outstanding.
 
 ## What it does
 
 `LeasedBrowserWorker` claims one PostgreSQL browser job, starts a lease-heartbeat task, invokes an injected async executor, and acknowledges only after the executor completes while the lease remains valid.
 
 ```python
-from agentproof import LeasedBrowserWorker, PostgresBrowserJobQueue
+from agentproof import (\n    BrowserExecutorRouter,\n    IsolatedPlaywrightRuntimeFactory,\n    LeasedBrowserWorker,\n    PostgresBrowserJobQueue,\n    TrustedBrowserExecutor,\n    TrustedBrowserResumeExecutor,\n)
 
 queue = PostgresBrowserJobQueue(DATABASE_URL)
 worker = LeasedBrowserWorker(
@@ -16,14 +16,21 @@ worker = LeasedBrowserWorker(
     lease_seconds=90,
 )
 
-async def execute_authorized_run(job):
-    # Resolve the run by (job.tenant_id, job.run_id) through the trusted
-    # PostgreSQL control plane. Never accept a plan from queue payload.
-    # Check status/cancellation, pinned installation consent and current policy.
-    # Create an isolated browser context and re-authorize every action.
-    ...
+# Build these dependencies from server-side configuration and secret-managed
+# PostgreSQL credentials. The policy builder must bind tenant policy to the
+# exact pinned manifest; never accept policy, plans, or credentials from a job.
+run_executor = TrustedBrowserExecutor(
+    run_store, registry, plan_store, isolated_runtime_factory,
+)
+resume_executor = TrustedBrowserResumeExecutor(
+    run_store, registry, plan_store, approval_store, resume_store,
+    isolated_runtime_factory, worker_id="browser-worker-eu-1",
+)
+executor = BrowserExecutorRouter(
+    run_executor, resume_executor, worker_id="browser-worker-eu-1",
+)
 
-outcome = await worker.run_once(execute_authorized_run)
+outcome = await worker.run_once(executor)
 
 # For a supervised long-running process, stop_event is set by the
 # application's signal/shutdown handler. An active job is allowed to finish.
@@ -46,17 +53,23 @@ processed_attempts = await worker.run_forever(
 - This is at-least-once job delivery, not exactly-once browser execution. A process can crash after a remote side effect and before acknowledgement. Such runs require reconciliation, not blind replay.
 - Cancellation of the executor coroutine is cooperative. A production Playwright adapter must close its browser context/process on cancellation and enforce a hard process-level deadline.
 
-## Trusted execution composition boundary
+## Trusted execution and job routing
 
-`TrustedBrowserExecutor` is the next integration layer. It treats queue rows as references, reloads the tenant-scoped run, resolves the exact immutable Marketplace version, verifies the canonical manifest digest and exact tenant installation consent, and loads a server-controlled tenant-scoped browser plan before creating a runtime context.
+`TrustedBrowserExecutor` handles only normal `run` jobs. It reloads the tenant-scoped run, resolves the exact immutable Marketplace version, verifies the canonical manifest digest and exact tenant installation consent, loads the server-controlled plan, and creates a per-run runtime context.
 
-The injected runtime-context factory is responsible for a fresh isolated browser context per invocation and for constructing policy from the pinned manifest permissions. The executor verifies that the returned runtime is bound to the same tenant and run. It never imports or executes Marketplace package code. The current Registry is SQLite-only, so this composition is a prototype boundary until the Marketplace registry is moved to PostgreSQL and the hosted composition layer supplies production adapters.
+`TrustedBrowserResumeExecutor` handles only attempt-bound `resume` jobs. It validates the durable approval, checkpoint, one-time grant, active lease, immutable plan, and current manifest-bound policy before each instruction. A resumed execution uses a fresh browser context; it does not reuse cookies or browser state from a previous worker process.
+
+`BrowserExecutorRouter` dispatches normal and resume jobs to their distinct executors and rejects unknown job kinds, malformed attempt IDs, and jobs not leased to the configured worker. This prevents a resume job from falling through to the normal executor and restarting a plan from step zero.
+
+`IsolatedPlaywrightRuntimeFactory` launches a fresh Chromium process and non-persistent context per run. It is defense in depth, not a hostile-web sandbox: a hosted service still needs a hardened container/VM, OS-level network egress controls, CPU/memory/PID limits, process deadlines, and supervised cleanup. The runtime builder must construct `ManifestBoundAgentProof(tenant_policy, pinned_manifest)`; the executor verifies the exact tenant/run/manifest binding. Marketplace package code remains inert and is not executed.
+
+The code primitives now exist, including PostgreSQL Marketplace registry and durable run/approval stores. What remains is a production composition root that constructs the stores, identity resolver, tenant policy builder, isolated runtime factory, executor router, outbox dispatcher, queue reaper, and worker lifecycle from deployment configuration.
 
 ## Not included yet
 
-This class does not load a browser plan, create browser contexts, check Marketplace installation consent, resolve approvals, update PostgreSQL run lifecycle state, stream events, or enforce tenant concurrency. Those responsibilities belong in the next trusted executor adapter and hosted composition layer.
+Hosted identity/tenant administration, production Marketplace UI, hardened browser sandbox deployment, remote event streaming, per-tenant concurrency/fairness controls, and a production-ready composition/deployment package remain outstanding.
 
-Do not expose a worker endpoint publicly or deploy this primitive as a complete browser service.
+Do not expose a worker endpoint publicly or deploy this platform as a complete browser service until those controls are implemented and tested.
 
 
 ## Mandatory manifest permission ceiling
