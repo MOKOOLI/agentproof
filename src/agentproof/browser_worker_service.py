@@ -1,0 +1,123 @@
+"""Application-level composition for dispatching and consuming browser jobs.
+
+This service joins the transactional outbox dispatcher to the lease-fenced
+worker. It deliberately accepts trusted server-side tenant enumeration and
+already-constructed trusted executors; it does not create identity, policy,
+database, or sandbox configuration from request data.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Protocol
+
+from agentproof.browser_queue import BrowserJob
+from agentproof.distributed_worker import Executor, LeasedBrowserWorker, WorkerOutcome
+
+
+class OutboxDispatcher(Protocol):
+    """Tenant-scoped dispatcher contract."""
+
+    def dispatch_pending(
+        self, tenant_id: str, *, limit: int = 50, max_attempts: int = 3
+    ) -> int: ...
+
+
+TenantProvider = Callable[[], Iterable[str]]
+
+
+class BrowserWorkerService:
+    """Dispatch trusted outbox rows and consume jobs with one configured worker.
+
+    `tenant_ids` must enumerate tenants from trusted server configuration or
+    an authenticated control-plane source. It must never be populated from
+    browser jobs, user input, or public API request bodies.
+    """
+
+    def __init__(
+        self,
+        worker: LeasedBrowserWorker,
+        executor: Executor,
+        dispatcher: OutboxDispatcher,
+        *,
+        tenant_ids: TenantProvider,
+        dispatch_limit: int = 50,
+        max_attempts: int = 3,
+        idle_sleep_seconds: float = 1.0,
+    ) -> None:
+        if not isinstance(worker, LeasedBrowserWorker):
+            raise ValueError("worker must be a LeasedBrowserWorker")
+        if not callable(executor):
+            raise ValueError("executor must be callable")
+        if not callable(getattr(dispatcher, "dispatch_pending", None)):
+            raise ValueError("dispatcher must provide dispatch_pending")
+        if not callable(tenant_ids):
+            raise ValueError("tenant_ids must be a trusted callable")
+        for name, value, maximum in (
+            ("dispatch_limit", dispatch_limit, 500),
+            ("max_attempts", max_attempts, 100),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise ValueError(f"{name} must be between 1 and {maximum}")
+        if (
+            isinstance(idle_sleep_seconds, bool)
+            or not isinstance(idle_sleep_seconds, (int, float))
+            or not 0 < idle_sleep_seconds <= 60
+        ):
+            raise ValueError("idle_sleep_seconds must be greater than 0 and at most 60")
+        self.worker = worker
+        self.executor = executor
+        self.dispatcher = dispatcher
+        self.tenant_ids = tenant_ids
+        self.dispatch_limit = dispatch_limit
+        self.max_attempts = max_attempts
+        self.idle_sleep_seconds = float(idle_sleep_seconds)
+
+    def _trusted_tenants(self) -> tuple[str, ...]:
+        values = self.tenant_ids()
+        if isinstance(values, (str, bytes)):
+            raise ValueError("tenant provider must return an iterable of tenant IDs")
+        tenants = tuple(values)
+        if any(not isinstance(item, str) or not item.strip() for item in tenants):
+            raise ValueError("tenant provider returned an invalid tenant ID")
+        if len(set(tenants)) != len(tenants):
+            raise ValueError("tenant provider returned duplicate tenant IDs")
+        return tenants
+
+    async def dispatch_once(self) -> int:
+        """Dispatch pending outbox rows for the configured trusted tenants."""
+        total = 0
+        for tenant_id in self._trusted_tenants():
+            dispatched = await asyncio.to_thread(
+                self.dispatcher.dispatch_pending,
+                tenant_id,
+                limit=self.dispatch_limit,
+                max_attempts=self.max_attempts,
+            )
+            if isinstance(dispatched, bool) or not isinstance(dispatched, int) or dispatched < 0:
+                raise RuntimeError("outbox dispatcher returned an invalid dispatch count")
+            total += dispatched
+        return total
+
+    async def run_once(self) -> WorkerOutcome:
+        """Dispatch outbox rows, then consume at most one leased queue job."""
+        await self.dispatch_once()
+        return await self.worker.run_once(self.executor)
+
+    async def run_forever(self, *, stop_event: asyncio.Event) -> int:
+        """Run dispatch/consume cycles until graceful shutdown is requested."""
+        if not isinstance(stop_event, asyncio.Event):
+            raise ValueError("stop_event must be an asyncio.Event")
+        processed = 0
+        while not stop_event.is_set():
+            outcome = await self.run_once()
+            if outcome.job is not None:
+                processed += 1
+                continue
+            try:
+                await asyncio.wait_for(
+                    stop_event.wait(), timeout=self.idle_sleep_seconds
+                )
+            except TimeoutError:
+                continue
+        return processed
