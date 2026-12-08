@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -169,12 +170,7 @@ def test_capability_detects_tampering_and_requires_strong_key() -> None:
         target=target,
         now=now,
     )
-    tampered = GatewayCapability(
-        **{
-            **capability.__dict__,
-            "hostname": "evil.example",
-        }
-    )
+    tampered = replace(capability, hostname="evil.example")
     with pytest.raises(EgressPolicyError, match="signature"):
         tampered.verify(
             signing_key=b"x" * 32,
