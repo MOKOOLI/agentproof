@@ -151,3 +151,10 @@ plans.save_plan(
 
 
 Resume attempt finalization: `PostgresBrowserApprovalResumeStore.finish_attempt` performs a lease-fenced, tenant-scoped transaction across the resume job, attempt and run rows. It atomically writes terminal success/failure/cancellation or a non-terminal `paused` attempt state, then clears the attempt lease binding. A paused run remains `awaiting_approval`; its fresh checkpoint and pending approval are created atomically by `PostgresBrowserApprovalStore.pause_and_request`. The queue job must still be acknowledged separately with its original lease token.
+
+
+## One-time browser egress capability consumption
+
+Apply `migrations/0009_egress_capability_nonces.sql` after `0001_browser_control_plane.sql`. The migration creates a tenant-scoped, append-only nonce ledger. `PostgresEgressCapabilityStore.consume` verifies the HMAC capability and inserts its (tenant, run, nonce) tuple using a single `INSERT ... ON CONFLICT DO NOTHING RETURNING` statement. The primary key makes concurrent replay attempts race safely: at most one transaction can consume a given nonce.
+
+The caller must wait for the transaction to commit before opening an outbound connection. A failed or rolled-back consume must never be treated as authorization. The ledger is only the durable replay-prevention primitive; it is not a proxy, DNS resolver, TLS connector, or host firewall. The future gateway must independently resolve the complete DNS answer set, reject special-use addresses, pin the verified address for the socket, preserve TLS hostname verification and SNI, and enforce network-level egress restrictions. Expired nonce rows require a separately controlled retention/maintenance policy; the immutable table deliberately does not permit application updates or deletes.
