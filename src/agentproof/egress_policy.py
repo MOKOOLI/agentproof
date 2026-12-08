@@ -60,7 +60,10 @@ def validate_public_dns_answers(addresses: Iterable[str]) -> tuple[str, ...]:
             address = ipaddress.ip_address(value)
         except (TypeError, ValueError) as exc:
             raise EgressPolicyError("resolver returned an invalid IP address") from exc
-        if not address.is_global:
+        # Python ipaddress currently reports multicast ranges as is_global.
+        # They are never valid unicast egress destinations, so reject them
+        # explicitly rather than relying on is_global alone.
+        if not address.is_global or address.is_multicast:
             raise EgressPolicyError("DNS answer includes a non-public or special-use IP")
         parsed.add(address)
     if not parsed:
