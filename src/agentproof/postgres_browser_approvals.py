@@ -214,6 +214,129 @@ class PostgresBrowserApprovalStore:
             raise RuntimeError("created approval could not be retrieved")
         return result
 
+    def pause_and_request(
+        self,
+        tenant_id: str,
+        run_id: str,
+        requested_by: str,
+        *,
+        step_index: int,
+        action: str,
+        resource: str,
+        plan_digest: str,
+        manifest_digest: str,
+        policy_revision: str,
+    ) -> BrowserApproval:
+        """Atomically checkpoint a running resume and create its fresh approval.
+
+        The run pause, immutable checkpoint event, and pending approval record
+        commit together so a worker crash cannot leave an approval pause with
+        no corresponding human-review request.
+        """
+        for name, value in (
+            ("tenant_id", tenant_id), ("run_id", run_id),
+            ("requested_by", requested_by), ("action", action),
+            ("resource", resource), ("plan_digest", plan_digest),
+            ("manifest_digest", manifest_digest), ("policy_revision", policy_revision),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
+            raise ValueError("step_index must be a non-negative integer")
+        for name, value in (
+            ("plan_digest", plan_digest), ("manifest_digest", manifest_digest),
+            ("policy_revision", policy_revision),
+        ):
+            if not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+
+        with self.run_store._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT created_by, status, cancel_requested "
+                    f"FROM {self.run_store.runs_table} "
+                    "WHERE tenant_id = %s AND run_id = %s FOR UPDATE",
+                    (tenant_id, run_id),
+                )
+                run = cursor.fetchone()
+                if run is None:
+                    raise KeyError("browser run not found")
+                if run[0] != requested_by:
+                    raise PermissionError("only the run creator may request browser approval")
+                if BrowserRunStatus(run[1]) is not BrowserRunStatus.RUNNING or bool(run[2]):
+                    raise ValueError("only an active running browser run can pause for approval")
+
+                digest = self._digest(
+                    tenant_id, run_id, requested_by, step_index, action, resource,
+                    plan_digest, manifest_digest, policy_revision,
+                )
+                now = datetime.now(UTC)
+                checkpoint = {
+                    "index": step_index,
+                    "action": action,
+                    "resource": resource,
+                    "plan_digest": plan_digest,
+                    "manifest_digest": manifest_digest,
+                    "policy_revision": policy_revision,
+                }
+                cursor.execute(
+                    f"UPDATE {self.run_store.runs_table} "
+                    "SET status = %s, updated_at = %s "
+                    "WHERE tenant_id = %s AND run_id = %s AND status = %s",
+                    (
+                        BrowserRunStatus.AWAITING_APPROVAL.value, now,
+                        tenant_id, run_id, BrowserRunStatus.RUNNING.value,
+                    ),
+                )
+                if int(cursor.rowcount) != 1:
+                    raise RuntimeError("browser run changed while pausing for approval")
+                self.run_store._append_event(
+                    cursor, tenant_id, run_id, "run.status_changed",
+                    {"from": BrowserRunStatus.RUNNING.value,
+                     "to": BrowserRunStatus.AWAITING_APPROVAL.value, "error": None},
+                )
+                self.run_store._append_event(
+                    cursor, tenant_id, run_id, "worker.approval_required", checkpoint
+                )
+                cursor.execute(
+                    self._select_sql(self.table_name)
+                    + " WHERE tenant_id = %s AND run_id = %s AND request_digest = %s "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    (tenant_id, run_id, digest),
+                )
+                existing = cursor.fetchone()
+                if existing is not None:
+                    approval_id = cast(str, existing[0])
+                else:
+                    approval_id = uuid.uuid4().hex
+                    cursor.execute(
+                        f"""
+                        INSERT INTO {self.table_name} (
+                            tenant_id, approval_id, run_id, requested_by, step_index,
+                            action, resource, request_digest, status, created_at,
+                            plan_digest, manifest_digest, policy_revision
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s)
+                        """,
+                        (
+                            tenant_id, approval_id, run_id, requested_by, step_index,
+                            action, resource, digest, now, plan_digest,
+                            manifest_digest, policy_revision,
+                        ),
+                    )
+                    self.run_store._append_event(
+                        cursor, tenant_id, run_id, "approval.requested",
+                        {
+                            "approval_id": approval_id,
+                            "step_index": step_index,
+                            "action": action,
+                            "request_digest": digest,
+                        },
+                    )
+        result = self.get(tenant_id, approval_id)
+        if result is None:
+            raise RuntimeError("created approval could not be retrieved")
+        return result
+
     def get(self, tenant_id: str, approval_id: str) -> BrowserApproval | None:
         with self.run_store._tenant_connection(tenant_id) as connection:
             with connection.cursor() as cursor:
