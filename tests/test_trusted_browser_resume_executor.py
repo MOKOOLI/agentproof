@@ -136,9 +136,10 @@ class _State:
 
 
 class _Approvals:
-    def __init__(self, approval, runs):
+    def __init__(self, approval, runs, resume_state=None):
         self.approval = approval
         self.runs = runs
+        self.resume_state = resume_state
         self.requests = []
 
     def get(self, tenant_id, approval_id):
@@ -157,6 +158,10 @@ class _Approvals:
         self.runs.run = replace(
             self.runs.run, status=BrowserRunStatus.AWAITING_APPROVAL
         )
+        if kwargs.get("resume_store") is not None and self.resume_state is not None:
+            # Mirror the atomic database transition: pause the attempt and
+            # clear its active lease in the same approval checkpoint operation.
+            self.resume_state.attempt.status = "paused"
         return SimpleNamespace(approval_id="renewed-approval")
 
 
@@ -241,7 +246,7 @@ def _build(*, consent=True, fail=False, renewal=False):
             return plan
 
     state = _State(attempt, cursor, runs)
-    approvals = _Approvals(approval, runs)
+    approvals = _Approvals(approval, runs, state)
     executor = TrustedBrowserResumeExecutor(
         runs, _Registry(consent=consent), Plans(), approvals,
         state, factory, worker_id="worker-a",
@@ -309,7 +314,8 @@ def test_later_continuation_requiring_approval_pauses_and_creates_new_request():
         "manifest_digest": checkpoint["manifest_digest"],
         "policy_revision": checkpoint["policy_revision"],
     }
-    assert state.finished[-1]["outcome"] == "paused"
+    assert state.attempt.status == "paused"
+    assert state.finished == []  # pause + attempt release committed atomically
     # The previously approved navigate checkpoint must execute exactly once;
     # only the newly gated read continuation is paused for renewed approval.
     assert len(runtime.executed) == 1
