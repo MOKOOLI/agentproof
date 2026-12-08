@@ -310,4 +310,8 @@ def test_later_continuation_requiring_approval_pauses_and_creates_new_request():
         "policy_revision": checkpoint["policy_revision"],
     }
     assert state.finished[-1]["outcome"] == "paused"
-    assert runtime.executed == []
+    # The previously approved navigate checkpoint must execute exactly once;
+    # only the newly gated read continuation is paused for renewed approval.
+    assert len(runtime.executed) == 1
+    assert runtime.executed[0][0].instruction.purpose == "approved_action"
+    assert runtime.executed[0][0].instruction.step_index == 0
