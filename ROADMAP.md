@@ -81,6 +81,8 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Resume executor reauthorizes each supported read-only browser instruction against current manifest-bound tenant policy; the exact approved checkpoint consumes a one-time grant bound to the exact worker + lease token
 - [x] Later continuation REQUIRE_APPROVAL atomically pauses the run, records a new checkpoint, and creates a fresh human approval request; resume attempt is finalized as paused (migration 0010); bootstrap still requires ordinary ALLOW
 - [x] PostgreSQL Marketplace registry with immutable versions, artifact digest verification, tenant-consent RLS, and migration
+- [x] Non-root Chromium worker image base and explicit disposable-sandbox deployment/security contract (not yet wired to per-job execution; no claim of OS/network isolation)
+- [ ] Per-job container/VM launcher, enforced default-deny egress proxy/firewall, hard timeout/kill supervision, and deployment-level adversarial sandbox tests
 - [ ] Hosted API composition, deployment-managed least-privilege migrations/RLS roles, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
