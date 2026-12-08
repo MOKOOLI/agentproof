@@ -1,8 +1,7 @@
 # PostgreSQL browser control-plane schema
 
 The first PostgreSQL control-plane migration is available at
-`migrations/0001_browser_control_plane.sql`. Approval checkpoint binding is added by
-`migrations/0004_browser_approval_binding.sql`; one-time resume attempts and their dedicated outbox are added by `migrations/0005_browser_resume_attempts.sql`. Attempt-aware queue jobs are added by `migrations/0006_attempt_aware_browser_jobs.sql`. Apply the migrations in order after the initial control-plane migration and before using the updated PostgreSQL adapters.
+`migrations/0001_browser_control_plane.sql`. Marketplace registry and browser plans use migrations `0002` and `0003`; approval checkpoint binding is added by `0004`; one-time resume attempts/outbox by `0005`; attempt-aware queue jobs by `0006`; lease binding by `0007`; immutable resume cursors by `0008`; execution grants by `0009`; and paused resume attempts for renewed human approval by `0010`. Apply all required migrations in numeric order before using the corresponding PostgreSQL adapters.
 
 It creates tenant-scoped tables for:
 - browser run lifecycle and bounded action budgets;
@@ -92,7 +91,7 @@ validates its durable checkpoint and request digest, transitions the run to
 resume-outbox row. The `PostgresBrowserOutboxDispatcher` now publishes this
 resume outbox to attempt-aware queue jobs in the same transaction that marks
 each row delivered. It carries only tenant/run/attempt references and never
-executes browser work. No resume API endpoint or trusted resume worker is enabled. Approval requests now load the
+executes browser work. The dedicated `TrustedBrowserResumeExecutor` is implemented as a library composition, but it is not yet wired into a hosted worker service or authenticated resume API. Approval requests now load the
 latest worker checkpoint inside the tenant transaction and bind the exact plan,
 manifest, and policy-revision digests; caller-supplied action/resource values
 must match that checkpoint.
@@ -100,7 +99,6 @@ must match that checkpoint.
 ## Remaining integration
 
 - PostgreSQL Marketplace registry and complete hosted application composition.
-- Deployment-managed migrations and database-role/RLS provisioning.
 - Deployment-managed migrations and database-role/RLS provisioning.
 - A supervised dispatcher loop and isolated browser workers.
 - End-to-end recovery, cancellation, and approval-resume tests.
@@ -152,4 +150,4 @@ plans.save_plan(
 \`\`\`
 
 
-Resume attempt finalization: `PostgresBrowserApprovalResumeStore.finish_attempt` performs a lease-fenced, tenant-scoped transaction across the resume job, attempt and run rows. It atomically writes terminal run/attempt state and audit events, then clears the attempt lease binding. The queue job must still be acknowledged separately with its original lease token.
+Resume attempt finalization: `PostgresBrowserApprovalResumeStore.finish_attempt` performs a lease-fenced, tenant-scoped transaction across the resume job, attempt and run rows. It atomically writes terminal success/failure/cancellation or a non-terminal `paused` attempt state, then clears the attempt lease binding. A paused run remains `awaiting_approval`; its fresh checkpoint and pending approval are created atomically by `PostgresBrowserApprovalStore.pause_and_request`. The queue job must still be acknowledged separately with its original lease token.
