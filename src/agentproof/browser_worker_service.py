@@ -11,7 +11,6 @@ import asyncio
 from collections.abc import Callable, Iterable
 from typing import Protocol
 
-from agentproof.browser_queue import BrowserJob
 from agentproof.distributed_worker import (
     Executor,
     LeasedBrowserWorker,
