@@ -16,6 +16,8 @@ from agentproof.browser_worker import BrowserStep
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.browser_runs import BrowserRunStatus
+from agentproof.egress_policy import EgressPolicyError, EgressTarget, GatewayCapability
+from agentproof.postgres_egress_capabilities import PostgresEgressCapabilityStore
 from agentproof.approval_gate import (
     ApprovalBinding,
     CurrentBrowserAction,
@@ -75,6 +77,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0010_browser_resume_paused_attempts.sql"
         ).read_text(encoding="utf-8")
+        egress_capability_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0011_egress_capability_nonces.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
@@ -93,6 +100,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(resume_execution_grants_migration)
                 cursor.execute(resume_paused_attempts_migration)
                 cursor.execute(resume_paused_attempts_migration)
+                cursor.execute(egress_capability_migration)
+                cursor.execute(egress_capability_migration)
                 cursor.execute(
                     """
                     CREATE TABLE agentproof_browser_jobs (
@@ -128,6 +137,36 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         run_b = run_store.create_run("tenant-b", "user-2", "research", "1.0.0")
         assert run_a.status is BrowserRunStatus.QUEUED
         assert run_b.status is BrowserRunStatus.QUEUED
+
+        # Egress capabilities are consumed once in the durable tenant ledger.
+        egress_target = EgressTarget.from_resolution(
+            "www.example.com",
+            ["8.8.8.8"],
+            allowed_hosts=["www.example.com"],
+        )
+        egress_capability = GatewayCapability.issue(
+            signing_key=b"e" * 32,
+            tenant_id="tenant-a",
+            run_id=run_a.run_id,
+            policy_revision="policy-1",
+            target=egress_target,
+        )
+        egress_store = PostgresEgressCapabilityStore(run_store)
+        egress_store.consume(
+            egress_capability,
+            signing_key=b"e" * 32,
+            tenant_id="tenant-a",
+            run_id=run_a.run_id,
+            policy_revision="policy-1",
+        )
+        with pytest.raises(EgressPolicyError, match="already been consumed"):
+            egress_store.consume(
+                egress_capability,
+                signing_key=b"e" * 32,
+                tenant_id="tenant-a",
+                run_id=run_a.run_id,
+                policy_revision="policy-1",
+            )
         assert run_store.get_run("tenant-b", run_a.run_id) is None
         assert len(run_store.list_runs("tenant-a", created_by="user-1")) == 1
 
