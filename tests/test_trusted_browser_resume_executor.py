@@ -55,8 +55,14 @@ class _Runs:
     def __init__(self) -> None:
         self.run = _run()
         self.transitions = []
+        self.checkpoints = []
 
     def get_run(self, tenant_id, run_id):
+        return self.run
+
+    def pause_for_approval(self, tenant_id, run_id, payload):
+        self.checkpoints.append(payload)
+        self.run = replace(self.run, status=BrowserRunStatus.AWAITING_APPROVAL)
         return self.run
 
     def transition(self, tenant_id, run_id, target, *, error=None):
@@ -123,6 +129,7 @@ class _State:
             "succeeded": BrowserRunStatus.SUCCEEDED,
             "failed": BrowserRunStatus.FAILED,
             "cancelled": BrowserRunStatus.CANCELLED,
+            "paused": BrowserRunStatus.AWAITING_APPROVAL,
         }[kwargs["outcome"]]
         self.run_store.run = replace(self.run_store.run, status=target)
         return self.run_store.run
@@ -131,9 +138,14 @@ class _State:
 class _Approvals:
     def __init__(self, approval):
         self.approval = approval
+        self.requests = []
 
     def get(self, tenant_id, approval_id):
         return self.approval
+
+    def request(self, tenant_id, run_id, requested_by, **kwargs):
+        self.requests.append((tenant_id, run_id, requested_by, kwargs))
+        return SimpleNamespace(approval_id="renewed-approval")
 
 
 class _Runtime:
@@ -155,15 +167,24 @@ class _Runtime:
             raise RuntimeError("simulated browser failure")
 
 
-def _build(*, consent=True, fail=False):
+def _build(*, consent=True, fail=False, renewal=False):
     runs = _Runs()
     manifest = _manifest()
-    steps = (BrowserStep("navigate", "https://example.com"),)
+    steps = (
+        (BrowserStep("navigate", "https://example.com"), BrowserStep("read_page"))
+        if renewal else (BrowserStep("navigate", "https://example.com"),)
+    )
     plan_digest = canonical_plan_digest(steps)
-    policy = Policy(rules=(PolicyRule(
+    rules = [PolicyRule(
         id="approval", effect=RuleEffect.REQUIRE_APPROVAL,
         action="browser.navigate", resource="example.com",
-    ),))
+    )]
+    if renewal:
+        rules.append(PolicyRule(
+            id="renewal", effect=RuleEffect.REQUIRE_APPROVAL,
+            action="browser.read", resource="example.com",
+        ))
+    policy = Policy(rules=tuple(rules))
     revision = policy_revision_digest(policy)
     attempt = SimpleNamespace(
         tenant_id="tenant-a", attempt_id="attempt-1", approval_id="approval-1",
@@ -208,22 +229,23 @@ def _build(*, consent=True, fail=False):
             return plan
 
     state = _State(attempt, cursor, runs)
+    approvals = _Approvals(approval)
     executor = TrustedBrowserResumeExecutor(
-        runs, _Registry(consent=consent), Plans(), _Approvals(approval),
+        runs, _Registry(consent=consent), Plans(), approvals,
         state, factory, worker_id="worker-a",
     )
-    return executor, state, runtime, runs
+    return executor, state, runtime, runs, approvals
 
 
 def test_resume_executor_rejects_normal_job_before_claiming_attempt():
-    executor, state, _, _ = _build()
+    executor, state, _, _, _ = _build()
     with pytest.raises(ValueError, match="attempt-bound resume"):
         asyncio.run(executor(_job("run")))
     assert not state.claimed
 
 
 def test_resume_executor_runs_approved_instruction_with_one_time_grant():
-    executor, state, runtime, runs = _build()
+    executor, state, runtime, runs, _ = _build()
     asyncio.run(executor(_job()))
     assert state.claimed
     assert runtime.started
@@ -235,7 +257,7 @@ def test_resume_executor_runs_approved_instruction_with_one_time_grant():
 
 
 def test_resume_executor_finalizes_preflight_failure_while_run_is_queued():
-    executor, state, runtime, runs = _build(consent=False)
+    executor, state, runtime, runs, _ = _build(consent=False)
     with pytest.raises(PermissionError, match="has not consented"):
         asyncio.run(executor(_job()))
     assert not runtime.started
@@ -244,9 +266,33 @@ def test_resume_executor_finalizes_preflight_failure_while_run_is_queued():
 
 
 def test_resume_executor_fails_run_when_browser_action_fails_after_grant():
-    executor, state, runtime, runs = _build(fail=True)
+    executor, state, runtime, runs, _ = _build(fail=True)
     with pytest.raises(RuntimeError, match="simulated browser failure"):
         asyncio.run(executor(_job()))
     assert len(state.grants) == 1
     assert state.finished[0]["outcome"] == "failed"
     assert runs.run.status is BrowserRunStatus.FAILED
+
+
+
+def test_later_continuation_requiring_approval_pauses_and_creates_new_request():
+    executor, state, runtime, runs, approvals = _build(renewal=True)
+
+    asyncio.run(executor(_job()))
+
+    assert runs.run.status is BrowserRunStatus.AWAITING_APPROVAL
+    assert len(runs.checkpoints) == 1
+    checkpoint = runs.checkpoints[0]
+    assert checkpoint["index"] == 1
+    assert checkpoint["action"] == "browser.read"
+    assert checkpoint["resource"] == "example.com"
+    assert len(approvals.requests) == 1
+    tenant_id, run_id, requested_by, request = approvals.requests[0]
+    assert (tenant_id, run_id, requested_by) == ("tenant-a", "run-1", "user-a")
+    assert request == {
+        "step_index": 1,
+        "action": "browser.read",
+        "resource": "example.com",
+    }
+    assert state.finished[-1]["outcome"] == "paused"
+    assert runtime.executed == []
