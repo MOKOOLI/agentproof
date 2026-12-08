@@ -87,7 +87,7 @@ def test_service_rejects_invalid_dispatch_count():
             return -1
 
     worker = LeasedBrowserWorker(_Queue(), worker_id="worker-a")
-    router = BrowserExecutorRouter(_noop, _noop, worker_id="worker-a")
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
     service = BrowserWorkerService(
         worker, router, BadDispatcher(), tenant_ids=lambda: ("tenant-a",)
     )
