@@ -266,12 +266,12 @@ class PostgresBrowserApprovalStore:
         if resume_store is not None:
             if getattr(resume_store, "run_store", None) is not self.run_store:
                 raise ValueError("resume_store must share the approval store PostgreSQL run_store")
-            for name, value in (
+            for lease_field, lease_value in (
                 ("attempt_id", attempt_id), ("job_id", job_id),
                 ("worker_id", worker_id), ("lease_token", lease_token),
             ):
-                if not isinstance(value, str) or not value.strip():
-                    raise ValueError(f"{name} must be a non-empty string")
+                if not isinstance(lease_value, str) or not lease_value.strip():
+                    raise ValueError(f"{lease_field} must be a non-empty string")
 
         with self.run_store._tenant_connection(tenant_id) as connection:
             with connection.cursor() as cursor:
