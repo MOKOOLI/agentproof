@@ -1,6 +1,6 @@
 # Lease-fenced distributed worker
 
-**Status:** async lease-fenced queue consumer plus trusted normal/resume executor primitives and fail-closed router. Production composition and hardened sandbox deployment are still outstanding.
+**Status:** async lease-fenced queue consumer, trusted normal/resume executors, fail-closed router, and an injectable outbox-to-worker service are implemented. Deployment-specific store construction, identity/policy wiring, queue reaping, and hardened sandbox deployment remain outstanding.
 
 ## What it does
 
@@ -77,3 +77,37 @@ Do not expose a worker endpoint publicly or deploy this platform as a complete b
 A production runtime factory must construct \`ManifestBoundAgentProof(tenant_policy, pinned_manifest)\` and pass it as the \`PolicyGatedBrowserRuntime.engine\`. The trusted executor rejects a runtime that does not use this wrapper or whose manifest slug, version, or digest differs from the immutable registry version.
 
 This creates an intersection, not a union: the manifest must grant the exact action and hostname, and the tenant policy must independently allow the action. Tenant policy can deny or require approval; it cannot expand the publisher-declared permission ceiling.
+
+
+## Outbox-to-worker service
+
+`BrowserWorkerService` now provides the application loop that dispatches transactional outbox rows for a server-supplied tenant set before asking the lease-fenced worker to claim one job. It accepts already-constructed dependencies rather than silently guessing production credentials or policy configuration.
+
+```python
+from agentproof import (
+    BrowserExecutorRouter,
+    BrowserWorkerService,
+    LeasedBrowserWorker,
+    PostgresBrowserJobQueue,
+    PostgresBrowserOutboxDispatcher,
+)
+
+queue = PostgresBrowserJobQueue(DATABASE_URL)
+dispatcher = PostgresBrowserOutboxDispatcher(DATABASE_URL)
+worker = LeasedBrowserWorker(queue, worker_id="browser-worker-eu-1")
+router = BrowserExecutorRouter(
+    run_executor, resume_executor, worker_id="browser-worker-eu-1"
+)
+service = BrowserWorkerService(
+    worker,
+    router,
+    dispatcher,
+    # Resolve from trusted control-plane configuration, never request input.
+    tenant_ids=load_enabled_tenant_ids,
+)
+
+stop_event = asyncio.Event()
+processed = await service.run_forever(stop_event=stop_event)
+```
+
+The service validates tenant identifiers and dispatch counts, dispatches each tenant in a bounded batch, and then consumes at most one queue job per cycle. It does not own tenant provisioning, database migrations, the policy builder, secret loading, queue lease reaping, or the OS-level browser sandbox. Those remain explicit deployment responsibilities. The older lower-level `LeasedBrowserWorker.run_forever(executor=...)` API remains available when an external scheduler already handles outbox dispatch.
