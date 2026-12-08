@@ -1215,8 +1215,11 @@ class PostgresBrowserApprovalResumeStore:
                     raise KeyError("browser run not found")
                 current = BrowserRunStatus(run[0])
                 cancel_requested = bool(run[1])
-                if current not in {BrowserRunStatus.QUEUED, BrowserRunStatus.RUNNING}:
-                    raise ValueError("only a queued or running browser run can finish a resume attempt")
+                allowed_current = {BrowserRunStatus.QUEUED, BrowserRunStatus.RUNNING}
+                if target is BrowserRunStatus.AWAITING_APPROVAL:
+                    allowed_current.add(BrowserRunStatus.AWAITING_APPROVAL)
+                if current not in allowed_current:
+                    raise ValueError("browser run is not in a state that can finish this resume attempt")
                 if target is BrowserRunStatus.SUCCEEDED and current is not BrowserRunStatus.RUNNING:
                     raise ValueError("a resume attempt cannot succeed before execution starts")
                 if target is BrowserRunStatus.AWAITING_APPROVAL and current is not BrowserRunStatus.AWAITING_APPROVAL:
