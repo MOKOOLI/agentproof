@@ -14,6 +14,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /opt/agentproof
 
+# Playwright's bundled Node runtime requires libatomic even before its
+# browser dependency installer can run on the slim Debian base image.
+RUN apt-get update \\
+    && apt-get install -y --no-install-recommends libatomic1 \\
+    && rm -rf /var/lib/apt/lists/*
+
 # Install the pinned project dependency range and Chromium system dependencies.
 # For reproducible production builds, resolve and pin the resulting image digest
 # and Python dependency lockfile in the deployment pipeline.
