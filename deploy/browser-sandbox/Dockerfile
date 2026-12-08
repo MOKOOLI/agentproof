@@ -1,0 +1,29 @@
+# AgentProof browser-worker base image.
+# This image is a build artifact, not a complete hosted deployment.
+# Run one untrusted browser job per disposable container/VM; see README.md.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+WORKDIR /opt/agentproof
+
+# Install the pinned project dependency range and Chromium system dependencies.
+# For reproducible production builds, resolve and pin the resulting image digest
+# and Python dependency lockfile in the deployment pipeline.
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN python -m pip install --upgrade pip \
+    && python -m pip install '.[browser,postgres]' \
+    && python -m playwright install --with-deps chromium \
+    && groupadd --gid 10001 agentproof \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin agentproof \
+    && chmod -R a+rX /ms-playwright /opt/agentproof
+
+USER 10001:10001
+WORKDIR /home/agentproof
+
+# The deployment must supply the trusted worker composition command.
+# Deliberately no default command: a generic worker entrypoint is not yet wired.
