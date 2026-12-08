@@ -52,6 +52,24 @@ def normalize_hostname(value: str) -> str:
     raise EgressPolicyError("IP literals are not accepted as hostnames")
 
 
+def _validate_target(target: EgressTarget) -> None:
+    """Reject targets constructed directly without the validated factory."""
+    if not isinstance(target, EgressTarget):
+        raise EgressPolicyError("target must be an EgressTarget")
+    if not isinstance(target.hostname, str) or normalize_hostname(target.hostname) != target.hostname:
+        raise EgressPolicyError("target hostname must be canonical")
+    if isinstance(target.port, bool) or target.port != 443:
+        raise EgressPolicyError("only HTTPS port 443 is permitted")
+    if not isinstance(target.pinned_addresses, tuple):
+        raise EgressPolicyError("target pinned addresses must be a canonical tuple")
+    try:
+        validated = validate_public_dns_answers(target.pinned_addresses)
+    except (TypeError, EgressPolicyError) as exc:
+        raise EgressPolicyError("target pinned addresses are invalid") from exc
+    if validated != target.pinned_addresses:
+        raise EgressPolicyError("target pinned addresses are not canonical")
+
+
 def validate_public_dns_answers(addresses: Iterable[str]) -> tuple[str, ...]:
     """Reject empty or mixed DNS sets; every A/AAAA answer must be globally routable."""
     parsed: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
@@ -153,6 +171,7 @@ class GatewayCapability:
     ) -> GatewayCapability:
         if not isinstance(signing_key, bytes) or len(signing_key) < 32:
             raise ValueError("signing_key must contain at least 32 bytes")
+        _validate_target(target)
         if not tenant_id or not run_id or not policy_revision:
             raise ValueError("tenant, run, and policy revision are required")
         if isinstance(ttl_seconds, bool) or not 1 <= ttl_seconds <= 300:
