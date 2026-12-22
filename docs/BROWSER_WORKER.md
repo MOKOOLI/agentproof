@@ -1,33 +1,55 @@
 # Local browser worker orchestration
 
-**Status:** typed read-only execution primitive now supports SQLite and PostgreSQL run stores. The separate lease-fenced queue consumer is documented in [DISTRIBUTED_WORKER.md](DISTRIBUTED_WORKER.md); neither component alone is a hosted browser service.
+**Status:** read-only execution and durable approval-resume primitives exist. The PostgreSQL queue consumer, outbox dispatcher, trusted normal executor, and dedicated trusted resume executor are implemented as composable components with tests. They are **not yet wired into a hosted service** and do not constitute a production browser fleet.
 
 ## Execution model
 
-`BrowserWorker` coordinates a run store implementing the worker protocol (SQLite or PostgreSQL), a `PolicyGatedBrowserRuntime`, and a typed read-only plan.
+The local BrowserWorker coordinates a run store implementing the worker protocol (SQLite or PostgreSQL), a PolicyGatedBrowserRuntime, and a typed read-only plan.
 
 Supported steps:
-- `BrowserStep("navigate", "https://allowed.example/path")`
-- `BrowserStep("read_page")`
+- BrowserStep("navigate", "https://allowed.example/path")
+- BrowserStep("read_page")
 
-The first step must navigate. Plans are limited to 100 steps. Clicks, form submission, posting, messaging, arbitrary JavaScript, and account changes are not represented in the step model.
+The first step must navigate. Plans are limited to 100 steps. Clicks, form submission, posting, messaging, arbitrary JavaScript, and account changes are not represented in the read-only step model.
+
+## Implemented control-plane primitives
+
+- Authenticated tenant-scoped run creation, history, state, events, and cancellation request APIs.
+- Manifest-digest-pinned installation consent.
+- SQLite and PostgreSQL run stores with ordered events and action/time budgets.
+- PostgreSQL leased queue, transactional outbox dispatcher, heartbeat, retries, and dead-letter recovery.
+- Authenticated approval records bound to run, requester, exact checkpoint, plan digest, manifest digest, and policy revision.
+- Atomic one-time approval consumption and attempt-aware resume queue scheduling.
+- Lease-fenced resume attempts and immutable resume cursor evidence.
+- Dedicated TrustedBrowserResumeExecutor with authoritative plan/manifest/consent checks, per-instruction policy re-authorization, one-time grant consumption, and fenced finalization.
+- A later continuation that requires approval pauses and creates a new approval checkpoint rather than running without approval.
 
 ## Lifecycle
 
-1. A tenant creates a run through the authenticated Browser Run API. The API requires consent for the exact immutable Marketplace manifest digest.
-2. The worker accepts only a queued run and transitions it to running.
-3. Before each browser action, the runtime evaluates AgentProof policy and atomically consumes the run action budget only for an allowed action.
-4. Policy decisions, action-budget consumption, navigation summaries, and bounded read summaries are recorded as tenant-scoped events. Page text and URL query strings are not persisted.
-5. A deny transitions the run to failed. A require-approval decision pauses it in `awaiting_approval`; no browser action executes.
-6. The pause and its `worker.approval_required` checkpoint event commit atomically. In the trusted executor path, the checkpoint records the step index, action, canonical hostname, immutable plan digest, pinned manifest digest, and deterministic SHA-256 policy snapshot revision.
-7. Cancellation is checked between steps and before each action budget is consumed.
-8. Successful completion transitions the run to succeeded.
+1. A trusted host authenticates the user and resolves the tenant.
+2. The tenant installs an immutable Marketplace manifest version and grants consent to its exact digest.
+3. A run is created through the authenticated Browser Run API with bounded action, duration, and page-text budgets.
+4. A trusted planner/host supplies an immutable server-side plan; browser request data is never treated as an execution plan.
+5. The trusted executor evaluates AgentProof policy before each supported browser instruction.
+6. A deny fails closed. A require-approval decision pauses execution and persists a checkpoint.
+7. An authorized human decision is bound to the exact checkpoint. Resume scheduling consumes the approved record once and writes an attempt-aware outbox item.
+8. The dedicated resume executor claims the exact attempt under a live worker lease, reloads authoritative state, revalidates identity/consent/manifest/plan/policy, and consumes a one-time execution grant for the approved instruction.
+9. Every continuation instruction is independently authorized. A new approval requirement pauses again.
+10. Events and final state remain tenant-scoped.
 
-## Important limits
+## Remaining integration and deployment work
 
-- Durable approval evidence is available through `SQLiteBrowserApprovalStore` and the authenticated Browser API. Decisions are tenant-scoped, digest-bound, immutable, limited to trusted tenant admins, and cannot be self-approved.
-- Atomic pause checkpoints now persist the exact step, action, canonical hostname, plan digest, and manifest digest together with the `awaiting_approval` transition. The approval record itself is not yet cryptographically bound to all of those fields.
-- Approval resume is **not** implemented. The fail-closed design contract is documented in [APPROVAL_RESUME_PROTOCOL.md](APPROVAL_RESUME_PROTOCOL.md); do not automatically requeue approved runs until full approval binding (including policy revision), one-time consumption, resume outbox scheduling, and executor revalidation are implemented and integration-tested.
-- Each Playwright navigation/read timeout is capped by the remaining run deadline. Cancellation remains cooperative; a currently running browser operation is not forcefully interrupted before its bounded timeout.
-- The worker receives an already-created browser page. Browser process isolation, worker scheduling, and remote access are separate components still required for hosted deployment.
-- PostgreSQL run-store support is covered by an integration test, but the queue consumer is not yet composed with this execution primitive. The current worker does not yet load a trusted plan from Marketplace artifacts or construct an isolated browser context.
+- The host application must compose PostgreSQL run, approval, resume, plan, registry, and queue stores with the dispatcher and both trusted executors.
+- A trusted tenant provider, worker identity, authentication, policy factory, and runtime isolation factory must be supplied by deployment configuration.
+- The queue consumer is not itself a per-job container/VM launcher.
+- The current Playwright factory provides a fresh process/context but does not create an OS security boundary.
+- The browser sandbox image is only a non-root image base. It must be launched with per-job resource limits, read-only root filesystem, dropped capabilities, seccomp, no host mounts, and guaranteed cleanup.
+- Network egress must be enforced outside the browser process by a default-deny firewall/CNI and a reviewed egress gateway. Playwright routing alone is not isolation.
+- Remote event streaming, durable cancellation propagation into active browser processes, artifact storage/redaction, quotas, metering, and hosted tenant orchestration remain unimplemented.
+- PostgreSQL end-to-end validation of the full trusted executor composition and adversarial deployment tests remain required.
+
+## Safety boundary
+
+The current browser step model is read-only. Do not add form submission, posting, messaging, arbitrary JavaScript, credential changes, or other side effects to the general executor. Any future write workflow must use a separate typed action model, fresh policy evaluation, authenticated action-bound human approval, one-time grants, and end-to-end tests. Approval must never override explicit policy DENY.
+
+See Distributed Worker, Approval Resume Protocol, Browser Egress Gateway, and Production Readiness.
