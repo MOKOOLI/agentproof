@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
 
@@ -225,7 +225,7 @@ def create_browser_router(
         if await asyncio.to_thread(run_store.get_run, tenant_id, run_id) is None:
             raise HTTPException(status_code=404, detail="Browser run not found")
 
-        async def generate():
+        async def generate() -> AsyncIterator[str]:
             cursor = after_sequence
             idle_ticks = 0
             while not await request.is_disconnected():
