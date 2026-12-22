@@ -5,7 +5,7 @@ import ssl
 
 import pytest
 
-from agentproof.egress_gateway import EgressGateway, EgressGatewayError
+from agentproof.egress_gateway import EgressGateway, EgressGatewayError, _system_resolver
 
 
 class FakeCapabilityStore:
@@ -233,3 +233,16 @@ def test_gateway_rejects_invalid_connect_timeout(timeout) -> None:
             tls_context=FakeTLSContext(),
             connect_timeout=timeout,
         )
+
+
+def test_system_resolver_rejects_non_text_ip_address(monkeypatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (12345, 443))
+        ],
+    )
+
+    with pytest.raises(OSError, match="non-text IP address"):
+        _system_resolver("www.example.com")
