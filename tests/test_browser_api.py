@@ -443,3 +443,24 @@ def test_live_event_stream_rejects_invalid_replay_cursor(browser_api) -> None:
         headers={"Last-Event-ID": "not-an-integer"},
     )
     assert response.status_code == 400
+
+
+def test_live_event_stream_resumes_after_last_event_id(browser_api) -> None:
+    client, run_store, _, _ = browser_api
+    created = client.post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    ).json()
+    run_id = created["run_id"]
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.RUNNING)
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.SUCCEEDED)
+
+    response = client.get(
+        f"/v1/browser/runs/{run_id}/events/stream?after_sequence=1",
+        headers={"Last-Event-ID": "2"},
+    )
+    assert response.status_code == 200
+    assert "event: run.created" not in response.text
+    assert "id: 2" not in response.text
+    assert "id: 3" in response.text
+    assert '"to":"succeeded"' in response.text

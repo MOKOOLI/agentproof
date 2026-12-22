@@ -1,6 +1,6 @@
 # Browser Run Control API (v1 prototype)
 
-**Status:** authenticated run-control router implemented; no hosted worker dispatcher is attached yet.
+**Status:** authenticated run-control router and application-level worker composition root are implemented. A production deployment, process supervisor, and operational worker service are not yet configured.
 
 ## Router setup
 
@@ -86,5 +86,5 @@ Only trusted tenant administrators may request resumption. The request body cont
 - Run creation requires tenant consent pinned to the exact Marketplace manifest digest.
 - Cross-tenant reads, event listing, and cancellation are denied.
 - The current run store is SQLite and suitable only for local/single-host prototypes.
-- The API does not itself dispatch jobs or authenticate workers. The resume endpoint only writes durable scheduling intent through the injected PostgreSQL resume store; an outbox dispatcher and dedicated worker are still required.
+- The API request process does not itself execute browser jobs. `create_platform(...)` provides application-level wiring for the PostgreSQL stores, outbox dispatcher, lease-fenced worker, and separate normal/resume executors. Deployment still must start and supervise `worker_service`, provision the runtime factory and verified identity resolver, apply migrations, and enforce OS/network sandbox controls.
 - Production requires PostgreSQL, a durable queue, worker authentication, per-tenant quotas, cancellation propagation, artifact retention, live event streaming, and security integration tests.
