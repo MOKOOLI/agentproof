@@ -243,9 +243,9 @@ def create_browser_router(
                         ensure_ascii=False,
                     )
                     yield (
-                        f"id: {event.sequence}\\n"
-                        f"event: {event.event_type}\\n"
-                        f"data: {payload}\\n\\n"
+                        f"id: {event.sequence}\n"
+                        f"event: {event.event_type}\n"
+                        f"data: {payload}\n\n"
                     )
                     cursor = event.sequence
 
@@ -266,7 +266,7 @@ def create_browser_router(
                 else:
                     idle_ticks += 1
                     if idle_ticks >= 15:
-                        yield ": keep-alive\\n\\n"
+                        yield ": keep-alive\n\n"
                         idle_ticks = 0
                     await asyncio.sleep(1)
 

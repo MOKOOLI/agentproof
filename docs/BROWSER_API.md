@@ -47,6 +47,12 @@ Returns the run only if it belongs to the authenticated tenant. Other tenants re
 
 Returns tenant-scoped, monotonically sequenced events. Event payloads are JSON objects and should contain redacted operational metadata only.
 
+### Live event stream (Server-Sent Events)
+
+`GET /v1/browser/runs/{run_id}/events/stream?after_sequence=0`
+
+Streams the persisted event ledger as `text/event-stream`. Each event carries its monotonically increasing sequence in the SSE `id` field and its event type in `event`; clients may reconnect with `Last-Event-ID` to replay only later events. The stream checks the authenticated tenant before opening, polls the durable store for newly appended events, emits periodic keep-alives, and closes after a terminal run status has been fully delivered. This is a single-process polling stream over the configured run store, not a managed pub/sub service; production still needs bounded connection management, retention, proxy buffering configuration, and load testing.
+
 ### Request cancellation
 
 `POST /v1/browser/runs/{run_id}/cancel`
@@ -80,5 +86,5 @@ Only trusted tenant administrators may request resumption. The request body cont
 - Run creation requires tenant consent pinned to the exact Marketplace manifest digest.
 - Cross-tenant reads, event listing, and cancellation are denied.
 - The current run store is SQLite and suitable only for local/single-host prototypes.
-- The API does not itself dispatch jobs, stream events, or authenticate workers. The resume endpoint only writes durable scheduling intent through the injected PostgreSQL resume store; an outbox dispatcher and dedicated worker are still required.
+- The API does not itself dispatch jobs or authenticate workers. The resume endpoint only writes durable scheduling intent through the injected PostgreSQL resume store; an outbox dispatcher and dedicated worker are still required.
 - Production requires PostgreSQL, a durable queue, worker authentication, per-tenant quotas, cancellation propagation, artifact retention, live event streaming, and security integration tests.

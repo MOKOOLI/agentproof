@@ -410,7 +410,8 @@ def test_live_event_stream_replays_terminal_run_events(browser_api) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "event: run.created" in response.text
-    assert "event: run.succeeded" in response.text
+    assert "event: run.status_changed" in response.text
+    assert '"to":"succeeded"' in response.text
     assert "id: 3" in response.text
 
 
