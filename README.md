@@ -4,13 +4,16 @@
 
 AgentProof is a framework-independent control layer that evaluates an agent's proposed tool action before execution. It aims to make agent permissions explicit, bounded, reviewable, and portable across agent frameworks and tool protocols.
 
-> **Status: early development (0.1.x).** This is an experimental SDK prototype, not a production security boundary. Read the threat model, approval limitations, and MCP OAuth identity guide.
+> **Status: early development (0.1.x).** The authorization SDK is an experimental prototype. The hosted browser/marketplace work on the feature branch is an advanced implementation prototype, not a production-hosted service. Do not expose browser execution publicly until the deployment security gates in docs/PRODUCTION_READINESS.md pass.
 
-## The problem
+## Product boundary
 
-AI agents are moving from generating answers to taking actions: querying customer data, changing cloud resources, sending messages, deploying code, and triggering business workflows. Authentication alone does not answer whether a particular agent, acting for a particular principal, should perform a particular action on a particular resource right now.
+AgentProof has two related but distinct deliverables:
 
-AgentProof focuses on that decision point.
+1. **Authorization SDK (core):** deterministic policy decisions, fail-closed execution guards, approvals, signed evidence, and integrations.
+2. **Hosted platform prototype (feature branch):** a browser-run control API, marketplace registry, PostgreSQL-backed queue and stores, isolated Playwright runtime primitives, and approval/resume orchestration.
+
+The second deliverable is not yet a complete SaaS application. This repository does not currently provide a finished customer dashboard, hosted identity provider, production browser fleet, billing system, or public multi-tenant deployment. The browser sandbox image is a build artifact, not proof of OS/network isolation.
 
 ## Current capabilities
 
@@ -23,10 +26,28 @@ AgentProof focuses on that decision point.
 - **Signed approval evidence:** optional Ed25519 receipts make consumed approvals independently verifiable across services; they do not claim that a tool executed.
 - **Durable approval storage:** SQLite supports same-host use; optional PostgreSQL backend uses row-level locking for multi-host single-use consumption.
 - **Authenticated approver integration:** injected identity-resolution and authorization callbacks issue grants only for verified, authorized humans and REQUIRE_APPROVAL decisions.
-- **Policy simulation:** compare old and proposed policies against an explicit action corpus; identify newly allowed, newly denied, and approval-requirement changes without executing tools or mutating audit logs.
+- **Policy simulation:** compare old and proposed policies against an explicit action corpus without executing tools or mutating audit logs.
 - **Deterministic decisions:** authorization is evaluated in application code, not delegated to an LLM.
 - **Inspectable evidence:** record decisions and matched rules with a verifiable in-process hash chain.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
+
+### Browser and marketplace prototype (feature branch)
+
+The feature branch additionally contains:
+- Versioned Agent manifests, safe ZIP inspection, immutable artifact digests, and tenant installation consent.
+- Authenticated Marketplace and Browser Run API routers (identity resolution is injected by the host application).
+- SQLite/PostgreSQL run and approval stores, PostgreSQL queue/outbox primitives, tenant-scoped RLS migrations, and lease-fenced worker consumers.
+- Read-only Playwright browser primitives with per-action policy evaluation and bounded run budgets.
+- Durable approval checkpoints, one-time resume scheduling records, and a dedicated trusted resume executor with per-instruction re-authorization.
+- A non-root Chromium image base and an egress-gateway design contract.
+
+These are library components and prototypes. Hosted identity, production service composition, per-job container/VM launching, enforced default-deny network egress, live event streaming, artifact lifecycle, quotas, and end-to-end deployment validation remain outstanding. See ROADMAP.md, docs/PRODUCTION_READINESS.md, and docs/PLATFORM_ARCHITECTURE.md.
+
+## The problem
+
+AI agents are moving from generating answers to taking actions: querying customer data, changing cloud resources, sending messages, deploying code, and triggering business workflows. Authentication alone does not answer whether a particular agent, acting for a particular principal, should perform a particular action on a particular resource right now.
+
+AgentProof focuses on that decision point.
 
 ## Quick start
 
@@ -54,8 +75,8 @@ from agentproof import Policy, ToolAction, simulate_policy_change
 current = Policy.from_yaml("policies/current.yaml")
 candidate = Policy.from_yaml("policies/candidate.yaml")
 representative_actions: list[ToolAction] = load_security_test_corpus()
-
 report = simulate_policy_change(current, candidate, representative_actions)
+
 for change in report.newly_allowed:
     print("NEW ALLOW:", change.action.action, change.action.resource)
 for change in report.newly_denied:
@@ -64,13 +85,13 @@ for change in report.approval_requirement_changes:
     print("APPROVAL CHANGE:", change.action.action, change.action.resource)
 ~~~
 
-Simulation only covers the action corpus supplied by the caller. It is not proof that all production traffic or possible actions have been tested. See `docs/POLICY_SIMULATION.md`.
+Simulation only covers the action corpus supplied by the caller. It is not proof that all production traffic or possible actions have been tested. See docs/POLICY_SIMULATION.md.
 
 ## Durable and authenticated approvals
 
-The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation, use `SQLiteApprovalStore`. For multi-host deployments, install `agentproof[postgres]` and use `PostgresApprovalStore`; it uses PostgreSQL transactions and row-level locks. Both stores persist only token digests, not raw bearer tokens.
+The default in-memory approval store is intended for tests and single-process prototypes. For durable same-host operation, use SQLiteApprovalStore. For multi-host deployments, install agentproof[postgres] and use PostgresApprovalStore; it uses PostgreSQL transactions and row-level locks. Both stores persist only token digests, not raw bearer tokens.
 
-For a host application with an established identity provider, `AuthenticatedApprovalService` accepts a trusted server-side identity resolver and an action-level authorization callback. It rejects missing identities, unauthorized approvers, and requests that do not have a `REQUIRE_APPROVAL` decision. It does not provide login, SSO, MFA, or an approval UI. See `docs/APPROVALS.md` and `docs/AUTHENTICATED_APPROVALS.md`.
+For a host application with an established identity provider, AuthenticatedApprovalService accepts a trusted server-side identity resolver and an action-level authorization callback. It rejects missing identities, unauthorized approvers, and requests that do not have a REQUIRE_APPROVAL decision. It does not provide login, SSO, MFA, or an approval UI. See docs/APPROVALS.md and docs/AUTHENTICATED_APPROVALS.md.
 
 ## Implementation status
 
@@ -86,8 +107,9 @@ For a host application with an established identity provider, `AuthenticatedAppr
 | MCP SDK v2 server example and protocol tests | Implemented |
 | MCP OAuth resource-server integration | Implemented (injectable verifier; not a turnkey IdP) |
 | Policy comparison and regression simulation | Implemented (only supplied action corpus) |
-| PostgreSQL multi-host approval store | Implemented (optional psycopg dependency; PostgreSQL integration-tested in CI) |
-| Approval UI and SSO/MFA integration | Planned |\n| Signed Ed25519 approval receipts | Implemented (optional cryptography dependency; key custody and trust distribution remain host responsibilities) |
+| PostgreSQL multi-host approval store | Implemented (optional psycopg 3 adapter; see CI integration tests) |
+| Approval UI and SSO/MFA integration | Planned |
+| Signed Ed25519 approval receipts | Implemented (optional cryptography dependency; key custody and trust distribution remain host responsibilities) |
 | Durable audit backend and external checkpoints | Planned |
 
 ## Competitive position
@@ -115,23 +137,19 @@ Keep the core authorization SDK and protocol adapters open source. Potential pai
 
 ## Roadmap
 
-See `ROADMAP.md`. Immediate priorities:
-1. Add PostgreSQL-backed approval storage for multi-host deployments.
-2. Add signed, portable approval receipts and durable audit checkpoints.
-3. Build real-world MCP integrations and expand policy simulation with corpus management.
-4. Get feedback from developers operating real agents.
+See ROADMAP.md. No hosted browser execution should be enabled until the production readiness gates pass.
 
 ## Security
 
-Read `SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/APPROVALS.md`, `docs/AUTHENTICATED_APPROVALS.md`, and `docs/MCP_AUTHENTICATION.md`. Hash chaining in the in-memory audit log is not immutable storage.
+Read SECURITY.md, docs/THREAT_MODEL.md, docs/APPROVALS.md, docs/AUTHENTICATED_APPROVALS.md, and docs/MCP_AUTHENTICATION.md. Hash chaining in the in-memory audit log is not immutable storage. Browser deployment security boundaries are described in docs/BROWSER_EGRESS_GATEWAY.md and deploy/browser-sandbox/README.md.
 
 ## Contributing
 
-Issues, design feedback, threat-model review, and tested integrations are welcome. See `CONTRIBUTING.md`.
+Issues, design feedback, threat-model review, and tested integrations are welcome. See CONTRIBUTING.md.
 
 ## License
 
-MIT. See `LICENSE`
+MIT. See LICENSE
 
 ## Run policy checks in CI
 
