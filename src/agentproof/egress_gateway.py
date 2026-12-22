@@ -56,7 +56,10 @@ def _system_resolver(hostname: str) -> tuple[str, ...]:
     addresses: list[str] = []
     for family, _socktype, _proto, _canonname, sockaddr in records:
         if family in (socket.AF_INET, socket.AF_INET6):
-            addresses.append(sockaddr[0])
+            address = sockaddr[0]
+            if not isinstance(address, str):
+                raise OSError("system resolver returned a non-text IP address")
+            addresses.append(address)
     return tuple(addresses)
 
 
