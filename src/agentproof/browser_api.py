@@ -1,15 +1,16 @@
 """Authenticated tenant-scoped browser run control API prototype."""
 from __future__ import annotations
 
+import asyncio
 import inspect
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
 
-from agentproof.browser_runs import BrowserRunEvent, SQLiteBrowserRunStore
+from agentproof.browser_runs import BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
 from agentproof.browser_approvals import SQLiteBrowserApprovalStore
 from agentproof.marketplace_api import MarketplaceIdentity
-from agentproof.registry import SQLiteAgentRegistry
 
 
 BrowserIdentityResolver = Callable[
@@ -19,7 +20,7 @@ BrowserIdentityResolver = Callable[
 
 def create_browser_router(
     run_store: Any,
-    registry: SQLiteAgentRegistry,
+    registry: Any,
     identity_resolver: BrowserIdentityResolver,
     approval_store: Any | None = None,
     resume_store: Any | None = None,
@@ -31,6 +32,7 @@ def create_browser_router(
     """
     try:
         from fastapi import APIRouter, HTTPException, Request
+        from fastapi.responses import StreamingResponse
     except ImportError as exc:
         raise RuntimeError(
             "Browser API support requires FastAPI. Install agentproof[marketplace-api]."
@@ -196,6 +198,87 @@ def create_browser_router(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"items": [event_payload(event) for event in events], "count": len(events)}
+
+    @router.get("/runs/{run_id}/events/stream")
+    async def stream_events(
+        run_id: str,
+        request: Request,
+        after_sequence: int = 0,
+    ) -> Any:
+        """Stream persisted tenant-scoped events with replayable sequence IDs."""
+        _, tenant_id = await resolve_identity(request)
+        if isinstance(after_sequence, bool) or after_sequence < 0:
+            raise HTTPException(status_code=400, detail="after_sequence must be non-negative")
+        last_event_id = request.headers.get("last-event-id")
+        if last_event_id is not None:
+            try:
+                header_sequence = int(last_event_id)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400, detail="Last-Event-ID must be an integer"
+                ) from exc
+            if header_sequence < 0:
+                raise HTTPException(
+                    status_code=400, detail="Last-Event-ID must be non-negative"
+                )
+            after_sequence = max(after_sequence, header_sequence)
+        if await asyncio.to_thread(run_store.get_run, tenant_id, run_id) is None:
+            raise HTTPException(status_code=404, detail="Browser run not found")
+
+        async def generate():
+            cursor = after_sequence
+            idle_ticks = 0
+            while not await request.is_disconnected():
+                events = await asyncio.to_thread(
+                    run_store.list_events,
+                    tenant_id,
+                    run_id,
+                    after_sequence=cursor,
+                    limit=100,
+                )
+                for event in events:
+                    payload = json.dumps(
+                        event_payload(event),
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    )
+                    yield (
+                        f"id: {event.sequence}\\n"
+                        f"event: {event.event_type}\\n"
+                        f"data: {payload}\\n\\n"
+                    )
+                    cursor = event.sequence
+
+                current = await asyncio.to_thread(
+                    run_store.get_run, tenant_id, run_id
+                )
+                if current is None or (
+                    current.status in {
+                        BrowserRunStatus.SUCCEEDED,
+                        BrowserRunStatus.FAILED,
+                        BrowserRunStatus.CANCELLED,
+                    }
+                    and not events
+                ):
+                    break
+                if events:
+                    idle_ticks = 0
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 15:
+                        yield ": keep-alive\\n\\n"
+                        idle_ticks = 0
+                    await asyncio.sleep(1)
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
 
     @router.post("/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:

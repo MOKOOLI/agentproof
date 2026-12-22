@@ -32,9 +32,12 @@ class TrustedRegistry(Protocol):
 
 
 class TrustedPlan(Protocol):
-    manifest_digest: str
-    plan_digest: str
-    steps: tuple[BrowserStep, ...]
+    @property
+    def manifest_digest(self) -> str: ...
+    @property
+    def plan_digest(self) -> str: ...
+    @property
+    def steps(self) -> tuple[BrowserStep, ...]: ...
 
 
 class TrustedPlanStore(Protocol):

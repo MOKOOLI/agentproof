@@ -391,3 +391,54 @@ def test_resume_endpoint_requires_tenant_admin_and_queues_exact_approved_digest(
     )
     assert denied.status_code == 403
     assert len(resume_store.calls) == 1
+
+
+def test_live_event_stream_replays_terminal_run_events(browser_api) -> None:
+    client, run_store, _, _ = browser_api
+    created = client.post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    ).json()
+    run_id = created["run_id"]
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.RUNNING)
+    run_store.transition("tenant-a", run_id, BrowserRunStatus.SUCCEEDED)
+
+    response = client.get(
+        f"/v1/browser/runs/{run_id}/events/stream",
+        headers={"Last-Event-ID": "0"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: run.created" in response.text
+    assert "event: run.succeeded" in response.text
+    assert "id: 3" in response.text
+
+
+def test_live_event_stream_is_tenant_scoped(browser_api) -> None:
+    _, run_store, registry, _ = browser_api
+    created = run_store.create_run(
+        "tenant-a", "user-a", "web-research", "1.0.0"
+    )
+    other_app = FastAPI()
+    other_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda request: MarketplaceIdentity(
+                user_id="other-user", tenant_id="tenant-other"
+            ),
+        )
+    )
+    response = TestClient(other_app).get(
+        f"/v1/browser/runs/{created.run_id}/events/stream"
+    )
+    assert response.status_code == 404
+
+
+def test_live_event_stream_rejects_invalid_replay_cursor(browser_api) -> None:
+    client, _, _, _ = browser_api
+    response = client.get(
+        "/v1/browser/runs/unknown/events/stream",
+        headers={"Last-Event-ID": "not-an-integer"},
+    )
+    assert response.status_code == 400
