@@ -92,3 +92,8 @@ See `docs/PLATFORM_ARCHITECTURE.md` for the product boundary, security baseline,
 - [x] Add an atomic PostgreSQL `finish_attempt` transition: exact live resume lease + claimed attempt + queued/running run are locked together; pre-start failures and post-start completion/failure/cancellation are finalized atomically with audit events, and stale workers cannot finalize.
 
 - [x] Add `TrustedBrowserResumeExecutor` composition and unit coverage for approved-step execution, one-time grant consumption, preflight failure finalization, and browser-action failure finalization; production service wiring, PostgreSQL end-to-end executor validation, authenticated approval/resume API, and hosted sandbox deployment remain open.
+
+
+## Release gate
+
+The consolidated deployment blockers and evidence required for local preview, private staging, private beta, and public release are tracked in [Production Readiness](docs/PRODUCTION_READINESS.md). The hosted browser service remains NO-GO for public execution until the blocking isolation and control-plane gates are verified.
