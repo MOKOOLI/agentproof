@@ -149,6 +149,3 @@ agentproof simulate --current policies/current.yaml --proposed policies/candidat
 
 The command exits with status 2 when the selected regression condition is met, making it suitable for a CI gate. The corpus should include representative roles, resources, destructive operations, and approval-required actions. Simulation only covers supplied actions.
 
-## Project collaboration
-
-- **Project partner & collaborator:** [fatemengh79@gmail.com](mailto:fatemengh79@gmail.com)
