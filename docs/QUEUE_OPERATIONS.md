@@ -104,3 +104,14 @@ operators trade recovery throughput against database transaction size and
 lock contention. Older queue adapters with a zero-argument `reap_expired()`
 remain supported. Prefer smaller batches under high write contention; increase
 gradually while observing recovery latency and database load.
+
+
+### Bounded worker batches
+
+`BrowserWorkerService` can consume up to `max_jobs_per_cycle` jobs after one
+lease-recovery pass and one trusted-tenant outbox-dispatch pass (default 10,
+valid range `1..500`). This reduces repeated control-plane and database work
+when the queue is busy. The service checks its shutdown event between jobs;
+an already-running job follows the worker's own execution deadline and lease
+fencing. Set a smaller batch for faster fairness across worker processes, or
+increase it when throughput is more important than cycle-level fairness.
