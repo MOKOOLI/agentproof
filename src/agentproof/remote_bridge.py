@@ -183,7 +183,7 @@ class RemoteBridgeDispatcher:
             raise RemoteBridgeError("message must be valid JSON") from exc
         if not isinstance(command, dict) or set(command) != self._REQUIRED:
             raise RemoteBridgeError("command envelope has unexpected or missing fields")
-        if command["version"] != 1 or isinstance(command["version"], bool):
+        if type(command["version"]) is not int or command["version"] != 1:
             raise RemoteBridgeError("unsupported command version")
         for field in ("command_id", "tenant_id", "run_id", "action", "nonce", "signature"):
             if not isinstance(command[field], str) or not command[field] or len(command[field]) > 256:
@@ -293,15 +293,36 @@ class OutboundRemoteBridge:
                     ping_timeout=20,
                     max_size=self.dispatcher.max_message_bytes,
                 ) as websocket:
-                    async for raw in websocket:
-                        if stop_event.is_set():
-                            break
-                        try:
-                            response = await self.dispatcher.dispatch(raw)
-                        except RemoteBridgeError:
-                            # Do not echo attacker-controlled details to the remote peer.
-                            response = {"version": 1, "ok": False, "error": "command_rejected"}
-                        await websocket.send(json.dumps(response, ensure_ascii=False, separators=(",", ":")))
+                    receive_task: asyncio.Task[Any] | None = None
+                    stop_task: asyncio.Task[bool] | None = None
+                    try:
+                        stop_task = asyncio.create_task(stop_event.wait())
+                        receive_task = asyncio.create_task(websocket.recv())
+                        while True:
+                            done, _pending = await asyncio.wait(
+                                {receive_task, stop_task},
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                            if stop_task in done and stop_task.result():
+                                break
+                            raw = receive_task.result()
+                            try:
+                                response = await self.dispatcher.dispatch(raw)
+                            except RemoteBridgeError:
+                                # Do not echo attacker-controlled details to the remote peer.
+                                response = {"version": 1, "ok": False, "error": "command_rejected"}
+                            await websocket.send(
+                                json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+                            )
+                            receive_task = asyncio.create_task(websocket.recv())
+                    finally:
+                        for task in (receive_task, stop_task):
+                            if task is not None and not task.done():
+                                task.cancel()
+                                try:
+                                    await task
+                                except asyncio.CancelledError:
+                                    pass
             except asyncio.CancelledError:
                 raise
             except Exception:
