@@ -38,6 +38,7 @@ class FakeRawSocket:
 class FakeTLSContext:
     check_hostname = True
     verify_mode = ssl.CERT_REQUIRED
+    minimum_version = ssl.TLSVersion.TLSv1_2
 
     def __init__(self) -> None:
         self.calls = []
@@ -246,3 +247,42 @@ def test_system_resolver_rejects_non_text_ip_address(monkeypatch) -> None:
 
     with pytest.raises(OSError, match="non-text IP address"):
         _system_resolver("www.example.com")
+
+
+
+def test_gateway_rejects_tls_context_below_tls_1_2() -> None:
+    class LegacyTLSContext(FakeTLSContext):
+        minimum_version = ssl.TLSVersion.TLSv1
+
+    with pytest.raises(ValueError, match="TLS 1.2 or newer"):
+        EgressGateway(
+            signing_key=b"g" * 32,
+            capability_store=FakeCapabilityStore(),
+            resolver=lambda _hostname: ["8.8.8.8"],
+            tls_context=LegacyTLSContext(),
+        )
+
+
+def test_gateway_closes_socket_when_tls_adapter_raises_unexpected_error() -> None:
+    class BrokenTLSContext(FakeTLSContext):
+        def wrap_socket(self, raw_socket, *, server_hostname):
+            raise RuntimeError("simulated adapter failure")
+
+    raw = FakeRawSocket()
+    gateway, store, _context = make_gateway(
+        answers=["8.8.8.8"],
+        raw_sockets=[raw],
+        tls_context=BrokenTLSContext(),
+    )
+
+    with pytest.raises(RuntimeError, match="adapter failure"):
+        gateway.connect(
+            "www.example.com",
+            allowed_hosts=["www.example.com"],
+            tenant_id="tenant-1",
+            run_id="run-1",
+            policy_revision="policy-3",
+        )
+
+    assert raw.closed is True
+    assert len(store.consumed) == 1
