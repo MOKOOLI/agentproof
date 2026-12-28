@@ -9,7 +9,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,11 +239,24 @@ class PostgresBrowserJobQueue:
             raise RuntimeError("enqueued browser resume job could not be retrieved")
         return self._from_row(row)
 
-    def claim(self, worker_id: str, *, lease_seconds: int = 60) -> BrowserJob | None:
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: int = 60,
+        job_kind: Literal["run", "resume"] | None = None,
+    ) -> BrowserJob | None:
+        """Claim the next eligible job, optionally isolating a worker pool by kind."""
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be a non-empty string")
+        if job_kind not in (None, "run", "resume"):
+            raise ValueError("job_kind must be 'run', 'resume', or None")
         self._positive_int("lease_seconds", lease_seconds, 3600)
         lease_token = uuid.uuid4().hex
+        kind_filter = " AND job_kind = %s" if job_kind is not None else ""
+        parameters = ((job_kind,) if job_kind is not None else ()) + (
+            worker_id, lease_token, lease_seconds
+        )
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -251,7 +264,7 @@ class PostgresBrowserJobQueue:
                     WITH candidate AS (
                         SELECT job_id
                         FROM {self.table_name}
-                        WHERE status = 'pending' AND available_at <= NOW()
+                        WHERE status = 'pending' AND available_at <= NOW(){kind_filter}
                         ORDER BY available_at, created_at, job_id
                         FOR UPDATE SKIP LOCKED
                         LIMIT 1
@@ -271,7 +284,7 @@ class PostgresBrowserJobQueue:
                               jobs.lease_expires_at, jobs.last_error,
                               jobs.job_kind, jobs.attempt_id
                     """,
-                    (worker_id, lease_token, lease_seconds),
+                    parameters,
                 )
                 row = cursor.fetchone()
         return self._from_row(row) if row else None
