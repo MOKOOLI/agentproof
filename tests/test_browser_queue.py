@@ -202,3 +202,56 @@ def test_postgres_queue_reaper_rejects_invalid_batch_size() -> None:
                 queue.reap_expired(batch_size=invalid)  # type: ignore[arg-type]
     finally:
         drop_table(table)
+
+
+
+def test_postgres_queue_concurrent_reapers_partition_expired_leases() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        for index in range(20):
+            queue.enqueue("tenant-a", f"run-concurrent-reap-{index}", max_attempts=3)
+        leased = [
+            queue.claim(f"worker-{index}", lease_seconds=60) for index in range(20)
+        ]
+        assert all(job is not None for job in leased)
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET lease_expires_at = "
+                    "NOW() - INTERVAL '1 second' WHERE status = 'leased'"
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            recovered_counts = list(
+                executor.map(lambda _: queue.reap_expired(batch_size=10), range(2))
+            )
+        assert sum(recovered_counts) == 20
+        assert all(0 <= count <= 10 for count in recovered_counts)
+        assert queue.reap_expired(batch_size=10) == 0
+    finally:
+        drop_table(table)
+
+
+def test_postgres_queue_reaper_dead_letters_exhausted_jobs() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        queued = queue.enqueue("tenant-a", "run-exhausted", max_attempts=1)
+        leased = queue.claim("worker-exhausted", lease_seconds=60)
+        assert leased is not None and leased.job_id == queued.job_id
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET lease_expires_at = "
+                    "NOW() - INTERVAL '1 second' WHERE job_id = %s",
+                    (leased.job_id,),
+                )
+        assert queue.reap_expired(batch_size=1) == 1
+        recovered = queue.get("tenant-a", "run-exhausted")
+        assert recovered is not None
+        assert recovered.status == "dead"
+        assert recovered.last_error == "worker_lease_expired"
+        assert recovered.lease_token is None
+    finally:
+        drop_table(table)
