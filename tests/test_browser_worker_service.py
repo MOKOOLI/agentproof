@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 
@@ -181,7 +182,7 @@ def test_service_run_batch_reaps_and_dispatches_once_for_multiple_jobs():
                 status="leased",
                 attempts=1,
                 max_attempts=3,
-                available_at=__import__("datetime").datetime.now().astimezone(),
+                available_at=datetime.now(UTC),
                 lease_owner=worker_id,
                 lease_token=f"token-{self.remaining}",
                 lease_expires_at=__import__("datetime").datetime.now().astimezone(),
