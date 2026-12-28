@@ -18,7 +18,8 @@ class _Queue:
         self.reaped += 1
         return 1
 
-    def claim(self, worker_id, *, lease_seconds=60):
+    def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
+        self.claimed_kind = job_kind
         return None
 
     def heartbeat(self, job_id, worker_id, lease_token, *, lease_seconds=60):
