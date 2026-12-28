@@ -115,3 +115,19 @@ when the queue is busy. The service checks its shutdown event between jobs;
 an already-running job follows the worker's own execution deadline and lease
 fencing. Set a smaller batch for faster fairness across worker processes, or
 increase it when throughput is more important than cycle-level fairness.
+
+
+## Durable workflow checkpoints
+
+Use `PostgresWorkflowCheckpointStore` for compact, tenant-scoped recovery
+cursors. Apply migration `0012_browser_workflow_checkpoints.sql` after the
+control-plane schema. Checkpoint writes are append-only, SHA-256 verified,
+limited to 64 KiB, and protected by PostgreSQL RLS. Writers must provide the
+last sequence they observed; stale concurrent writes fail closed. Idempotent
+replays with identical content return the original checkpoint.
+
+Persist step identifiers, bounded cursors, and evidence digests only. Never
+persist credentials, cookies, authorization headers, raw DOM/page content, or
+untrusted instructions. A checkpoint does not provide exactly-once external
+side effects: after a crash, an executor must reconcile ambiguous browser
+actions before replaying a step.
