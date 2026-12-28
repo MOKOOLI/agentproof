@@ -128,6 +128,13 @@ class PostgresBrowserJobQueue:
                 )
                 cursor.execute(
                     f"""
+                    CREATE INDEX IF NOT EXISTS {table_name}_claim_kind_idx
+                    ON {table_name} (job_kind, available_at, created_at)
+                    WHERE status = 'pending'
+                    """
+                )
+                cursor.execute(
+                    f"""
                     CREATE INDEX IF NOT EXISTS {table_name}_lease_idx
                     ON {table_name} (lease_expires_at)
                     WHERE status = 'leased'
@@ -374,26 +381,43 @@ class PostgresBrowserJobQueue:
                 )
                 return int(cursor.rowcount) == 1
 
-    def reap_expired(self) -> int:
-        """Return expired leases to the queue or dead-letter exhausted jobs."""
+    def reap_expired(self, *, batch_size: int = 100) -> int:
+        """Recover at most one bounded batch of expired leases.
+
+        SKIP LOCKED allows multiple reapers to work concurrently without
+        blocking each other or holding an unbounded set of queue rows.
+        Call repeatedly until zero is returned to drain a backlog.
+        """
+        self._positive_int("batch_size", batch_size, 10_000)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
                     f"""
-                    UPDATE {self.table_name}
+                    WITH expired AS (
+                        SELECT job_id
+                        FROM {self.table_name}
+                        WHERE status = 'leased' AND lease_expires_at <= NOW()
+                        ORDER BY lease_expires_at, job_id
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT %s
+                    )
+                    UPDATE {self.table_name} AS jobs
                     SET status = CASE
-                            WHEN attempts < max_attempts THEN 'pending'
+                            WHEN jobs.attempts < jobs.max_attempts THEN 'pending'
                             ELSE 'dead'
                         END,
                         available_at = NOW(),
                         lease_owner = NULL, lease_token = NULL,
                         lease_expires_at = NULL,
-                        last_error = COALESCE(last_error, 'worker_lease_expired'),
+                        last_error = COALESCE(jobs.last_error, 'worker_lease_expired'),
                         updated_at = NOW()
-                    WHERE status = 'leased' AND lease_expires_at <= NOW()
-                    """
+                    FROM expired
+                    WHERE jobs.job_id = expired.job_id
+                    RETURNING jobs.job_id
+                    """,
+                    (batch_size,),
                 )
-                return int(cursor.rowcount)
+                return len(cursor.fetchall())
 
     def get(self, tenant_id: str, run_id: str) -> BrowserJob | None:
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
