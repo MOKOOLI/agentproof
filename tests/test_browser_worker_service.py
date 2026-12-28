@@ -14,8 +14,9 @@ class _Queue:
     def __init__(self):
         self.reaped = 0
 
-    def reap_expired(self):
+    def reap_expired(self, *, batch_size=100):
         self.reaped += 1
+        self.reap_batch_size = batch_size
         return 1
 
     def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
@@ -114,3 +115,48 @@ def test_service_requires_worker_and_executor():
 
     with pytest.raises(ValueError, match="executor"):
         BrowserWorkerService(worker, None, dispatcher, tenant_ids=lambda: ())
+
+
+
+def test_service_passes_configured_bounded_reaper_batch_size():
+    worker = LeasedBrowserWorker(_Queue(), worker_id="worker-a")
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker, router, dispatcher, tenant_ids=lambda: (),
+        reap_batch_size=275,
+    )
+
+    recovered = asyncio.run(service.reap_expired_once())
+
+    assert recovered == 1
+    assert worker.queue.reap_batch_size == 275
+
+
+def test_service_keeps_legacy_reaper_adapter_compatibility():
+    class LegacyQueue(_Queue):
+        def reap_expired(self):
+            self.reaped += 1
+            return 2
+
+    queue = LegacyQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a")
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker, router, dispatcher, tenant_ids=lambda: (),
+    )
+
+    assert asyncio.run(service.reap_expired_once()) == 2
+
+
+def test_service_validates_reaper_batch_size():
+    worker = LeasedBrowserWorker(_Queue(), worker_id="worker-a")
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    for invalid in (0, -1, 10_001, True, 1.5):
+        with pytest.raises(ValueError, match="reap_batch_size"):
+            BrowserWorkerService(
+                worker, router, dispatcher, tenant_ids=lambda: (),
+                reap_batch_size=invalid,
+            )
