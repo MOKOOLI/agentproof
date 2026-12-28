@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Protocol
 
 from agentproof.distributed_worker import (
@@ -105,6 +105,7 @@ class BrowserWorkerService:
             return 0
         # Keep older queue adapters working while allowing PostgreSQL reapers
         # to bound each recovery pass explicitly.
+        parameters: Mapping[str, inspect.Parameter]
         try:
             parameters = inspect.signature(reaper).parameters
         except (TypeError, ValueError):
