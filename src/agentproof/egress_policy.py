@@ -78,10 +78,18 @@ def validate_public_dns_answers(addresses: Iterable[str]) -> tuple[str, ...]:
             address = ipaddress.ip_address(value)
         except (TypeError, ValueError) as exc:
             raise EgressPolicyError("resolver returned an invalid IP address") from exc
+        # IPv4-mapped IPv6 addresses create an alternate representation of an
+        # IPv4 destination. Reject them even when the embedded IPv4 address is
+        # globally routable so every permitted destination has one canonical
+        # address family and cannot exploit downstream IPv4/IPv6 policy drift.
+        mapped_ipv4 = (
+            isinstance(address, ipaddress.IPv6Address)
+            and address.ipv4_mapped is not None
+        )
         # Python ipaddress currently reports multicast ranges as is_global.
         # They are never valid unicast egress destinations, so reject them
         # explicitly rather than relying on is_global alone.
-        if not address.is_global or address.is_multicast:
+        if not address.is_global or address.is_multicast or mapped_ipv4:
             raise EgressPolicyError("DNS answer includes a non-public or special-use IP")
         parsed.add(address)
     if not parsed:
