@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import Any
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 
 MAX_CHECKPOINT_BYTES = 65_536
+MAX_CHECKPOINT_DEPTH = 64
 _CHECKPOINT_KEY = re.compile(r"^[a-z][a-z0-9_.-]{0,95}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
@@ -38,6 +40,45 @@ class WorkflowCheckpoint:
     state_digest: str
     idempotency_key: str
     created_at: str
+
+
+def _validate_json_value(value: Any, *, depth: int = 0, active: set[int] | None = None) -> None:
+    """Accept only unambiguous JSON values with string object keys and bounded depth."""
+    if depth > MAX_CHECKPOINT_DEPTH:
+        raise ValueError("checkpoint state exceeds maximum JSON nesting depth")
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("checkpoint state cannot contain non-finite numbers")
+        return
+    if active is None:
+        active = set()
+    if isinstance(value, Mapping):
+        identity = id(value)
+        if identity in active:
+            raise ValueError("checkpoint state cannot contain circular references")
+        active.add(identity)
+        try:
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    raise ValueError("checkpoint object keys must be strings")
+                _validate_json_value(item, depth=depth + 1, active=active)
+        finally:
+            active.remove(identity)
+        return
+    if isinstance(value, list):
+        identity = id(value)
+        if identity in active:
+            raise ValueError("checkpoint state cannot contain circular references")
+        active.add(identity)
+        try:
+            for item in value:
+                _validate_json_value(item, depth=depth + 1, active=active)
+        finally:
+            active.remove(identity)
+        return
+    raise ValueError("checkpoint state must contain only strict JSON values")
 
 
 class PostgresWorkflowCheckpointStore:
@@ -67,6 +108,7 @@ class PostgresWorkflowCheckpointStore:
     def _state(state: Mapping[str, Any]) -> tuple[str, str]:
         if not isinstance(state, Mapping):
             raise ValueError("checkpoint state must be a mapping")
+        _validate_json_value(state)
         try:
             encoded = json.dumps(
                 dict(state),
@@ -75,11 +117,12 @@ class PostgresWorkflowCheckpointStore:
                 ensure_ascii=False,
                 allow_nan=False,
             )
-        except (TypeError, ValueError) as exc:
-            raise ValueError("checkpoint state must contain JSON-compatible values") from exc
-        if len(encoded.encode("utf-8")) > MAX_CHECKPOINT_BYTES:
+            payload = encoded.encode("utf-8")
+        except (TypeError, ValueError, RecursionError, UnicodeEncodeError) as exc:
+            raise ValueError("checkpoint state must contain valid strict JSON values") from exc
+        if len(payload) > MAX_CHECKPOINT_BYTES:
             raise ValueError("checkpoint state exceeds 64 KiB")
-        return encoded, hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        return encoded, hashlib.sha256(payload).hexdigest()
 
     @staticmethod
     def _from_row(row: tuple[Any, ...]) -> WorkflowCheckpoint:
@@ -98,10 +141,7 @@ class PostgresWorkflowCheckpointStore:
             raise ValueError("stored workflow checkpoint digest is malformed")
         if not isinstance(created_at, datetime):
             raise ValueError("stored workflow checkpoint timestamp is invalid")
-        canonical = json.dumps(
-            state, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        )
-        actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        canonical, actual_digest = PostgresWorkflowCheckpointStore._state(state)
         if actual_digest != digest.strip():
             raise ValueError("stored workflow checkpoint digest verification failed")
         return WorkflowCheckpoint(
@@ -109,7 +149,7 @@ class PostgresWorkflowCheckpointStore:
             run_id=run_id,
             sequence=sequence,
             checkpoint_key=checkpoint_key,
-            state=state,
+            state=json.loads(canonical),
             state_digest=digest.strip(),
             idempotency_key=idem,
             created_at=created_at.isoformat(),
