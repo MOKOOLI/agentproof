@@ -303,3 +303,58 @@ def test_distributed_worker_validates_execution_deadline() -> None:
             assert "execution_timeout_seconds" in str(exc)
         else:
             raise AssertionError("invalid execution deadline was accepted")
+
+
+
+def test_distributed_worker_completes_before_configured_execution_deadline() -> None:
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", lease_seconds=3,
+        heartbeat_interval_seconds=0.01, execution_timeout_seconds=1,
+    )
+
+    async def execute(_job: BrowserJob) -> None:
+        await asyncio.sleep(0.01)
+
+    result = asyncio.run(worker.run_once(execute))
+
+    assert result.status == "succeeded"
+    assert queue.acknowledged
+    assert queue.failed is None
+
+
+def test_distributed_worker_lease_loss_takes_precedence_over_execution_timeout() -> None:
+    queue = FakeQueue(heartbeat_ok=False)
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", lease_seconds=3,
+        heartbeat_interval_seconds=0.01, execution_timeout_seconds=0.2,
+    )
+    cancelled = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    result = asyncio.run(worker.run_once(execute))
+
+    assert result.status == "lease_lost"
+    assert result.error_code == "lease_fenced"
+    assert cancelled.is_set()
+    assert queue.failed is None
+    assert not queue.acknowledged
+
+
+def test_distributed_worker_rejects_nan_execution_deadline() -> None:
+    queue = FakeQueue()
+    try:
+        LeasedBrowserWorker(
+            queue, worker_id="worker-a", lease_seconds=3,
+            execution_timeout_seconds=float("nan"),
+        )
+    except ValueError as exc:
+        assert "execution_timeout_seconds" in str(exc)
+    else:
+        raise AssertionError("NaN execution deadline should be rejected")
