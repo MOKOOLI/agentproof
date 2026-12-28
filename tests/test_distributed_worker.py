@@ -187,11 +187,15 @@ def test_distributed_worker_run_forever_polls_until_graceful_stop() -> None:
     claims = 0
     original_claim = queue.claim
 
-    def claim_once(worker_id: str, *, lease_seconds: int = 60):
+    def claim_once(
+        worker_id: str, *, lease_seconds: int = 60, job_kind: str | None = None
+    ):
         nonlocal claims
         claims += 1
         if claims == 1:
-            return original_claim(worker_id, lease_seconds=lease_seconds)
+            return original_claim(
+                worker_id, lease_seconds=lease_seconds, job_kind=job_kind
+            )
         return None
 
     queue.claim = claim_once  # type: ignore[method-assign]
