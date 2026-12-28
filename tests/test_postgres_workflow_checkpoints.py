@@ -124,3 +124,33 @@ def test_checkpoint_rejects_unsafe_or_unbounded_payloads() -> None:
             )
     finally:
         _drop_schema(schema)
+
+
+def test_checkpoint_rows_are_immutable_at_database_boundary() -> None:
+    schema, store, run = _stores()
+    try:
+        saved = store.save(
+            "tenant-a", run.run_id, "step.started",
+            {"step": 1}, expected_sequence=0, idempotency_key="immutable-1",
+        )
+        with store.run_store._tenant_connection("tenant-a") as connection:
+            with connection.cursor() as cursor:
+                with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+                    cursor.execute(
+                        "UPDATE agentproof_workflow_checkpoints "
+                        "SET checkpoint_key = %s WHERE tenant_id = %s AND run_id = %s",
+                        ("step.rewritten", "tenant-a", run.run_id),
+                    )
+            connection.rollback()
+        with store.run_store._tenant_connection("tenant-a") as connection:
+            with connection.cursor() as cursor:
+                with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+                    cursor.execute(
+                        "DELETE FROM agentproof_workflow_checkpoints "
+                        "WHERE tenant_id = %s AND run_id = %s",
+                        ("tenant-a", run.run_id),
+                    )
+            connection.rollback()
+        assert store.latest("tenant-a", run.run_id) == saved
+    finally:
+        _drop_schema(schema)
