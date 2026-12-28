@@ -101,7 +101,10 @@ class BrowserWorkerService:
             return 0
         # Keep older queue adapters working while allowing PostgreSQL reapers
         # to bound each recovery pass explicitly.
-        parameters = inspect.signature(reaper).parameters
+        try:
+            parameters = inspect.signature(reaper).parameters
+        except (TypeError, ValueError):
+            parameters = {}
         supports_batch = "batch_size" in parameters or any(
             item.kind is inspect.Parameter.VAR_KEYWORD
             for item in parameters.values()
