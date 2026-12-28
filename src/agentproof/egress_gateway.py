@@ -103,6 +103,12 @@ class EgressGateway:
             or context.verify_mode != ssl.CERT_REQUIRED
         ):
             raise ValueError("TLS context must verify certificates and hostnames")
+        minimum_tls_version = getattr(context, "minimum_version", None)
+        if (
+            not isinstance(minimum_tls_version, ssl.TLSVersion)
+            or minimum_tls_version < ssl.TLSVersion.TLSv1_2
+        ):
+            raise ValueError("TLS context must require TLS 1.2 or newer")
 
         self._signing_key = signing_key
         self._capability_store = capability_store
@@ -183,5 +189,12 @@ class EgressGateway:
                 last_error = exc
                 if raw_socket is not None:
                     raw_socket.close()
+            except Exception:
+                # A custom TLS wrapper or socket adapter may raise outside the
+                # standard socket/SSL exception hierarchy. Never leak the
+                # connected raw socket when ownership was not transferred.
+                if raw_socket is not None:
+                    raw_socket.close()
+                raise
 
         raise EgressGatewayError("all pinned destination addresses failed") from last_error
