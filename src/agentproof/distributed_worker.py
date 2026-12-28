@@ -170,10 +170,9 @@ class LeasedBrowserWorker:
                 # A deadline is a terminal execution failure by default: browser
                 # side effects may already have occurred, so never retry blindly.
                 execution_task.cancel()
-                try:
-                    await execution_task
-                except asyncio.CancelledError:
-                    pass
+                # Cancellation is cooperative; bound cleanup waiting so a
+                # stuck executor cannot pin this worker indefinitely.
+                await asyncio.wait({execution_task}, timeout=1.0)
                 stop.set()
                 lease_lost = await heartbeat_task
                 if lease_lost:
@@ -192,10 +191,8 @@ class LeasedBrowserWorker:
                 return WorkerOutcome("timed_out", job, "ExecutionTimeout")
             if heartbeat_task in done and heartbeat_task.result():
                 execution_task.cancel()
-                try:
-                    await execution_task
-                except asyncio.CancelledError:
-                    pass
+                # Do not let a non-cooperative executor hold the worker forever.
+                await asyncio.wait({execution_task}, timeout=1.0)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
 
             try:
@@ -245,10 +242,7 @@ class LeasedBrowserWorker:
                     pass
             if not execution_task.done():
                 execution_task.cancel()
-                try:
-                    await execution_task
-                except asyncio.CancelledError:
-                    pass
+                await asyncio.wait({execution_task}, timeout=1.0)
 
 
     async def run_forever(
