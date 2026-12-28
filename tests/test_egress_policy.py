@@ -65,6 +65,8 @@ def test_dns_answer_set_is_sorted_deduplicated_and_public() -> None:
         "ff02::1",
         "ff05::1",
         "2001:db8::1",
+        "::ffff:8.8.8.8",
+        "::ffff:808:808",
     ],
 )
 def test_non_public_dns_answer_is_rejected(address: str) -> None:
