@@ -255,3 +255,35 @@ def test_postgres_queue_reaper_dead_letters_exhausted_jobs() -> None:
         assert recovered.lease_token is None
     finally:
         drop_table(table)
+
+
+
+def test_postgres_queue_concurrent_worker_pools_claim_only_their_job_kind() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        for index in range(5):
+            queue.enqueue("tenant-a", f"run-pool-{index}")
+            queue.enqueue_resume("tenant-a", f"run-pool-{index}", f"attempt-{index}")
+
+        requests = [
+            ("run", index) for index in range(8)
+        ] + [
+            ("resume", index) for index in range(8)
+        ]
+
+        def claim(request: tuple[str, int]):
+            kind, index = request
+            return queue.claim(
+                f"{kind}-worker-{index}", job_kind=kind  # type: ignore[arg-type]
+            )
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            claimed = [job for job in executor.map(claim, requests) if job is not None]
+
+        assert len(claimed) == 10
+        assert len({job.job_id for job in claimed}) == 10
+        assert sum(job.job_kind == "run" for job in claimed) == 5
+        assert sum(job.job_kind == "resume" for job in claimed) == 5
+    finally:
+        drop_table(table)
