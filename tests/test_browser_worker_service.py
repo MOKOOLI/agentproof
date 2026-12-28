@@ -191,12 +191,12 @@ def test_service_run_batch_reaps_and_dispatches_once_for_multiple_jobs():
     queue = MultiQueue()
     worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
     dispatcher = _Dispatcher()
-    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
     observed = []
 
     async def execute(job):
         observed.append(job.run_id)
 
+    router = BrowserExecutorRouter(execute, _ResumeNoop(), worker_id="worker-a")
     service = BrowserWorkerService(
         worker, router, dispatcher, tenant_ids=lambda: ("tenant-a",),
         max_jobs_per_cycle=3,
@@ -231,7 +231,6 @@ def test_service_run_batch_stops_between_jobs_when_shutdown_requested():
     queue = MultiQueue()
     worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
     dispatcher = _Dispatcher()
-    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
     stop = asyncio.Event()
     observed = []
 
@@ -239,6 +238,7 @@ def test_service_run_batch_stops_between_jobs_when_shutdown_requested():
         observed.append(job.run_id)
         stop.set()
 
+    router = BrowserExecutorRouter(execute, _ResumeNoop(), worker_id="worker-a")
     service = BrowserWorkerService(
         worker, router, dispatcher, tenant_ids=lambda: (),
         max_jobs_per_cycle=5,
