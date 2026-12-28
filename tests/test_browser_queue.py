@@ -136,13 +136,29 @@ def test_postgres_queue_keeps_resume_attempts_distinct_and_idempotent() -> None:
         assert queue.get_resume("tenant-a", "attempt-1").job_id == resume.job_id  # type: ignore[union-attr]
         assert queue.get_resume("tenant-b", "attempt-1") is None
 
-        claimed = [queue.claim("resume-worker") for _ in range(3)]
-        jobs = [job for job in claimed if job is not None]
-        assert len(jobs) == 3
-        assert {job.job_kind for job in jobs} == {"run", "resume"}
-        assert {job.attempt_id for job in jobs if job.job_kind == "resume"} == {
+        # Dedicated worker pools must never lease the other executor's job kind.
+        run_job = queue.claim("normal-worker", job_kind="run")
+        resume_one = queue.claim("resume-worker", job_kind="resume")
+        resume_two = queue.claim("resume-worker", job_kind="resume")
+
+        assert run_job is not None and run_job.job_kind == "run"
+        assert resume_one is not None and resume_one.job_kind == "resume"
+        assert resume_two is not None and resume_two.job_kind == "resume"
+        assert {resume_one.attempt_id, resume_two.attempt_id} == {
             "attempt-1", "attempt-2"
         }
+        assert queue.claim("normal-worker", job_kind="run") is None
+        assert queue.claim("resume-worker", job_kind="resume") is None
     finally:
         drop_table(table)
 
+
+
+def test_postgres_queue_rejects_unknown_worker_pool_kind() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        with pytest.raises(ValueError, match="job_kind"):
+            queue.claim("worker", job_kind="admin")  # type: ignore[arg-type]
+    finally:
+        drop_table(table)
