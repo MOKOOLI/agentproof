@@ -31,15 +31,32 @@ An unfiltered worker remains available for backward compatibility, but
 production deployments should use separate process identities and execution
 boundaries for the two pools.
 
+## Queue snapshots
+
+For a compact aggregate snapshot, use the observable queue adapter:
+
+```python
+from agentproof.queue_observability import ObservablePostgresBrowserJobQueue
+
+queue = ObservablePostgresBrowserJobQueue(database_url)
+snapshot = queue.stats()
+```
+
+The snapshot is one aggregate SQL row and reports counts for pending, leased,
+succeeded, dead, and expired leases; pending counts and oldest-pending ages are
+also split across the fixed `run` and `resume` job kinds. An age is `None`
+when that bucket has no pending jobs. The query intentionally does not group
+by tenant and never returns tenant IDs, run IDs, URLs, page content, or secrets.
+
+Export these values as gauges using only fixed status/job-kind labels. Keep
+tenant-specific diagnostics in a separate access-controlled system rather than
+turning tenant identifiers into metric labels.
+
 ## Operational metrics
 
-Export bounded-cardinality metrics without tenant IDs, URLs, page text, or
-secrets as labels:
+In addition to the snapshot, deployments should track:
 
-- pending jobs by job kind;
-- oldest pending-job age by job kind;
 - expired leases recovered per batch;
-- dead-letter count and retry attempts;
 - lease heartbeat failures and stale-token rejections;
 - queue claim latency and empty-poll rate.
 
@@ -49,7 +66,8 @@ only in access-controlled diagnostic logs with an explicit retention policy.
 
 ## Limits
 
-Bounded reaping limits each transaction's row set; it does not itself enforce
+The snapshot is aggregate visibility, not a quota or admission-control system.
+Bounded reaping limits each transaction's row set; neither feature enforces
 global tenant quotas, worker concurrency, CPU/memory limits, or browser sandbox
-isolation. It is queue recovery machinery, not evidence that a hosted browser
+isolation. These are queue operations, not evidence that a hosted browser
 execution environment is production-safe.
