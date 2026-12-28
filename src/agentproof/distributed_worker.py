@@ -121,12 +121,19 @@ class LeasedBrowserWorker:
         """Claim and execute at most one job; never trust queue data as a plan."""
         if not callable(executor):
             raise ValueError("executor must be callable")
-        job = await asyncio.to_thread(
-            self.queue.claim,
-            self.worker_id,
-            lease_seconds=self.lease_seconds,
-            job_kind=self.job_kind,
-        )
+        if self.job_kind is None:
+            # Preserve compatibility with queue adapters that implement the
+            # original unfiltered claim contract.
+            job = await asyncio.to_thread(
+                self.queue.claim, self.worker_id, lease_seconds=self.lease_seconds
+            )
+        else:
+            job = await asyncio.to_thread(
+                self.queue.claim,
+                self.worker_id,
+                lease_seconds=self.lease_seconds,
+                job_kind=self.job_kind,
+            )
         if job is None:
             return WorkerOutcome("empty", None)
         token = job.lease_token
