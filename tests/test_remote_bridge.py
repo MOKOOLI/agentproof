@@ -51,11 +51,8 @@ def encoded(command) -> str:
 def test_remote_bridge_dispatches_only_allowlisted_read_only_operations() -> None:
     dispatcher, relay = build_dispatcher()
     command = make_command(
-        signing_key=b"b" * 32,
-        tenant_id="tenant-a",
-        run_id="run-a",
-        action="navigate",
-        payload={"url": "https://www.linkedin.com/feed/"},
+        signing_key=b"b" * 32, tenant_id="tenant-a", run_id="run-a",
+        action="navigate", payload={"url": "https://www.linkedin.com/feed/"},
     )
     result = asyncio.run(dispatcher.dispatch(encoded(command)))
     assert result["ok"] is True
@@ -126,6 +123,8 @@ def test_remote_bridge_rejects_expired_command() -> None:
         "https://user:pass@www.linkedin.com/",
         "file:///etc/passwd",
         "https:///missing-host",
+        "https://linkedin.com:8443/",
+        "https://evil.example/",
     ],
 )
 def test_remote_bridge_rejects_unsafe_navigation_urls(url) -> None:
@@ -134,7 +133,7 @@ def test_remote_bridge_rejects_unsafe_navigation_urls(url) -> None:
         signing_key=b"b" * 32, tenant_id="tenant-a", run_id="run-a",
         action="navigate", payload={"url": url},
     )
-    with pytest.raises(RemoteBridgeError, match="HTTPS"):
+    with pytest.raises(RemoteBridgeError, match="navigation target"):
         asyncio.run(dispatcher.dispatch(encoded(command)))
     assert relay.calls == []
 
@@ -181,6 +180,12 @@ def test_remote_bridge_requires_wss_and_long_connect_token() -> None:
         OutboundRemoteBridge("ws://bridge.example/ws", "x" * 32, dispatcher)
     with pytest.raises(ValueError, match="connect_token"):
         OutboundRemoteBridge("wss://bridge.example/ws", "short", dispatcher)
+    with pytest.raises(ValueError, match="wss"):
+        OutboundRemoteBridge(
+            "wss://bridge.example/ws?token=leaked", "x" * 32, dispatcher,
+        )
+    with pytest.raises(ValueError, match="connect_token"):
+        OutboundRemoteBridge("wss://bridge.example/ws", "x" * 23 + "\n", dispatcher)
 
 
 def test_outbound_bridge_stops_while_waiting_for_remote_command() -> None:
