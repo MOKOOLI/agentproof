@@ -160,3 +160,103 @@ def test_service_validates_reaper_batch_size():
                 worker, router, dispatcher, tenant_ids=lambda: (),
                 reap_batch_size=invalid,
             )
+
+
+
+def test_service_run_batch_reaps_and_dispatches_once_for_multiple_jobs():
+    class MultiQueue(_Queue):
+        def __init__(self):
+            super().__init__()
+            self.remaining = 3
+
+        def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
+            self.claimed_kind = job_kind
+            if self.remaining == 0:
+                return None
+            self.remaining -= 1
+            return BrowserJob(
+                job_id=f"job-{self.remaining}",
+                tenant_id="tenant-a",
+                run_id=f"run-{self.remaining}",
+                status="leased",
+                attempts=1,
+                max_attempts=3,
+                available_at=__import__("datetime").datetime.now().astimezone(),
+                lease_owner=worker_id,
+                lease_token=f"token-{self.remaining}",
+                lease_expires_at=__import__("datetime").datetime.now().astimezone(),
+                last_error=None,
+            )
+
+    queue = MultiQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    observed = []
+
+    async def execute(job):
+        observed.append(job.run_id)
+
+    service = BrowserWorkerService(
+        worker, router, dispatcher, tenant_ids=lambda: ("tenant-a",),
+        max_jobs_per_cycle=3,
+    )
+    outcomes = asyncio.run(service.run_batch())
+
+    assert len(outcomes) == 3
+    assert [item.status for item in outcomes] == ["succeeded"] * 3
+    assert len(observed) == 3
+    assert queue.reaped == 1
+    assert dispatcher.calls == [("tenant-a", 50, 3)]
+
+
+def test_service_run_batch_stops_between_jobs_when_shutdown_requested():
+    class MultiQueue(_Queue):
+        def __init__(self):
+            super().__init__()
+            self.claims = 0
+
+        def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
+            self.claims += 1
+            return BrowserJob(
+                job_id=f"job-{self.claims}", tenant_id="tenant-a",
+                run_id=f"run-{self.claims}", status="leased", attempts=1,
+                max_attempts=3,
+                available_at=__import__("datetime").datetime.now().astimezone(),
+                lease_owner=worker_id, lease_token=f"token-{self.claims}",
+                lease_expires_at=__import__("datetime").datetime.now().astimezone(),
+                last_error=None,
+            )
+
+    queue = MultiQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    stop = asyncio.Event()
+    observed = []
+
+    async def execute(job):
+        observed.append(job.run_id)
+        stop.set()
+
+    service = BrowserWorkerService(
+        worker, router, dispatcher, tenant_ids=lambda: (),
+        max_jobs_per_cycle=5,
+    )
+    outcomes = asyncio.run(service.run_batch(stop_event=stop))
+
+    assert len(outcomes) == 1
+    assert observed == ["run-1"]
+    assert queue.claims == 1
+
+
+def test_service_validates_max_jobs_per_cycle():
+    worker = LeasedBrowserWorker(_Queue(), worker_id="worker-a")
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    for invalid in (0, -1, 501, True, 2.5):
+        with pytest.raises(ValueError, match="max_jobs_per_cycle"):
+            BrowserWorkerService(
+                worker, router, dispatcher, tenant_ids=lambda: (),
+                max_jobs_per_cycle=invalid,
+            )
