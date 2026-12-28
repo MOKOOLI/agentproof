@@ -25,3 +25,22 @@ DROP POLICY IF EXISTS tenant_isolation ON agentproof_workflow_checkpoints;
 CREATE POLICY tenant_isolation ON agentproof_workflow_checkpoints
     USING (tenant_id = current_setting('agentproof.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('agentproof.tenant_id', true));
+
+
+-- Enforce append-only semantics at the database boundary, not just in the API.
+CREATE OR REPLACE FUNCTION agentproof_reject_workflow_checkpoint_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'workflow checkpoints are append-only'
+        USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS agentproof_workflow_checkpoints_immutable
+    ON agentproof_workflow_checkpoints;
+CREATE TRIGGER agentproof_workflow_checkpoints_immutable
+    BEFORE UPDATE OR DELETE ON agentproof_workflow_checkpoints
+    FOR EACH ROW
+    EXECUTE FUNCTION agentproof_reject_workflow_checkpoint_mutation();
