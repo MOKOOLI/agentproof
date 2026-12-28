@@ -260,3 +260,46 @@ def test_distributed_worker_rejects_unknown_job_kind() -> None:
         assert "job_kind" in str(exc)
     else:
         raise AssertionError("unknown job kind should be rejected")
+
+
+
+def test_distributed_worker_enforces_execution_deadline_and_fences_completion() -> None:
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(
+        queue,
+        worker_id="worker-a",
+        lease_seconds=3,
+        heartbeat_interval_seconds=0.01,
+        execution_timeout_seconds=0.03,
+    )
+    cancelled = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    result = asyncio.run(worker.run_once(execute))
+    assert result.status == "timed_out"
+    assert result.error_code == "ExecutionTimeout"
+    assert cancelled.is_set()
+    assert queue.failed == {"error": "ExecutionTimeout", "retryable": False}
+    assert not queue.acknowledged
+
+
+def test_distributed_worker_validates_execution_deadline() -> None:
+    queue = FakeQueue()
+    for invalid in (0, -1, 86_401, True, float("inf"), "10"):
+        try:
+            LeasedBrowserWorker(
+                queue,
+                worker_id="worker-a",
+                lease_seconds=3,
+                execution_timeout_seconds=invalid,  # type: ignore[arg-type]
+            )
+        except ValueError as exc:
+            assert "execution_timeout_seconds" in str(exc)
+        else:
+            raise AssertionError("invalid execution deadline was accepted")
