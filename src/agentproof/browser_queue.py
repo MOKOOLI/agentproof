@@ -160,14 +160,17 @@ class PostgresBrowserJobQueue:
                 "tenant_max_active", tenant_max_active, 100_000
             )
 
-    def _lock_and_check_tenant_capacity(
-        self, cursor: Any, tenant_id: str, tenant_max_active: int
-    ) -> None:
+    @staticmethod
+    def _lock_tenant_admission(cursor: Any, tenant_id: str) -> None:
         """Serialize quota-bearing admissions for one tenant within this transaction."""
         cursor.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (tenant_id,),
         )
+
+    def _check_tenant_capacity(
+        self, cursor: Any, tenant_id: str, tenant_max_active: int
+    ) -> None:
         cursor.execute(
             f"""
             SELECT COUNT(*) FROM {self.table_name}
@@ -209,6 +212,7 @@ class PostgresBrowserJobQueue:
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
                 if tenant_max_active is not None:
+                    self._lock_tenant_admission(cursor, tenant_id)
                     cursor.execute(
                         f"""
                         SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
@@ -222,9 +226,7 @@ class PostgresBrowserJobQueue:
                     existing = cursor.fetchone()
                     if existing is not None:
                         return self._from_row(existing)
-                    self._lock_and_check_tenant_capacity(
-                        cursor, tenant_id, tenant_max_active
-                    )
+                    self._check_tenant_capacity(cursor, tenant_id, tenant_max_active)
                 cursor.execute(
                     f"""
                     INSERT INTO {self.table_name}
@@ -275,6 +277,7 @@ class PostgresBrowserJobQueue:
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
                 if tenant_max_active is not None:
+                    self._lock_tenant_admission(cursor, tenant_id)
                     cursor.execute(
                         f"""
                         SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
@@ -288,9 +291,7 @@ class PostgresBrowserJobQueue:
                     existing = cursor.fetchone()
                     if existing is not None:
                         return self._from_row(existing)
-                    self._lock_and_check_tenant_capacity(
-                        cursor, tenant_id, tenant_max_active
-                    )
+                    self._check_tenant_capacity(cursor, tenant_id, tenant_max_active)
                 cursor.execute(
                     f"""
                     INSERT INTO {self.table_name} (
