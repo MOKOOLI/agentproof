@@ -19,6 +19,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from agentproof.egress_policy import normalize_hostname
+
 
 class RemoteBridgeError(ValueError):
     """Raised when a remote bridge command is invalid or unauthorized."""
@@ -142,6 +144,7 @@ class RemoteBridgeDispatcher:
         tenant_id: str,
         run_id: str,
         replay_store: ReplayStore,
+        allowed_hosts: tuple[str, ...] = ("linkedin.com", "www.linkedin.com"),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         max_message_bytes: int = 16_384,
         max_result_bytes: int = 64_000,
@@ -153,6 +156,9 @@ class RemoteBridgeDispatcher:
             raise ValueError("tenant_id and run_id are required")
         if not callable(getattr(replay_store, "consume", None)):
             raise TypeError("replay_store must provide consume()")
+        if not allowed_hosts:
+            raise ValueError("allowed_hosts must not be empty")
+        self.allowed_hosts = frozenset(normalize_hostname(host) for host in allowed_hosts)
         if not 1024 <= max_message_bytes <= 1_048_576:
             raise ValueError("max_message_bytes is outside the supported range")
         if not 1024 <= max_result_bytes <= 1_048_576:
@@ -231,8 +237,19 @@ class RemoteBridgeDispatcher:
             if set(payload) != {"url"} or not isinstance(payload["url"], str):
                 raise RemoteBridgeError("navigate requires exactly one URL field")
             parsed = urlparse(payload["url"])
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-                raise RemoteBridgeError("navigation must use a credential-free HTTPS URL")
+            try:
+                hostname = normalize_hostname(parsed.hostname or "")
+                port = parsed.port
+            except (ValueError, RemoteBridgeError):
+                raise RemoteBridgeError("navigation target is invalid") from None
+            if (
+                parsed.scheme != "https"
+                or hostname not in self.allowed_hosts
+                or port not in (None, 443)
+                or parsed.username
+                or parsed.password
+            ):
+                raise RemoteBridgeError("navigation target is outside the exact HTTPS host allowlist")
             result = await self.relay.navigate(payload["url"])
         elif action == "status":
             result = await self.relay.status()
@@ -258,10 +275,13 @@ class OutboundRemoteBridge:
         reconnect_delay_seconds: float = 2.0,
     ) -> None:
         parsed = urlparse(uri)
-        if parsed.scheme != "wss" or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError("remote bridge URI must be a credential-free wss:// URL")
-        if not connect_token or len(connect_token) < 24:
-            raise ValueError("connect_token must contain at least 24 characters")
+        if (
+            parsed.scheme != "wss" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.query or parsed.fragment
+        ):
+            raise ValueError("remote bridge URI must be a credential-free wss:// URL without query or fragment")
+        if not re.fullmatch(r"[A-Za-z0-9._~-]{24,512}", connect_token):
+            raise ValueError("connect_token must be a 24-512 character URL-safe token")
         if not 0.1 <= reconnect_delay_seconds <= 60:
             raise ValueError("reconnect_delay_seconds must be between 0.1 and 60")
         self.uri = uri
@@ -309,7 +329,6 @@ class OutboundRemoteBridge:
                             try:
                                 response = await self.dispatcher.dispatch(raw)
                             except RemoteBridgeError:
-                                # Do not echo attacker-controlled details to the remote peer.
                                 response = {"version": 1, "ok": False, "error": "command_rejected"}
                             await websocket.send(
                                 json.dumps(response, ensure_ascii=False, separators=(",", ":"))
@@ -326,7 +345,6 @@ class OutboundRemoteBridge:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # The caller owns structured logging/metrics; never log tokens or payloads here.
                 if stop_event.is_set():
                     break
                 try:
