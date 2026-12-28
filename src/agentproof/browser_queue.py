@@ -12,6 +12,10 @@ from datetime import datetime
 from typing import Any, Literal
 
 
+class TenantQueueLimitExceeded(RuntimeError):
+    """Raised when a tenant reaches its configured active queue-job limit."""
+
+
 @dataclass(frozen=True, slots=True)
 class BrowserJob:
     job_id: str
@@ -150,6 +154,34 @@ class PostgresBrowserJobQueue:
         return BrowserJob(*row)
 
     @staticmethod
+    def _validate_tenant_limit(tenant_max_active: int | None) -> None:
+        if tenant_max_active is not None:
+            PostgresBrowserJobQueue._positive_int(
+                "tenant_max_active", tenant_max_active, 100_000
+            )
+
+    def _lock_and_check_tenant_capacity(
+        self, cursor: Any, tenant_id: str, tenant_max_active: int
+    ) -> None:
+        """Serialize quota-bearing admissions for one tenant within this transaction."""
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (tenant_id,),
+        )
+        cursor.execute(
+            f"""
+            SELECT COUNT(*) FROM {self.table_name}
+            WHERE tenant_id = %s AND status IN ('pending', 'leased')
+            """,
+            (tenant_id,),
+        )
+        active_count = int(cursor.fetchone()[0])
+        if active_count >= tenant_max_active:
+            raise TenantQueueLimitExceeded(
+                "tenant active browser-job limit reached"
+            )
+
+    @staticmethod
     def _validate_lease_identity(job_id: str, worker_id: str, lease_token: str) -> None:
         for name, value in (("job_id", job_id), ("worker_id", worker_id), ("lease_token", lease_token)):
             if not isinstance(value, str) or not value.strip():
@@ -162,11 +194,13 @@ class PostgresBrowserJobQueue:
         *,
         max_attempts: int = 3,
         available_at: datetime | None = None,
+        tenant_max_active: int | None = None,
     ) -> BrowserJob:
         for name, value in (("tenant_id", tenant_id), ("run_id", run_id)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
         self._positive_int("max_attempts", max_attempts, 100)
+        self._validate_tenant_limit(tenant_max_active)
         if available_at is not None and (
             available_at.tzinfo is None or available_at.utcoffset() is None
         ):
@@ -174,6 +208,23 @@ class PostgresBrowserJobQueue:
         job_id = uuid.uuid4().hex
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if tenant_max_active is not None:
+                    cursor.execute(
+                        f"""
+                        SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
+                               available_at, lease_owner, lease_token, lease_expires_at, last_error,
+                               job_kind, attempt_id
+                        FROM {self.table_name}
+                        WHERE tenant_id = %s AND run_id = %s AND job_kind = 'run'
+                        """,
+                        (tenant_id, run_id),
+                    )
+                    existing = cursor.fetchone()
+                    if existing is not None:
+                        return self._from_row(existing)
+                    self._lock_and_check_tenant_capacity(
+                        cursor, tenant_id, tenant_max_active
+                    )
                 cursor.execute(
                     f"""
                     INSERT INTO {self.table_name}
@@ -206,6 +257,7 @@ class PostgresBrowserJobQueue:
         *,
         max_attempts: int = 3,
         available_at: datetime | None = None,
+        tenant_max_active: int | None = None,
     ) -> BrowserJob:
         """Enqueue one distinct job per immutable approved resume attempt."""
         for name, value in (
@@ -214,6 +266,7 @@ class PostgresBrowserJobQueue:
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
         self._positive_int("max_attempts", max_attempts, 100)
+        self._validate_tenant_limit(tenant_max_active)
         if available_at is not None and (
             available_at.tzinfo is None or available_at.utcoffset() is None
         ):
@@ -221,6 +274,23 @@ class PostgresBrowserJobQueue:
         job_id = uuid.uuid4().hex
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if tenant_max_active is not None:
+                    cursor.execute(
+                        f"""
+                        SELECT job_id, tenant_id, run_id, status, attempts, max_attempts,
+                               available_at, lease_owner, lease_token, lease_expires_at,
+                               last_error, job_kind, attempt_id
+                        FROM {self.table_name}
+                        WHERE tenant_id = %s AND attempt_id = %s AND job_kind = 'resume'
+                        """,
+                        (tenant_id, attempt_id),
+                    )
+                    existing = cursor.fetchone()
+                    if existing is not None:
+                        return self._from_row(existing)
+                    self._lock_and_check_tenant_capacity(
+                        cursor, tenant_id, tenant_max_active
+                    )
                 cursor.execute(
                     f"""
                     INSERT INTO {self.table_name} (
