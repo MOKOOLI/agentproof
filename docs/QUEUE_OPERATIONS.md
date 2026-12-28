@@ -1,4 +1,4 @@
-# Queue recovery and worker-pool operations
+# Queue recovery, worker-pool, and tenant admission operations
 
 ## Bounded lease recovery
 
@@ -31,6 +31,29 @@ An unfiltered worker remains available for backward compatibility, but
 production deployments should use separate process identities and execution
 boundaries for the two pools.
 
+## Tenant queue admission limits
+
+Both `enqueue` and `enqueue_resume` accept an optional `tenant_max_active`
+limit. It counts pending and leased jobs across both job kinds; succeeded and
+dead jobs do not consume capacity.
+
+```python
+queue.enqueue(tenant_id, run_id, tenant_max_active=25)
+queue.enqueue_resume(
+    tenant_id, run_id, approval_attempt_id, tenant_max_active=25
+)
+```
+
+Quota-bearing admissions serialize with a tenant-scoped PostgreSQL advisory
+transaction lock, then count active jobs and insert. Different tenants can
+admit independently. Idempotent retries return the existing job without
+consuming another slot, including at the quota ceiling.
+
+Every producer for a quota-enforced tenant must consistently pass the limit.
+Calls omitting it retain legacy unbounded behavior and must not be exposed to
+untrusted producers. The guard limits queued work only; it does not constrain
+CPU, memory, browser processes, bandwidth, or external tasks already running.
+
 ## Queue snapshots
 
 For a compact aggregate snapshot, use the observable queue adapter:
@@ -54,20 +77,14 @@ turning tenant identifiers into metric labels.
 
 ## Operational metrics
 
-In addition to the snapshot, deployments should track:
-
-- expired leases recovered per batch;
-- lease heartbeat failures and stale-token rejections;
-- queue claim latency and empty-poll rate.
-
-Alert on sustained growth in oldest pending age, repeated recovery batches
-that never drain, dead-letter spikes, or heartbeat failures. Inspect job IDs
-only in access-controlled diagnostic logs with an explicit retention policy.
+Track expired leases recovered per batch, lease heartbeat failures,
+stale-token rejections, queue claim latency, and empty-poll rate. Alert on
+sustained growth in oldest pending age, repeated recovery batches that never
+drain, dead-letter spikes, or heartbeat failures.
 
 ## Limits
 
-The snapshot is aggregate visibility, not a quota or admission-control system.
-Bounded reaping limits each transaction's row set; neither feature enforces
-global tenant quotas, worker concurrency, CPU/memory limits, or browser sandbox
-isolation. These are queue operations, not evidence that a hosted browser
-execution environment is production-safe.
+Queue admission and aggregate visibility are not complete resource isolation.
+These mechanisms do not enforce global CPU/memory budgets, browser process
+limits, network egress controls, or OS/container sandboxing. They are not
+evidence that hosted browser execution is production-safe.
