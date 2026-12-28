@@ -9,7 +9,6 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from agentproof.browser_runs import BrowserRunStatus
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_workflow_checkpoints import (
     CheckpointConflict,
