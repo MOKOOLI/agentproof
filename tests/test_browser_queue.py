@@ -109,7 +109,7 @@ def test_postgres_queue_reaps_expired_lease() -> None:
                     "WHERE job_id = %s",
                     (leased.job_id,),
                 )
-        assert queue.reap_expired() == 1
+        assert queue.reap_expired(batch_size=1) == 1
         recovered = queue.get("tenant-a", "run-expired")
         assert recovered is not None
         assert recovered.status == "pending"
@@ -160,5 +160,45 @@ def test_postgres_queue_rejects_unknown_worker_pool_kind() -> None:
     try:
         with pytest.raises(ValueError, match="job_kind"):
             queue.claim("worker", job_kind="admin")  # type: ignore[arg-type]
+    finally:
+        drop_table(table)
+
+
+
+def test_postgres_queue_reaps_expired_leases_in_bounded_batches() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        jobs = [
+            queue.enqueue("tenant-a", f"run-batch-{index}", max_attempts=3)
+            for index in range(3)
+        ]
+        leased = [queue.claim(f"worker-{index}", lease_seconds=60) for index in range(3)]
+        assert all(job is not None for job in leased)
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET lease_expires_at = "
+                    "NOW() - INTERVAL '1 second' WHERE status = 'leased'"
+                )
+
+        assert queue.reap_expired(batch_size=2) == 2
+        remaining = queue.reap_expired(batch_size=2)
+        assert remaining == 1
+        assert queue.reap_expired(batch_size=2) == 0
+        recovered = [queue.get("tenant-a", job.run_id) for job in jobs]
+        assert all(job is not None and job.status == "pending" for job in recovered)
+        assert all(job is not None and job.lease_token is None for job in recovered)
+    finally:
+        drop_table(table)
+
+
+def test_postgres_queue_reaper_rejects_invalid_batch_size() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    try:
+        for invalid in (0, -1, 10_001, True, 1.5):
+            with pytest.raises(ValueError, match="batch_size"):
+                queue.reap_expired(batch_size=invalid)  # type: ignore[arg-type]
     finally:
         drop_table(table)
