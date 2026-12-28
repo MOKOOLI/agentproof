@@ -26,9 +26,17 @@ class FakeQueue:
         self.heartbeats = 0
         self.acknowledged = False
         self.failed: dict[str, object] | None = None
+        self.claimed_kind: str | None = None
 
-    def claim(self, worker_id: str, *, lease_seconds: int = 60) -> BrowserJob:
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: int = 60,
+        job_kind: str | None = None,
+    ) -> BrowserJob:
         assert worker_id == "worker-a"
+        self.claimed_kind = job_kind
         return self.job
 
     def heartbeat(
@@ -220,3 +228,31 @@ def test_distributed_worker_run_forever_validates_idle_interval() -> None:
         assert "idle_sleep_seconds" in str(exc)
     else:
         raise AssertionError("invalid idle interval was accepted")
+
+
+
+def test_distributed_worker_requests_only_its_configured_job_kind() -> None:
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", lease_seconds=3, job_kind="resume"
+    )
+
+    async def execute(job: BrowserJob) -> None:
+        assert job.run_id == "run-1"
+
+    result = asyncio.run(worker.run_once(execute))
+    assert result.status == "succeeded"
+    assert queue.claimed_kind == "resume"
+
+
+def test_distributed_worker_rejects_unknown_job_kind() -> None:
+    queue = FakeQueue()
+    try:
+        LeasedBrowserWorker(
+            queue, worker_id="worker-a", lease_seconds=3,
+            job_kind="maintenance",  # type: ignore[arg-type]
+        )
+    except ValueError as exc:
+        assert "job_kind" in str(exc)
+    else:
+        raise AssertionError("unknown job kind should be rejected")
