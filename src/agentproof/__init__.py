@@ -30,6 +30,12 @@ from agentproof.trusted_browser_resume_executor import TrustedBrowserResumeExecu
 from agentproof.isolated_playwright import IsolatedPlaywrightRuntimeFactory
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+from agentproof.postgres_workflow_checkpoints import (
+    CheckpointConflict,
+    CheckpointIdempotencyConflict,
+    PostgresWorkflowCheckpointStore,
+    WorkflowCheckpoint,
+)
 from agentproof.postgres_browser_plans import BrowserPlan, PostgresBrowserPlanStore
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.resume_authorization import (
@@ -75,6 +81,10 @@ __all__ = [
     "PostgresBrowserJobQueue",
     "PostgresBrowserOutboxDispatcher",
     "PostgresBrowserRunStore",
+    "CheckpointConflict",
+    "CheckpointIdempotencyConflict",
+    "WorkflowCheckpoint",
+    "PostgresWorkflowCheckpointStore",
     "BrowserPlan",
     "PostgresBrowserPlanStore",
     "PostgresBrowserApprovalStore",
