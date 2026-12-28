@@ -66,6 +66,7 @@ class LeasedBrowserWorker:
         retry_classifier: RetryClassifier | None = None,
         retry_delay_seconds: int = 5,
         job_kind: Literal["run", "resume"] | None = None,
+        execution_timeout_seconds: float | None = None,
     ) -> None:
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be a non-empty string")
@@ -86,7 +87,17 @@ class LeasedBrowserWorker:
         self.heartbeat_interval_seconds = float(interval)
         self.retry_classifier = retry_classifier or (lambda _exc: False)
         self.retry_delay_seconds = retry_delay_seconds
+        if execution_timeout_seconds is not None and (
+            isinstance(execution_timeout_seconds, bool)
+            or not isinstance(execution_timeout_seconds, (int, float))
+            or not 0 < execution_timeout_seconds <= 86_400
+        ):
+            raise ValueError("execution_timeout_seconds must be between 0 and 86400")
         self.job_kind = job_kind
+        self.execution_timeout_seconds = (
+            None if execution_timeout_seconds is None
+            else float(execution_timeout_seconds)
+        )
 
     async def _heartbeat_until_stopped(
         self, job: BrowserJob, stop: asyncio.Event,
@@ -152,8 +163,33 @@ class LeasedBrowserWorker:
             }
             done, _ = await asyncio.wait(
                 wait_set,
+                timeout=self.execution_timeout_seconds,
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            if not done:
+                # A deadline is a terminal execution failure by default: browser
+                # side effects may already have occurred, so never retry blindly.
+                execution_task.cancel()
+                try:
+                    await execution_task
+                except asyncio.CancelledError:
+                    pass
+                stop.set()
+                lease_lost = await heartbeat_task
+                if lease_lost:
+                    return WorkerOutcome("lease_lost", job, "lease_fenced")
+                accepted = await asyncio.to_thread(
+                    self.queue.fail,
+                    job.job_id,
+                    self.worker_id,
+                    token,
+                    error="ExecutionTimeout",
+                    retryable=False,
+                    retry_delay_seconds=self.retry_delay_seconds,
+                )
+                if not accepted:
+                    return WorkerOutcome("lease_lost", job, "lease_fenced")
+                return WorkerOutcome("timed_out", job, "ExecutionTimeout")
             if heartbeat_task in done and heartbeat_task.result():
                 execution_task.cancel()
                 try:
