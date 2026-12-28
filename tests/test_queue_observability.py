@@ -29,7 +29,8 @@ def test_queue_stats_empty_snapshot_has_zero_counts_and_no_ages() -> None:
     queue, table = make_queue()
     try:
         stats = queue.stats()
-        assert (stats.pending, stats.leased, stats.succeeded, stats.dead) == (0, 0, 0, 0)
+        counts = (stats.pending, stats.leased, stats.succeeded, stats.dead)
+        assert counts == (0, 0, 0, 0)
         assert stats.run_pending == stats.resume_pending == stats.expired_leases == 0
         assert stats.oldest_pending_seconds is None
         assert stats.oldest_run_pending_seconds is None
@@ -39,6 +40,7 @@ def test_queue_stats_empty_snapshot_has_zero_counts_and_no_ages() -> None:
 
 
 def test_queue_stats_aggregate_without_exposing_tenant_dimensions() -> None:
+    assert DSN is not None
     queue, table = make_queue()
     try:
         run = queue.enqueue("tenant-secret-a", "run-secret-a")
