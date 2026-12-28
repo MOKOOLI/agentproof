@@ -9,13 +9,19 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 from agentproof.browser_queue import BrowserJob
 
 
 class BrowserQueueProtocol(Protocol):
-    def claim(self, worker_id: str, *, lease_seconds: int = 60) -> BrowserJob | None: ...
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        lease_seconds: int = 60,
+        job_kind: Literal["run", "resume"] | None = None,
+    ) -> BrowserJob | None: ...
 
     def heartbeat(
         self, job_id: str, worker_id: str, lease_token: str, *,
@@ -59,9 +65,12 @@ class LeasedBrowserWorker:
         heartbeat_interval_seconds: float | None = None,
         retry_classifier: RetryClassifier | None = None,
         retry_delay_seconds: int = 5,
+        job_kind: Literal["run", "resume"] | None = None,
     ) -> None:
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be a non-empty string")
+        if job_kind not in (None, "run", "resume"):
+            raise ValueError("job_kind must be 'run', 'resume', or None")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 3 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer between 3 and 3600")
         interval = heartbeat_interval_seconds
@@ -77,6 +86,7 @@ class LeasedBrowserWorker:
         self.heartbeat_interval_seconds = float(interval)
         self.retry_classifier = retry_classifier or (lambda _exc: False)
         self.retry_delay_seconds = retry_delay_seconds
+        self.job_kind = job_kind
 
     async def _heartbeat_until_stopped(
         self, job: BrowserJob, stop: asyncio.Event,
@@ -112,7 +122,10 @@ class LeasedBrowserWorker:
         if not callable(executor):
             raise ValueError("executor must be callable")
         job = await asyncio.to_thread(
-            self.queue.claim, self.worker_id, lease_seconds=self.lease_seconds
+            self.queue.claim,
+            self.worker_id,
+            lease_seconds=self.lease_seconds,
+            job_kind=self.job_kind,
         )
         if job is None:
             return WorkerOutcome("empty", None)
