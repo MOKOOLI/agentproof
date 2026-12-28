@@ -65,3 +65,31 @@ admission and aggregate visibility are not resource isolation: they do not
 enforce CPU/memory budgets, browser process limits, network egress controls, or
 OS/container sandboxing. They are not evidence that hosted browser execution
 is production-safe.
+
+
+## Bounded browser execution
+
+Workers may opt into a hard async execution deadline:
+
+```python
+worker = LeasedBrowserWorker(
+    queue,
+    worker_id="browser-worker-1",
+    lease_seconds=90,
+    execution_timeout_seconds=900,
+)
+```
+
+The deadline is disabled by default for backward compatibility. When configured,
+it must be greater than zero and no more than 24 hours. If it expires, the
+worker cancels the executor task, stops heartbeats, verifies that its lease is
+still authoritative, and records a non-retryable `ExecutionTimeout` failure.
+It deliberately does not retry automatically: a timed-out browser action may
+already have produced an external side effect.
+
+Executors must handle `asyncio.CancelledError` and close browser contexts,
+pages, subprocesses, and temporary resources in `finally` blocks. Task
+cancellation is cooperative; it is not an OS-level kill boundary. A blocked
+native call, detached subprocess, or non-cooperative executor can outlive the
+async task. Production deployments still require process/container deadlines,
+resource limits, and OS/network isolation.
