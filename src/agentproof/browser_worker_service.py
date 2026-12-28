@@ -8,6 +8,7 @@ database, or sandbox configuration from request data.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Callable, Iterable
 from typing import Protocol
 
@@ -47,6 +48,7 @@ class BrowserWorkerService:
         dispatch_limit: int = 50,
         max_attempts: int = 3,
         idle_sleep_seconds: float = 1.0,
+        reap_batch_size: int = 100,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
             raise ValueError("worker must be a LeasedBrowserWorker")
@@ -64,6 +66,8 @@ class BrowserWorkerService:
                 raise ValueError(
                 f"{name} must be between 1 and {maximum}"
             )
+        if isinstance(reap_batch_size, bool) or not isinstance(reap_batch_size, int) or not 1 <= reap_batch_size <= 10_000:
+            raise ValueError("reap_batch_size must be an integer between 1 and 10000")
         if (
             isinstance(idle_sleep_seconds, bool)
             or not isinstance(idle_sleep_seconds, (int, float))
@@ -77,6 +81,7 @@ class BrowserWorkerService:
         self.dispatch_limit = dispatch_limit
         self.max_attempts = max_attempts
         self.idle_sleep_seconds = float(idle_sleep_seconds)
+        self.reap_batch_size = reap_batch_size
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
@@ -94,7 +99,19 @@ class BrowserWorkerService:
         reaper = getattr(self.worker.queue, "reap_expired", None)
         if not callable(reaper):
             return 0
-        recovered = await asyncio.to_thread(reaper)
+        # Keep older queue adapters working while allowing PostgreSQL reapers
+        # to bound each recovery pass explicitly.
+        parameters = inspect.signature(reaper).parameters
+        supports_batch = "batch_size" in parameters or any(
+            item.kind is inspect.Parameter.VAR_KEYWORD
+            for item in parameters.values()
+        )
+        if supports_batch:
+            recovered = await asyncio.to_thread(
+                reaper, batch_size=self.reap_batch_size
+            )
+        else:
+            recovered = await asyncio.to_thread(reaper)
         if isinstance(recovered, bool) or not isinstance(recovered, int) or recovered < 0:
             raise RuntimeError("queue reaper returned an invalid recovery count")
         return recovered
