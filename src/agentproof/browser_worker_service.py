@@ -49,6 +49,7 @@ class BrowserWorkerService:
         max_attempts: int = 3,
         idle_sleep_seconds: float = 1.0,
         reap_batch_size: int = 100,
+        max_jobs_per_cycle: int = 10,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
             raise ValueError("worker must be a LeasedBrowserWorker")
@@ -68,6 +69,8 @@ class BrowserWorkerService:
             )
         if isinstance(reap_batch_size, bool) or not isinstance(reap_batch_size, int) or not 1 <= reap_batch_size <= 10_000:
             raise ValueError("reap_batch_size must be an integer between 1 and 10000")
+        if isinstance(max_jobs_per_cycle, bool) or not isinstance(max_jobs_per_cycle, int) or not 1 <= max_jobs_per_cycle <= 500:
+            raise ValueError("max_jobs_per_cycle must be an integer between 1 and 500")
         if (
             isinstance(idle_sleep_seconds, bool)
             or not isinstance(idle_sleep_seconds, (int, float))
@@ -82,6 +85,7 @@ class BrowserWorkerService:
         self.max_attempts = max_attempts
         self.idle_sleep_seconds = float(idle_sleep_seconds)
         self.reap_batch_size = reap_batch_size
+        self.max_jobs_per_cycle = max_jobs_per_cycle
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
@@ -144,15 +148,39 @@ class BrowserWorkerService:
         await self.dispatch_once()
         return await self.worker.run_once(self.executor)
 
+    async def run_batch(
+        self,
+        *,
+        max_jobs: int | None = None,
+        stop_event: asyncio.Event | None = None,
+    ) -> tuple[WorkerOutcome, ...]:
+        """Reap and dispatch once, then consume a bounded number of jobs."""
+        limit = self.max_jobs_per_cycle if max_jobs is None else max_jobs
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("max_jobs must be an integer between 1 and 500")
+        if stop_event is not None and not isinstance(stop_event, asyncio.Event):
+            raise ValueError("stop_event must be an asyncio.Event")
+        await self.reap_expired_once()
+        await self.dispatch_once()
+        outcomes: list[WorkerOutcome] = []
+        for _ in range(limit):
+            if stop_event is not None and stop_event.is_set():
+                break
+            outcome = await self.worker.run_once(self.executor)
+            if outcome.job is None:
+                break
+            outcomes.append(outcome)
+        return tuple(outcomes)
+
     async def run_forever(self, *, stop_event: asyncio.Event) -> int:
-        """Run dispatch/consume cycles until graceful shutdown is requested."""
+        """Run bounded dispatch/consume batches until graceful shutdown."""
         if not isinstance(stop_event, asyncio.Event):
             raise ValueError("stop_event must be an asyncio.Event")
         processed = 0
         while not stop_event.is_set():
-            outcome = await self.run_once()
-            if outcome.job is not None:
-                processed += 1
+            outcomes = await self.run_batch(stop_event=stop_event)
+            processed += len(outcomes)
+            if outcomes:
                 continue
             try:
                 await asyncio.wait_for(
