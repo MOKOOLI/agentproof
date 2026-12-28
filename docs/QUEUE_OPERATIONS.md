@@ -93,3 +93,14 @@ cancellation is cooperative; it is not an OS-level kill boundary. A blocked
 native call, detached subprocess, or non-cooperative executor can outlive the
 async task. Production deployments still require process/container deadlines,
 resource limits, and OS/network isolation.
+
+
+### Tuning bounded lease recovery
+
+The worker service exposes `reap_batch_size` (default `100`, valid range
+`1..10000`) and passes it to queue adapters that support the keyword. This
+caps the number of expired leases recovered in one service cycle and lets
+operators trade recovery throughput against database transaction size and
+lock contention. Older queue adapters with a zero-argument `reap_expired()`
+remain supported. Prefer smaller batches under high write contention; increase
+gradually while observing recovery latency and database load.
