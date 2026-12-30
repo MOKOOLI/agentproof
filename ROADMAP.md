@@ -45,7 +45,8 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 
 ## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
 - [x] Authenticated Marketplace API router prototype (injected identity resolver; publish, search, list, detail, download, consent, tenant installations)
-- [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
+- [x] PostgreSQL-backed OIDC subject-to-tenant membership directory with role/publisher resolution, ambiguity rejection, revocation, and explicit reactivation (migration 0013; production DB grants still deployment-managed)
+- [ ] Hosted identity provider configuration, tenant administration UI, developer console, and production control-plane hardening
 - [x] Agent Marketplace: v1 manifests, safe ZIP inspection, immutable SQLite/PostgreSQL artifact versions, authenticated publisher binding, and permission-digest-bound tenant consent
 - [x] Read-only browser runtime with per-action AgentProof authorization and exact-host egress guard
 - [x] Tenant-scoped run events, action budgets, page-text limits, lifecycle, approval pauses, and cooperative cancellation

@@ -6,9 +6,10 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 ## Gate 1 — Trusted control plane
 
-- [ ] Production identity provider and verified session/token validation.
+- [ ] Production identity provider configuration and deployment verification (generic OIDC verifier is implemented; provider is not configured).
+- [x] PostgreSQL membership repository with server-derived roles/publisher/tenant, immediate revocation lookup, and ambiguous-membership fail-closed behavior (migration 0013; not yet provisioned in a deployed control plane).
 - [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority.
-- [ ] Tenant administration, membership lifecycle, role assignment, revocation, and account recovery.
+- [ ] Authenticated tenant administration UI/API, account recovery, and operational provisioning workflow (repository lifecycle primitives are implemented; no public provisioning endpoint exists).
 - [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS.
 - [ ] Deployment-managed, ordered migrations and rollback/recovery procedure.
 - [ ] Secret vault/KMS integration, rotation, revocation, and no secrets in prompts/logs/artifacts.

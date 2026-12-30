@@ -15,6 +15,10 @@ from agentproof.manifest import AgentManifest, AgentPermissions
 from agentproof.manifest_policy import ManifestBoundAgentProof
 from agentproof.registry import InstallationConsent, PublishedAgent, SQLiteAgentRegistry
 from agentproof.postgres_registry import PostgresAgentRegistry
+from agentproof.postgres_memberships import (
+    AmbiguousMembershipError,
+    PostgresMembershipStore,
+)
 from agentproof.package import PackageInspection, inspect_agent_package
 from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
 from agentproof.browser_runtime import BrowserActionResult, PolicyGatedBrowserRuntime
@@ -136,6 +140,8 @@ __all__ = [
     "SQLiteApprovalStore",
     "SQLiteAgentRegistry",
     "PostgresAgentRegistry",
+    "PostgresMembershipStore",
+    "AmbiguousMembershipError",
     "SignedApprovalReceipt",
     "sign_approval_receipt",
     "verify_signed_approval_receipt",
