@@ -225,6 +225,100 @@ class PostgresBrowserRunStore:
             raise RuntimeError("created browser run could not be retrieved")
         return result
 
+    def create_run_with_plan(
+        self,
+        tenant_id: str,
+        created_by: str,
+        agent_slug: str,
+        agent_version: str,
+        *,
+        plan_store: Any,
+        steps: tuple[Any, ...],
+        expected_manifest_digest: str,
+        max_actions: int = 100,
+        max_duration_seconds: int = 900,
+        max_page_chars: int = 12_000,
+    ) -> tuple[BrowserRun, Any]:
+        """Atomically create a run, immutable plan, and queue outbox notification."""
+        self._validate_identity(tenant_id, created_by)
+        if getattr(plan_store, "dsn", None) != self.dsn:
+            raise ValueError("plan_store must use the same database DSN as run_store")
+        save_plan = getattr(plan_store, "save_plan_in_transaction", None)
+        if not callable(save_plan):
+            raise ValueError("plan_store must support transactional plan insertion")
+        for name, value, maximum in (
+            ("max_actions", max_actions, 10_000),
+            ("max_duration_seconds", max_duration_seconds, 86_400),
+            ("max_page_chars", max_page_chars, 100_000),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise ValueError(f"{name} must be an integer between 1 and {maximum}")
+        for name, text_value in (("agent_slug", agent_slug), ("agent_version", agent_version)):
+            if not isinstance(text_value, str) or not text_value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+
+        run_id = uuid.uuid4().hex
+        now = self._now()
+        with self._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.runs_table} (
+                        tenant_id, run_id, created_by, agent_slug, agent_version,
+                        status, created_at, updated_at, max_actions,
+                        max_duration_seconds, max_page_chars
+                    ) VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        tenant_id, run_id, created_by, agent_slug, agent_version,
+                        now, now, max_actions, max_duration_seconds, max_page_chars,
+                    ),
+                )
+                self._append_event(
+                    cursor,
+                    tenant_id,
+                    run_id,
+                    "run.created",
+                    {
+                        "agent_slug": agent_slug,
+                        "agent_version": agent_version,
+                        "max_actions": max_actions,
+                        "max_duration_seconds": max_duration_seconds,
+                        "max_page_chars": max_page_chars,
+                    },
+                )
+                plan = save_plan(
+                    cursor,
+                    tenant_id,
+                    run_id,
+                    steps,
+                    authenticated_user_id=created_by,
+                    expected_manifest_digest=expected_manifest_digest,
+                )
+                self._append_event(
+                    cursor,
+                    tenant_id,
+                    run_id,
+                    "run.plan_saved",
+                    {
+                        "plan_digest": plan.plan_digest,
+                        "manifest_digest": plan.manifest_digest,
+                        "step_count": len(plan.steps),
+                    },
+                )
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.outbox_table} (
+                        outbox_id, tenant_id, run_id, event_type
+                    ) VALUES (%s, %s, %s, 'browser.run.requested')
+                    """,
+                    (uuid.uuid4().hex, tenant_id, run_id),
+                )
+        result = self.get_run(tenant_id, run_id)
+        if result is None:
+            raise RuntimeError("created browser run could not be retrieved")
+        return result, plan
+
     def get_run(self, tenant_id: str, run_id: str) -> BrowserRun | None:
         with self._tenant_connection(tenant_id) as connection:
             with connection.cursor() as cursor:

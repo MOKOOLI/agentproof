@@ -1,10 +1,11 @@
 # Distributed browser job queue
 
 **Status:** PostgreSQL leased queue, transactional outbox dispatcher, lease-fenced
-worker consumer, and trusted normal/resume executors are implemented. API-only
-and worker-only composition factories plus a signal-aware worker entry point
-are being added; a production runtime factory and hardened browser sandbox
-deployment remain incomplete.
+worker consumer, and trusted normal/resume executors are implemented. The
+dispatcher waits for an immutable plan before releasing a normal run job.
+API-only and worker-only composition factories plus a signal-aware worker
+entry point are available; a production runtime factory and hardened browser
+sandbox deployment remain incomplete.
 
 ## Queue boundary
 
@@ -54,6 +55,19 @@ and its indexes in the test fixture before constructing the adapter.
 - A queue lease is not browser-action authorization. The worker must reload
   authoritative run, consent, plan, and policy state before every action.
 
+## Run and plan atomicity
+
+When the hosted Browser API is configured with a PostgreSQL plan store,
+POST /v1/browser/runs requires a declarative plan. The API writes the run,
+immutable manifest-bound plan, audit events, and outbox notification in one
+transaction. Invalid plans roll back all of those records.
+
+The dispatcher independently checks for a matching immutable plan before
+releasing a normal run outbox row to the queue. If a legacy/internal caller
+creates a run first and saves its plan later, the outbox row stays pending
+until the plan exists. A worker therefore cannot claim a run that has no plan.
+Resume outbox rows refer to an already-existing plan and immutable attempt.
+
 ## Separate process composition
 
 For an API process, use create_oidc_api_platform. It constructs only the
@@ -76,8 +90,8 @@ The combined create_oidc_platform/create_platform factories remain available
 for backward-compatible in-process deployments and tests. They construct
 both sides in one process and are not a process-isolation boundary.
 
-See WORKER_DEPLOYMENT.md and MARKETPLACE_DATABASE_ROLES.md for process and
-credential boundaries.
+See WORKER_DEPLOYMENT.md, BROWSER_API.md, and MARKETPLACE_DATABASE_ROLES.md
+for process, API, and credential boundaries.
 
 ## Current limitations
 
@@ -85,9 +99,10 @@ credential boundaries.
   egress are not yet implemented.
 - The core package does not supply a production runtime context factory,
   process-level browser cleanup, or a deployment supervisor configuration.
-- API rate limits, idempotency controls, per-tenant concurrency enforcement,
-  event retention, artifact storage, metering, and a finished user dashboard
-  remain incomplete.
+- A natural-language planner, write/side-effect browser actions, API rate
+  limits, idempotency controls, per-tenant concurrency enforcement, event
+  retention, artifact storage, metering, and a finished user dashboard remain
+  incomplete.
 - A lease cannot guarantee exactly-once external side effects. A crash after a
   website side effect but before acknowledgement requires reconciliation, not
   blind replay.

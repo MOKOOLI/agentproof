@@ -72,6 +72,58 @@ class PostgresBrowserPlanStore:
             raise ValueError("browser plan exceeds 64 KiB")
         return encoded, hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
+    def save_plan_in_transaction(
+        self,
+        cursor: Any,
+        tenant_id: str,
+        run_id: str,
+        steps: tuple[BrowserStep, ...],
+        *,
+        authenticated_user_id: str,
+        expected_manifest_digest: str,
+    ) -> BrowserPlan:
+        """Insert an immutable plan using the caller's tenant-scoped transaction."""
+        self._identity(tenant_id, run_id, authenticated_user_id)
+        if not isinstance(expected_manifest_digest, str) or not _SHA256.fullmatch(expected_manifest_digest):
+            raise ValueError("expected_manifest_digest must be a lowercase SHA-256 digest")
+        encoded, plan_digest = self._encode(steps)
+        cursor.execute(
+            """SELECT created_by, agent_slug, agent_version, status
+            FROM agentproof_browser_runs
+            WHERE tenant_id=%s AND run_id=%s FOR SHARE""",
+            (tenant_id, run_id),
+        )
+        run = cursor.fetchone()
+        if run is None:
+            raise KeyError("browser run not found")
+        if run[0] != authenticated_user_id:
+            raise PermissionError("only the run creator may submit its browser plan")
+        if run[3] != BrowserRunStatus.QUEUED.value:
+            raise ValueError("browser plan can only be saved for a queued run")
+        cursor.execute(
+            """INSERT INTO agentproof_browser_plans
+            (tenant_id,run_id,manifest_digest,plan_digest,plan_json,created_by)
+            VALUES (%s,%s,%s,%s,%s::jsonb,%s)""",
+            (tenant_id, run_id, expected_manifest_digest, plan_digest, encoded, authenticated_user_id),
+        )
+        cursor.execute(
+            """SELECT created_at FROM agentproof_browser_plans
+            WHERE tenant_id=%s AND run_id=%s""",
+            (tenant_id, run_id),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise RuntimeError("inserted browser plan could not be retrieved")
+        return BrowserPlan(
+            tenant_id,
+            run_id,
+            expected_manifest_digest,
+            plan_digest,
+            steps,
+            authenticated_user_id,
+            row[0].isoformat(),
+        )
+
     def save_plan(
         self,
         tenant_id: str,
@@ -82,39 +134,20 @@ class PostgresBrowserPlanStore:
         expected_manifest_digest: str,
     ) -> BrowserPlan:
         self._identity(tenant_id, run_id, authenticated_user_id)
-        if not isinstance(expected_manifest_digest, str) or not _SHA256.fullmatch(expected_manifest_digest):
-            raise ValueError("expected_manifest_digest must be a lowercase SHA-256 digest")
-        encoded, plan_digest = self._encode(steps)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT set_config('agentproof.tenant_id', %s, true)", (tenant_id,))
                 cursor.execute(
-                    """SELECT created_by, agent_slug, agent_version, status
-                    FROM agentproof_browser_runs
-                    WHERE tenant_id=%s AND run_id=%s FOR SHARE""",
-                    (tenant_id, run_id),
+                    "SELECT set_config('agentproof.tenant_id', %s, true)",
+                    (tenant_id,),
                 )
-                run = cursor.fetchone()
-                if run is None:
-                    raise KeyError("browser run not found")
-                if run[0] != authenticated_user_id:
-                    raise PermissionError("only the run creator may submit its browser plan")
-                if run[3] != BrowserRunStatus.QUEUED.value:
-                    raise ValueError("browser plan can only be saved for a queued run")
-                cursor.execute(
-                    """INSERT INTO agentproof_browser_plans
-                    (tenant_id,run_id,manifest_digest,plan_digest,plan_json,created_by)
-                    VALUES (%s,%s,%s,%s,%s::jsonb,%s)""",
-                    (tenant_id, run_id, expected_manifest_digest, plan_digest, encoded, authenticated_user_id),
+                return self.save_plan_in_transaction(
+                    cursor,
+                    tenant_id,
+                    run_id,
+                    steps,
+                    authenticated_user_id=authenticated_user_id,
+                    expected_manifest_digest=expected_manifest_digest,
                 )
-                cursor.execute(
-                    """SELECT created_at FROM agentproof_browser_plans
-                    WHERE tenant_id=%s AND run_id=%s""",
-                    (tenant_id, run_id),
-                )
-                created_at = cursor.fetchone()[0]
-        return BrowserPlan(tenant_id, run_id, expected_manifest_digest, plan_digest, steps,
-                           authenticated_user_id, created_at.isoformat())
 
     def load_plan(self, tenant_id: str, run_id: str) -> BrowserPlan:
         self._identity(tenant_id, run_id, "trusted-loader")

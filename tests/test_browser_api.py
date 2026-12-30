@@ -464,3 +464,52 @@ def test_live_event_stream_resumes_after_last_event_id(browser_api) -> None:
     assert "id: 2" not in response.text
     assert "id: 3" in response.text
     assert '"to":"succeeded"' in response.text
+
+
+def test_same_tenant_users_cannot_read_or_cancel_each_others_runs(browser_api) -> None:
+    client, run_store, registry, _ = browser_api
+    other_run = run_store.create_run(
+        "tenant-a", "user-b", "web-research", "1.0.0"
+    )
+
+    assert client.get(f"/v1/browser/runs/{other_run.run_id}").status_code == 404
+    assert client.get(
+        f"/v1/browser/runs/{other_run.run_id}/events"
+    ).status_code == 404
+    assert client.get(
+        f"/v1/browser/runs/{other_run.run_id}/events/stream"
+    ).status_code == 404
+    assert client.get(
+        f"/v1/browser/runs/{other_run.run_id}/approvals"
+    ).status_code == 404
+    assert client.get(
+        f"/v1/browser/runs/{other_run.run_id}/plan"
+    ).status_code == 404
+    assert client.post(
+        f"/v1/browser/runs/{other_run.run_id}/cancel"
+    ).status_code == 404
+    assert run_store.get_run("tenant-a", other_run.run_id).status is BrowserRunStatus.QUEUED
+
+    admin_app = FastAPI()
+    admin_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda _request: MarketplaceIdentity(
+                user_id="tenant-admin",
+                tenant_id="tenant-a",
+                roles=("tenant_admin",),
+            ),
+        )
+    )
+    admin = TestClient(admin_app)
+    assert admin.get(f"/v1/browser/runs/{other_run.run_id}").status_code == 200
+    assert admin.get(
+        f"/v1/browser/runs/{other_run.run_id}/events"
+    ).status_code == 200
+    assert admin.get(
+        f"/v1/browser/runs/{other_run.run_id}/approvals"
+    ).status_code == 200
+    assert admin.post(
+        f"/v1/browser/runs/{other_run.run_id}/cancel"
+    ).status_code == 200
