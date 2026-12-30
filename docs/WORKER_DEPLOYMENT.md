@@ -6,6 +6,14 @@ older create_oidc_platform/create_platform factories still construct both
 sides together for backward-compatible in-process and test deployments; they
 are not a process-isolation boundary.
 
+## Package extras
+
+Install the API environment with agentproof[marketplace-api,auth,postgres].
+Install the worker environment with agentproof[postgres]; add the browser
+extra when the deployment runtime uses the built-in Playwright integration.
+The deployment-owned runtime package and its system browser dependencies must
+also be installed in the worker image.
+
 ## API process
 
 The public API process should receive only:
