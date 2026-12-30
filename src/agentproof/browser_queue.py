@@ -68,7 +68,8 @@ class PostgresBrowserJobQueue:
         with self._connect(dsn, connect_timeout=connect_timeout) as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT to_regclass(%s)", (table_name,))
-                if cursor.fetchone()[0] is None:
+                relation = cursor.fetchone()
+                if relation is None or relation[0] is None:
                     raise RuntimeError(
                         f"PostgreSQL queue table {table_name} is missing; "
                         "apply the ordered AgentProof migrations first"
