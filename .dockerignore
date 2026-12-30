@@ -1,0 +1,21 @@
+# Keep local and generated files out of the browser image build context.
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+.tox
+.env
+.env.*
+!.env.example
+*.sqlite
+*.db
+.DS_Store
+.idea
+.vscode

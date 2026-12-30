@@ -2,12 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -53,3 +57,14 @@ jobs:
       - name: Type check
         if: matrix.python-version == '3.12'
         run: mypy src
+
+
+  browser-sandbox-image:
+    name: Build browser sandbox image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build browser worker image
+        run: docker build --pull -f deploy/browser-sandbox/Dockerfile -t agentproof-browser-sandbox:ci .

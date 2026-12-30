@@ -1,24 +1,33 @@
-"""Manifest permission ceiling layered over tenant authorization policy."""
+"""Manifest permission ceiling layered over tenant policy.
+
+Tenant policy may further restrict a published agent, but it can never grant
+an action or hostname that the immutable, consented manifest did not declare.
+This is a browser-oriented boundary: resources are exact lowercase hostnames.
+"""
 from __future__ import annotations
 
+from agentproof.audit import AuditLog
 from agentproof.engine import AgentProof
 from agentproof.manifest import AgentManifest
 from agentproof.models import Decision, DecisionStatus, ToolAction
+from agentproof.policy import Policy
 
 
 class ManifestBoundAgentProof(AgentProof):
-    """Require both the immutable manifest ceiling and tenant policy to allow.
+    """Apply the intersection of manifest permissions and tenant policy."""
 
-    The manifest is a hard upper bound: tenant policy can further restrict an
-    agent, but cannot grant an action or domain absent from its pinned manifest.
-    """
-
-    def __init__(self, policy: object, manifest: AgentManifest) -> None:
-        from agentproof.policy import Policy
-
+    def __init__(
+        self,
+        policy: Policy,
+        manifest: AgentManifest,
+        *,
+        audit_log: AuditLog | None = None,
+    ) -> None:
         if not isinstance(policy, Policy):
-            raise TypeError("tenant policy must be a Policy instance")
-        super().__init__(policy)
+            raise TypeError("policy must be a Policy")
+        if not isinstance(manifest, AgentManifest):
+            raise TypeError("manifest must be a validated AgentManifest")
+        super().__init__(policy, audit_log=audit_log)
         self.manifest_slug = manifest.slug
         self.manifest_version = manifest.version
         self.manifest_digest = manifest.content_digest()
@@ -26,14 +35,23 @@ class ManifestBoundAgentProof(AgentProof):
         self.allowed_domains = frozenset(manifest.permissions.domains)
 
     def authorize(self, request: ToolAction) -> Decision:
-        if (
-            request.action not in self.allowed_actions
+        """Deny undeclared capabilities before consulting tenant policy."""
+        if request.action not in self.allowed_actions:
+            decision = Decision(
+                DecisionStatus.DENY,
+                "The action is outside the agent manifest permission ceiling.",
+            )
+        elif (
+            not isinstance(request.resource, str)
+            or request.resource != request.resource.lower()
             or request.resource not in self.allowed_domains
         ):
             decision = Decision(
                 DecisionStatus.DENY,
-                "The pinned agent manifest does not grant this action or exact domain.",
+                "The resource is outside the agent manifest exact-domain permission ceiling.",
             )
-            self.audit_log.append(request, decision)
+        else:
+            decision = super().authorize(request)
             return decision
-        return super().authorize(request)
+        self.audit_log.append(request, decision)
+        return decision
