@@ -35,6 +35,7 @@ class PlatformComponents:
     app: Any
     run_store: PostgresBrowserRunStore
     registry: PostgresAgentRegistry
+    worker_registry: PostgresAgentRegistry
     plan_store: PostgresBrowserPlanStore
     approval_store: PostgresBrowserApprovalStore
     resume_store: PostgresBrowserApprovalResumeStore
@@ -47,6 +48,12 @@ class PlatformComponents:
     membership_store: Any | None = None
 
 
+def _optional_dsn(name: str, value: str | None) -> str | None:
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise ValueError(f"{name} must be a non-empty PostgreSQL connection string")
+    return value
+
+
 def create_platform(
     *,
     dsn: str,
@@ -57,8 +64,15 @@ def create_platform(
     connect_timeout: int = 10,
     lease_seconds: int = 90,
     idle_sleep_seconds: float = 1.0,
+    marketplace_api_dsn: str | None = None,
+    marketplace_worker_dsn: str | None = None,
 ) -> PlatformComponents:
     """Build the PostgreSQL-backed FastAPI app and its matching worker.
+
+    dsn configures browser run, plan, approval, queue, and outbox stores.
+    Optional Marketplace DSNs split the publisher-facing API registry role
+    from the read-only worker registry role. If omitted, both fall back to
+    dsn for backward compatibility.
 
     The caller must provide a resolver that verifies real sessions/tokens and
     tenant membership, plus a runtime factory that creates a fresh isolated
@@ -67,6 +81,10 @@ def create_platform(
     """
     if not isinstance(dsn, str) or not dsn.strip():
         raise ValueError("dsn must be a non-empty PostgreSQL connection string")
+    marketplace_api_dsn = _optional_dsn("marketplace_api_dsn", marketplace_api_dsn)
+    marketplace_worker_dsn = _optional_dsn(
+        "marketplace_worker_dsn", marketplace_worker_dsn
+    )
     if not callable(identity_resolver):
         raise ValueError("identity_resolver must be a trusted callable")
     if not callable(runtime_context_factory):
@@ -77,7 +95,18 @@ def create_platform(
         raise ValueError("worker_id must be a non-empty string")
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
-    registry = PostgresAgentRegistry(dsn, connect_timeout=connect_timeout)
+    api_registry_dsn = marketplace_api_dsn or dsn
+    worker_registry_dsn = marketplace_worker_dsn or api_registry_dsn
+    registry = PostgresAgentRegistry(
+        api_registry_dsn, connect_timeout=connect_timeout
+    )
+    worker_registry = (
+        registry
+        if worker_registry_dsn == api_registry_dsn
+        else PostgresAgentRegistry(
+            worker_registry_dsn, connect_timeout=connect_timeout
+        )
+    )
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -89,11 +118,11 @@ def create_platform(
     )
 
     run_executor = TrustedBrowserExecutor(
-        run_store, registry, plan_store, runtime_context_factory
+        run_store, worker_registry, plan_store, runtime_context_factory
     )
     resume_executor = TrustedBrowserResumeExecutor(
         run_store,
-        registry,
+        worker_registry,
         plan_store,
         approval_store,
         resume_store,
@@ -133,6 +162,7 @@ def create_platform(
         app=app,
         run_store=run_store,
         registry=registry,
+        worker_registry=worker_registry,
         plan_store=plan_store,
         approval_store=approval_store,
         resume_store=resume_store,
@@ -158,6 +188,9 @@ def create_oidc_platform(
     idle_sleep_seconds: float = 1.0,
     membership_store: Any | None = None,
     jwks_client: Any | None = None,
+    membership_dsn: str | None = None,
+    marketplace_api_dsn: str | None = None,
+    marketplace_worker_dsn: str | None = None,
 ) -> PlatformComponents:
     """Build the hosted platform with OIDC and PostgreSQL membership wired in.
 
@@ -167,13 +200,15 @@ def create_oidc_platform(
     When a subject has multiple active tenant memberships, authentication
     fails closed. Migrations must be applied before the service starts.
 
-    membership_store and jwks_client are injectable seams for integration
-    tests and controlled deployments. Production should normally use the
-    default PostgreSQL membership store and cached HTTPS JWKS client.
+    membership_dsn may use a dedicated SELECT-only OIDC lookup role.
+    marketplace_api_dsn and marketplace_worker_dsn may use separate
+    publisher/API and read-only worker roles. Browser run/queue/plan stores
+    still share dsn and need a separately reviewed role design.
     """
+    membership_dsn = _optional_dsn("membership_dsn", membership_dsn)
     if membership_store is None:
         membership_store = PostgresMembershipStore(
-            dsn, connect_timeout=connect_timeout
+            membership_dsn or dsn, connect_timeout=connect_timeout
         )
     resolver = getattr(membership_store, "resolve_identity", None)
     if not callable(resolver):
@@ -195,6 +230,8 @@ def create_oidc_platform(
         connect_timeout=connect_timeout,
         lease_seconds=lease_seconds,
         idle_sleep_seconds=idle_sleep_seconds,
+        marketplace_api_dsn=marketplace_api_dsn,
+        marketplace_worker_dsn=marketplace_worker_dsn,
     )
     return replace(
         components,
