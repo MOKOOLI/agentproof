@@ -57,22 +57,22 @@ plan and exact published version before constructing a browser runtime.
 Plans do not independently authorize destinations; the runtime must enforce
 manifest permission ceilings and current policy on every action.
 
-## API and worker composition
+## API and worker process composition
 
-create_oidc_platform wires OIDC membership resolution, Marketplace and Browser
-API routers, PostgreSQL run/approval/plan/resume stores, the queue/outbox
-dispatcher, and distinct trusted normal/resume executors.
+create_oidc_api_platform builds only the authenticated Browser/Marketplace API
+and API-side stores. create_worker_platform builds only the worker-side stores,
+queue, dispatcher, and trusted normal/resume executors. The agentproof-worker
+entry point loads a deployment-owned factory and handles SIGINT/SIGTERM.
 
-Optional DSNs separate the membership lookup, Marketplace API/worker registry,
-and browser API/worker state connections. The worker DSN must address the same
-database/schema as the API DSN. Production role grants, migration ownership,
-worker process supervision, runtime context construction, browser isolation,
-and egress firewall enforcement remain deployment responsibilities.
+The older create_oidc_platform factory still wires both sides together for
+backward-compatible in-process use and tests. Production deployments should
+use the API-only and worker-only factories so each process receives only its
+own database credentials.
 
-The factory constructs both API and worker objects in one process; it is not a
-production deployment manifest or process supervisor. Keep public browser
-execution disabled until the NO-GO gates in PRODUCTION_READINESS.md have
-deployment evidence.
+Production role grants, migration ownership, deployment supervision, runtime
+context construction, browser isolation, and egress firewall enforcement
+remain deployment responsibilities. Keep public browser execution disabled
+until the NO-GO gates in PRODUCTION_READINESS.md have deployment evidence.
 
 ## Validation
 

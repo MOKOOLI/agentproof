@@ -17,10 +17,11 @@ Use distinct non-superuser roles. None may have BYPASSRLS.
 - agentproof_migrator: ordered schema migrations and object ownership; never
   used as an application credential.
 
-The API and worker credentials must point to the same PostgreSQL database and
-schema but must be delivered to separate processes in deployment. The current
-composition factory can construct both store sets from separate DSNs; it does
-not launch or supervise those processes.
+The API and worker credentials must be delivered to separate processes. Use
+create_oidc_api_platform for the public API and create_worker_platform for the
+private worker. The legacy create_oidc_platform/create_platform factories
+construct both sides together and are intended for in-process compatibility
+and tests, not as a process-isolation boundary.
 
 ## Example role setup
 
@@ -133,8 +134,11 @@ agentproof.tenant_id. Keep this transaction-local; never change it to a
 session-wide setting in a pooled connection. The queue itself is global to the
 trusted worker pool and intentionally does not use tenant RLS.
 
-create_oidc_platform accepts dsn, worker_dsn, membership_dsn,
-marketplace_api_dsn, and marketplace_worker_dsn. worker_dsn must target the
-same database/schema as dsn. The migration role applies ordered migrations;
-runtime roles do not create or alter tables. This is a grant template, not
-proof that the production credentials have been configured or verified.
+create_oidc_api_platform accepts the API, membership, and Marketplace API
+DSNs. create_worker_platform accepts the worker and Marketplace worker DSNs.
+Both browser-state DSNs must target the same database/schema. The migration
+role applies ordered migrations; runtime roles do not create or alter tables.
+The agentproof-worker command loads a trusted deployment factory and handles
+SIGINT/SIGTERM, but does not supply a sandbox launcher or deployment
+supervisor. This is a grant template, not proof that production credentials
+have been configured or verified.

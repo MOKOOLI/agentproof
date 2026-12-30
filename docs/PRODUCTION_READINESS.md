@@ -17,7 +17,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 ## Gate 2 — Trusted execution composition
 
-- [ ] One explicit production composition root wires registry, PostgreSQL API/worker run/approval/plan/resume stores, queue, outbox dispatcher, trusted executors, policy builder, and identity provider (composition code now supports separate DSNs; deployed runtime policy builder and production process/deployment evidence remain outstanding).
+- [ ] One explicit production composition root wires registry, PostgreSQL API/worker run/approval/plan/resume stores, queue, outbox dispatcher, trusted executors, policy builder, and identity provider (API-only and worker-only factories plus a signal-aware worker entry point exist; deployed runtime policy builder, role grants, and process/deployment evidence remain outstanding).
 - [ ] Normal run jobs and approval-resume jobs route only to their corresponding trusted executor.
 - [ ] Tenant enumeration and worker capability routing come from trusted server configuration.
 - [ ] PostgreSQL end-to-end tests cover run creation through completion, approval, resume, repeated resume, cancellation, retry, and worker crash.
@@ -49,13 +49,13 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 ## Gate 5 — Live operations and user experience
 
-- [ ] Hosted run API composition with authenticated worker control.
+- [ ] Hosted run API composition with authenticated worker control (API-only and worker-only composition factories and the worker CLI exist; production deployment and runtime evidence remain outstanding).
 - [ ] SSE/WebSocket event stream with replay cursor, tenant authorization, and bounded retention.
 - [ ] Cancellation propagates to the active browser process and network tunnel within a measured deadline.
 - [ ] User-facing run creation, progress, approval, cancellation, result, and history interface.
 - [ ] Structured result schema and artifact retrieval with short-lived authorized URLs.
 - [ ] Per-tenant quotas, concurrency limits, usage metering, budget enforcement, and billing reconciliation.
-- [ ] Structured logs, metrics, traces, alerting, on-call runbooks, and incident response.
+- [ ] Structured logs, metrics, traces, alerting, on-call runbooks, and incident response (worker entry point handles SIGINT/SIGTERM; deployment supervisor, browser cleanup, and operational runbooks remain outstanding).
 - [ ] Backups, restore drills, retention/deletion workflow, and disaster recovery objectives.
 
 ## Gate 6 — Marketplace supply chain

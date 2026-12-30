@@ -22,7 +22,17 @@ from agentproof.postgres_memberships import (
 from agentproof.package import PackageInspection, inspect_agent_package
 from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
 from agentproof.oidc_auth import OIDCAuthenticator, AuthenticationError
-from agentproof.platform import PlatformComponents, create_oidc_platform, create_platform
+from agentproof.platform import (
+    ApiComponents,
+    PlatformComponents,
+    WorkerComponents,
+    create_api_platform,
+    create_oidc_api_platform,
+    create_oidc_platform,
+    create_platform,
+    create_worker_platform,
+)
+from agentproof.worker_process import run_worker_process
 from agentproof.browser_runtime import BrowserActionResult, PolicyGatedBrowserRuntime
 from agentproof.browser_runs import BrowserRun, BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
 from agentproof.browser_api import create_browser_router
@@ -129,7 +139,13 @@ __all__ = [
     "InstallationConsent",
     "MarketplaceIdentity",
     "OIDCAuthenticator",
+    "ApiComponents",
     "PlatformComponents",
+    "WorkerComponents",
+    "create_api_platform",
+    "create_oidc_api_platform",
+    "create_worker_platform",
+    "run_worker_process",
     "create_oidc_platform",
     "create_platform",
     "AuthenticationError",

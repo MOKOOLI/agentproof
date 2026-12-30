@@ -284,3 +284,212 @@ def create_oidc_platform(
         oidc_authenticator=authenticator,
         membership_store=membership_store,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ApiComponents:
+    """API-only components; contains no worker queue or executor credentials."""
+
+    app: Any
+    run_store: PostgresBrowserRunStore
+    registry: PostgresAgentRegistry
+    plan_store: PostgresBrowserPlanStore
+    approval_store: PostgresBrowserApprovalStore
+    resume_store: PostgresBrowserApprovalResumeStore
+    oidc_authenticator: OIDCAuthenticator | None = None
+    membership_store: Any | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerComponents:
+    """Worker-only components; contains no public FastAPI app or OIDC store."""
+
+    run_store: PostgresBrowserRunStore
+    registry: PostgresAgentRegistry
+    plan_store: PostgresBrowserPlanStore
+    approval_store: PostgresBrowserApprovalStore
+    resume_store: PostgresBrowserApprovalResumeStore
+    queue: PostgresBrowserJobQueue
+    dispatcher: PostgresBrowserOutboxDispatcher
+    worker: LeasedBrowserWorker
+    executor_router: BrowserExecutorRouter
+    worker_service: BrowserWorkerService
+
+
+def create_api_platform(
+    *,
+    dsn: str,
+    identity_resolver: IdentityResolver,
+    marketplace_api_dsn: str | None = None,
+    connect_timeout: int = 10,
+) -> ApiComponents:
+    """Build only the authenticated API components using API-side credentials.
+
+    This factory never constructs a queue, dispatcher, browser executor, or
+    worker-side database connection. Use it in the public API process.
+    """
+    if not isinstance(dsn, str) or not dsn.strip():
+        raise ValueError("dsn must be a non-empty PostgreSQL connection string")
+    marketplace_api_dsn = _optional_dsn("marketplace_api_dsn", marketplace_api_dsn)
+    if not callable(identity_resolver):
+        raise ValueError("identity_resolver must be a trusted callable")
+
+    run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
+    approval_store = PostgresBrowserApprovalStore(run_store)
+    resume_store = PostgresBrowserApprovalResumeStore(
+        run_store, plan_store=plan_store
+    )
+    registry = PostgresAgentRegistry(
+        marketplace_api_dsn or dsn, connect_timeout=connect_timeout
+    )
+
+    try:
+        from fastapi import FastAPI
+    except ImportError as exc:
+        raise RuntimeError(
+            "Hosted API support requires FastAPI; install agentproof[marketplace-api]"
+        ) from exc
+
+    app = FastAPI(title="AgentProof Control Plane", version="0.1.0")
+    app.include_router(
+        create_browser_router(
+            run_store, registry, identity_resolver, approval_store, resume_store
+        )
+    )
+    app.include_router(create_marketplace_router(registry, identity_resolver))
+    return ApiComponents(
+        app=app,
+        run_store=run_store,
+        registry=registry,
+        plan_store=plan_store,
+        approval_store=approval_store,
+        resume_store=resume_store,
+    )
+
+
+def create_oidc_api_platform(
+    *,
+    dsn: str,
+    issuer: str,
+    audience: str,
+    jwks_url: str,
+    membership_store: Any | None = None,
+    membership_dsn: str | None = None,
+    marketplace_api_dsn: str | None = None,
+    jwks_client: Any | None = None,
+    connect_timeout: int = 10,
+) -> ApiComponents:
+    """Build only the OIDC-authenticated public API process components.
+
+    The API process receives the OIDC lookup and API database credentials,
+    but no worker database credential, queue, dispatcher, or browser executor.
+    """
+    membership_dsn = _optional_dsn("membership_dsn", membership_dsn)
+    if membership_store is None:
+        membership_store = PostgresMembershipStore(
+            membership_dsn or dsn, connect_timeout=connect_timeout
+        )
+    resolver = getattr(membership_store, "resolve_identity", None)
+    if not callable(resolver):
+        raise ValueError("membership_store must provide resolve_identity")
+    authenticator = OIDCAuthenticator(
+        issuer=issuer,
+        audience=audience,
+        jwks_url=jwks_url,
+        membership_resolver=resolver,
+        jwks_client=jwks_client,
+    )
+    components = create_api_platform(
+        dsn=dsn,
+        identity_resolver=authenticator,
+        marketplace_api_dsn=marketplace_api_dsn,
+        connect_timeout=connect_timeout,
+    )
+    return replace(
+        components,
+        oidc_authenticator=authenticator,
+        membership_store=membership_store,
+    )
+
+
+def create_worker_platform(
+    *,
+    dsn: str,
+    runtime_context_factory: RuntimeContextFactory,
+    tenant_ids: TenantProvider,
+    worker_id: str,
+    marketplace_worker_dsn: str | None = None,
+    connect_timeout: int = 10,
+    lease_seconds: int = 90,
+    idle_sleep_seconds: float = 1.0,
+) -> WorkerComponents:
+    """Build only worker-side stores, executors, queue, and dispatcher.
+
+    dsn must point to the same database/schema used by the API process but
+    must authenticate as the worker role. No FastAPI app, OIDC membership
+    store, or Marketplace publication credential is created here.
+    """
+    if not isinstance(dsn, str) or not dsn.strip():
+        raise ValueError("dsn must be a non-empty PostgreSQL connection string")
+    marketplace_worker_dsn = _optional_dsn(
+        "marketplace_worker_dsn", marketplace_worker_dsn
+    )
+    if not callable(runtime_context_factory):
+        raise ValueError("runtime_context_factory must be callable")
+    if not callable(tenant_ids):
+        raise ValueError("tenant_ids must be a trusted server-side callable")
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("worker_id must be a non-empty string")
+
+    run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
+    approval_store = PostgresBrowserApprovalStore(run_store)
+    resume_store = PostgresBrowserApprovalResumeStore(
+        run_store, plan_store=plan_store
+    )
+    registry = PostgresAgentRegistry(
+        marketplace_worker_dsn or dsn, connect_timeout=connect_timeout
+    )
+    queue = PostgresBrowserJobQueue(dsn, connect_timeout=connect_timeout)
+    dispatcher = PostgresBrowserOutboxDispatcher(
+        dsn, connect_timeout=connect_timeout
+    )
+
+    run_executor = TrustedBrowserExecutor(
+        run_store, registry, plan_store, runtime_context_factory
+    )
+    resume_executor = TrustedBrowserResumeExecutor(
+        run_store,
+        registry,
+        plan_store,
+        approval_store,
+        resume_store,
+        runtime_context_factory,
+        worker_id=worker_id,
+    )
+    executor_router = BrowserExecutorRouter(
+        run_executor, resume_executor, worker_id=worker_id
+    )
+    worker = LeasedBrowserWorker(
+        queue, worker_id=worker_id, lease_seconds=lease_seconds
+    )
+    worker_service = BrowserWorkerService(
+        worker,
+        executor_router,
+        dispatcher,
+        tenant_ids=tenant_ids,
+        idle_sleep_seconds=idle_sleep_seconds,
+    )
+    return WorkerComponents(
+        run_store=run_store,
+        registry=registry,
+        plan_store=plan_store,
+        approval_store=approval_store,
+        resume_store=resume_store,
+        queue=queue,
+        dispatcher=dispatcher,
+        worker=worker,
+        executor_router=executor_router,
+        worker_service=worker_service,
+    )
