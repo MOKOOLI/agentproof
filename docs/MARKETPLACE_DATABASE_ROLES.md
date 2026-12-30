@@ -45,6 +45,11 @@ Published version metadata and artifacts are globally discoverable to
 authenticated Marketplace users. Tenant installation consent is protected
 by forced RLS using the transaction-local agentproof.tenant_id setting.
 
+    GRANT SELECT, INSERT, DELETE
+        ON agentproof_browser_idempotency_keys TO agentproof_api;
+
+    -- The worker never reads or mutates request idempotency records.
+
     GRANT SELECT, INSERT ON agentproof_marketplace_versions TO agentproof_api;
     GRANT SELECT ON agentproof_marketplace_versions TO agentproof_browser_worker;
 

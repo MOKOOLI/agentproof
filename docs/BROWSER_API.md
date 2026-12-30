@@ -9,11 +9,14 @@ another user's run, plan, events, approvals, and cancellation endpoint.
 
 When create_browser_router is configured with a PostgreSQL plan store (as in
 create_api_platform/create_oidc_api_platform), POST /v1/browser/runs requires
-a declarative steps array. Run row, immutable plan, audit events, and normal
-outbox notification are written in one PostgreSQL transaction. A worker
-cannot claim a run before its plan exists.
+a declarative steps array and an Idempotency-Key header. Run row, immutable
+plan, audit events, outbox notification, and idempotency reservation are
+written in one PostgreSQL transaction. A worker cannot claim a run before
+its plan exists.
 
 Example request:
+
+    Idempotency-Key: browser-run-001
 
     {
       "agent_slug": "web-research",
@@ -27,6 +30,15 @@ Example request:
       "max_page_chars": 12000
     }
 
+The idempotency key must contain 8-128 URL-safe characters. It is scoped to
+the authenticated tenant and user and retained for 24 hours. Repeating the
+same canonical request with the same key returns the original run and sets
+idempotent_replay=true. Reusing the key with a different request returns 409.
+The request digest binds the authenticated identity, exact manifest digest,
+normalized steps, and budgets. Expired keys are removed when that user next
+creates a run. Idempotency prevents duplicate run creation; it is not a
+rate-limit or abuse-control system.
+
 Only two plan actions are currently accepted:
 - navigate with exactly one HTTPS URL;
 - read_page with no extra fields.
@@ -39,10 +51,11 @@ trusted executor re-loads the plan and published artifact before execution.
 No arbitrary Python, JavaScript, shell, or user-supplied code is executed by
 this plan format.
 
-The API returns the run plus plan_digest, manifest_digest, and step_count.
-If plan validation or insertion fails, the run, audit events, plan, and outbox
-row all roll back. Missing steps or a host outside the manifest ceiling are
-rejected before a run is created.
+The API returns the run plus plan_digest, manifest_digest, step_count, and
+idempotent_replay. If plan validation or insertion fails, the run, audit
+events, plan, outbox row, and idempotency reservation all roll back. Missing
+steps or a host outside the manifest ceiling are rejected before a run is
+created. Hosted run creation without an Idempotency-Key returns 428.
 
 ## Read and control a run
 

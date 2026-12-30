@@ -84,6 +84,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
             / "migrations"
             / "0011_egress_capability_nonces.sql"
         ).read_text(encoding="utf-8")
+        idempotency_migration = (
+            Path(__file__).parents[1]
+            / "migrations"
+            / "0014_browser_run_idempotency.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(migration_sql)
@@ -104,7 +109,11 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(resume_paused_attempts_migration)
                 cursor.execute(egress_capability_migration)
                 cursor.execute(egress_capability_migration)
+                cursor.execute(idempotency_migration)
+                cursor.execute(idempotency_migration)
                 cursor.execute("SELECT to_regclass('agentproof_browser_jobs')")
+                assert cursor.fetchone()[0] is not None
+                cursor.execute("SELECT to_regclass('agentproof_browser_idempotency_keys')")
                 assert cursor.fetchone()[0] is not None
                 queue_attempt_migration = (
                     Path(__file__).parents[1]

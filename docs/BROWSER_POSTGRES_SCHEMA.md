@@ -7,7 +7,8 @@ plus the shared worker queue table. Later migrations add Marketplace registry
 resume attempts/outbox (0005), attempt-aware queue jobs (0006), resume lease
 binding (0007), immutable resume cursors (0008), one-time execution grants
 (0009), paused resume attempts (0010), egress capability nonces (0011),
-workflow checkpoints (0012), and trusted OIDC memberships (0013).
+workflow checkpoints (0012), trusted OIDC memberships (0013), and
+tenant/user-scoped browser run idempotency keys (0014).
 
 ## Tenant-scoped state
 
@@ -29,13 +30,21 @@ resume jobs. PostgresBrowserJobQueue verifies that its table exists and never
 creates or alters schema objects at runtime. Runtime database roles therefore
 do not require CREATE, ALTER, or schema ownership privileges.
 
-## Transactional outbox and plan gating
+## Transactional outbox, plan gating, and idempotency
 
 PostgresBrowserRunStore.create_run inserts a queued run, appends run.created,
 and inserts browser.run.requested in one transaction. For hosted API task
 creation, create_run_with_plan inserts the run, immutable plan, run.created
-and run.plan_saved events, and the outbox row in one tenant-scoped transaction.
-Any plan or outbox failure rolls back the complete operation.
+and run.plan_saved events, idempotency reservation, and outbox row in one
+tenant-scoped transaction. Any plan or outbox failure rolls back the complete
+operation.
+
+The idempotency ledger is keyed by tenant, authenticated user, and
+Idempotency-Key. It binds a SHA-256 digest of the normalized request, including
+the exact manifest digest, steps, and budgets. Same-key/same-request retries
+return the original run; same-key/different-request attempts conflict. Keys
+expire after 24 hours. The API role needs SELECT, INSERT, and DELETE on the
+idempotency table; the worker does not need access.
 
 The dispatcher independently selects only normal outbox rows whose matching
 immutable plan exists. A legacy caller may create a run and save the plan
@@ -91,6 +100,6 @@ until the NO-GO gates in PRODUCTION_READINESS.md have deployment evidence.
 tests/test_browser_migrations.py applies the ordered migrations twice in an
 isolated schema, verifies the queue table is created by migration rather than
 the runtime adapter, and exercises plan-gated transactional outbox dispatch.
-PostgreSQL integration tests also verify API run/plan atomicity and
-Marketplace consent RLS with a restricted non-owner role. CI runs these tests
-against PostgreSQL 17.
+PostgreSQL integration tests verify atomic run+plan+outbox+idempotency
+creation, replay/conflict behavior, and Marketplace consent RLS with a
+restricted non-owner role. CI runs these tests against PostgreSQL 17.

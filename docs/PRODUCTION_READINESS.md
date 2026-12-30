@@ -13,14 +13,14 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 - [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS. Separate API, worker, Marketplace API/worker, and OIDC DSNs plus API-only/worker-only process factories are implemented; production grants and actual credential tests remain outstanding (see docs/MARKETPLACE_DATABASE_ROLES.md).
 - [ ] Deployment-managed, ordered migrations and rollback/recovery procedure.
 - [ ] Secret vault/KMS integration, rotation, revocation, and no secrets in prompts/logs/artifacts.
-- [ ] API rate limits, idempotency keys, abuse controls, and emergency kill switch.
+- [ ] API rate limits, abuse controls, and emergency kill switch (tenant/user-scoped 24-hour idempotency for run creation is implemented; it is not a rate limiter).
 
 ## Gate 2 — Trusted execution composition
 
 - [ ] One explicit production composition root wires registry, PostgreSQL API/worker run/approval/plan/resume stores, queue, outbox dispatcher, trusted executors, policy builder, and identity provider (API-only and worker-only factories plus a signal-aware worker entry point exist; deployed runtime policy builder, role grants, and process/deployment evidence remain outstanding).
 - [ ] Normal run jobs and approval-resume jobs route only to their corresponding trusted executor.
 - [ ] Tenant enumeration and worker capability routing come from trusted server configuration.
-- [ ] PostgreSQL end-to-end tests cover atomic run+plan+outbox creation, completion, approval, resume, repeated resume, cancellation, retry, and worker crash (atomic creation/plan gating is tested; full lifecycle E2E remains outstanding).
+- [ ] PostgreSQL end-to-end tests cover atomic run+plan+outbox creation, idempotency replay/conflict, completion, approval, resume, repeated resume, cancellation, retry, and worker crash (creation/replay/plan gating are tested; full lifecycle E2E remains outstanding).
 - [ ] Policy is re-evaluated immediately before each instruction; explicit DENY always wins.
 - [ ] No queue payload, browser page, LLM output, or Marketplace package can supply an authoritative plan or identity. The authenticated user may submit only a declarative plan that is validated, manifest-bound, and rechecked by the trusted executor.
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -14,6 +15,7 @@ from agentproof.browser_approvals import SQLiteBrowserApprovalStore
 from agentproof.browser_worker import BrowserStep
 from agentproof.manifest import AgentManifest
 from agentproof.marketplace_api import MarketplaceIdentity
+from agentproof.postgres_browser_runs import IdempotencyConflict
 
 
 BrowserIdentityResolver = Callable[
@@ -35,7 +37,7 @@ def create_browser_router(
     manifest digest. Identity and tenant values are never accepted from JSON.
     """
     try:
-        from fastapi import APIRouter, HTTPException, Request
+        from fastapi import APIRouter, Header, HTTPException, Request
         from fastapi.responses import StreamingResponse
     except ImportError as exc:
         raise RuntimeError(
@@ -97,7 +99,11 @@ def create_browser_router(
         return run
 
     @router.post("/runs", status_code=201)
-    async def create_run(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    async def create_run(
+        request: Request,
+        payload: dict[str, Any],
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
         allowed_fields = {
             "agent_slug",
@@ -140,6 +146,11 @@ def create_browser_router(
         }
         try:
             if plan_store is not None:
+                if not idempotency_key:
+                    raise HTTPException(
+                        status_code=428,
+                        detail="Idempotency-Key header is required for hosted run creation",
+                    )
                 create_with_plan = getattr(run_store, "create_run_with_plan", None)
                 if not callable(create_with_plan):
                     raise HTTPException(
@@ -190,7 +201,29 @@ def create_browser_router(
                             status_code=422,
                             detail="steps support only navigate(url) and read_page",
                         )
-                run, plan = create_with_plan(
+                normalized_steps = [
+                    {"action": step.action, **({"url": step.url} if step.url is not None else {})}
+                    for step in steps
+                ]
+                canonical_request = {
+                    "tenant_id": tenant_id,
+                    "user_id": identity.user_id,
+                    "agent_slug": slug,
+                    "agent_version": version,
+                    "manifest_digest": published.manifest_digest,
+                    "steps": normalized_steps,
+                    "budgets": budgets,
+                }
+                request_digest = hashlib.sha256(
+                    json.dumps(
+                        canonical_request,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    ).encode("utf-8")
+                ).hexdigest()
+                run, plan, replayed = create_with_plan(
                     tenant_id,
                     identity.user_id,
                     slug,
@@ -198,6 +231,8 @@ def create_browser_router(
                     plan_store=plan_store,
                     steps=tuple(steps),
                     expected_manifest_digest=published.manifest_digest,
+                    idempotency_key=idempotency_key,
+                    request_digest=request_digest,
                     **budgets,
                 )
                 response = asdict(run)
@@ -206,6 +241,7 @@ def create_browser_router(
                     "manifest_digest": plan.manifest_digest,
                     "step_count": len(plan.steps),
                 }
+                response["idempotent_replay"] = replayed
                 return response
             run = run_store.create_run(
                 tenant_id,
@@ -216,6 +252,11 @@ def create_browser_router(
             )
         except HTTPException:
             raise
+        except IdempotencyConflict as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key was already used for a different request",
+            ) from exc
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:

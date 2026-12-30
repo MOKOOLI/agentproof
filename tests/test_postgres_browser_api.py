@@ -66,16 +66,14 @@ def postgres_browser_api(tmp_path):
     try:
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    (ROOT / "migrations/0001_browser_control_plane.sql").read_text(
-                        encoding="utf-8"
+                for migration in (
+                    "0001_browser_control_plane.sql",
+                    "0003_browser_plans.sql",
+                    "0014_browser_run_idempotency.sql",
+                ):
+                    cursor.execute(
+                        (ROOT / "migrations" / migration).read_text(encoding="utf-8")
                     )
-                )
-                cursor.execute(
-                    (ROOT / "migrations/0003_browser_plans.sql").read_text(
-                        encoding="utf-8"
-                    )
-                )
         registry = SQLiteAgentRegistry(tmp_path / "marketplace.sqlite")
         manifest = make_manifest()
         published = registry.publish(
@@ -114,33 +112,42 @@ def postgres_browser_api(tmp_path):
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
 
 
-def test_run_and_plan_are_created_atomically_before_queue_outbox(
+def valid_payload() -> dict[str, object]:
+    return {
+        "agent_slug": "web-research",
+        "agent_version": "1.0.0",
+        "steps": [
+            {"action": "navigate", "url": "https://docs.example.com/guide"},
+            {"action": "read_page"},
+        ],
+        "max_actions": 20,
+    }
+
+
+def test_run_and_plan_are_created_atomically_and_idempotently(
     postgres_browser_api,
 ) -> None:
     client, run_store, plan_store, _registry, published = postgres_browser_api
-    response = client.post(
-        "/v1/browser/runs",
-        json={
-            "agent_slug": "web-research",
-            "agent_version": "1.0.0",
-            "steps": [
-                {"action": "navigate", "url": "https://docs.example.com/guide"},
-                {"action": "read_page"},
-            ],
-            "max_actions": 20,
-        },
-    )
+    payload = valid_payload()
+    headers = {"Idempotency-Key": "browser-run-001"}
+    response = client.post("/v1/browser/runs", json=payload, headers=headers)
     assert response.status_code == 201
-    payload = response.json()
-    assert payload["status"] == BrowserRunStatus.QUEUED.value
-    assert payload["tenant_id"] == "tenant-a"
-    assert payload["created_by"] == "user-a"
-    assert payload["plan"]["manifest_digest"] == published.manifest_digest
-    assert payload["plan"]["step_count"] == 2
+    created = response.json()
+    assert created["status"] == BrowserRunStatus.QUEUED.value
+    assert created["tenant_id"] == "tenant-a"
+    assert created["created_by"] == "user-a"
+    assert created["plan"]["manifest_digest"] == published.manifest_digest
+    assert created["plan"]["step_count"] == 2
+    assert created["idempotent_replay"] is False
 
-    plan = plan_store.load_plan("tenant-a", payload["run_id"])
+    replay = client.post("/v1/browser/runs", json=payload, headers=headers)
+    assert replay.status_code == 201
+    assert replay.json()["run_id"] == created["run_id"]
+    assert replay.json()["idempotent_replay"] is True
+
+    plan = plan_store.load_plan("tenant-a", created["run_id"])
     assert plan.manifest_digest == published.manifest_digest
-    plan_response = client.get(f"/v1/browser/runs/{payload['run_id']}/plan")
+    plan_response = client.get(f"/v1/browser/runs/{created['run_id']}/plan")
     assert plan_response.status_code == 200
     assert plan_response.json()["plan_digest"] == plan.plan_digest
     assert plan_response.json()["steps"] == [
@@ -161,20 +168,75 @@ def test_run_and_plan_are_created_atomically_before_queue_outbox(
             cursor.execute(
                 "SELECT event_type FROM agentproof_browser_run_events "
                 "WHERE tenant_id=%s AND run_id=%s ORDER BY sequence",
-                ("tenant-a", payload["run_id"]),
+                ("tenant-a", created["run_id"]),
             )
             events = [row[0] for row in cursor.fetchall()]
             cursor.execute(
                 "SELECT COUNT(*) FROM agentproof_browser_outbox "
                 "WHERE tenant_id=%s AND run_id=%s",
-                ("tenant-a", payload["run_id"]),
+                ("tenant-a", created["run_id"]),
             )
             outbox_count = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_runs WHERE tenant_id=%s",
+                ("tenant-a",),
+            )
+            run_count = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_idempotency_keys "
+                "WHERE tenant_id=%s AND user_id=%s",
+                ("tenant-a", "user-a"),
+            )
+            idempotency_count = cursor.fetchone()[0]
     assert events == ["run.created", "run.plan_saved"]
     assert outbox_count == 1
+    assert run_count == 1
+    assert idempotency_count == 1
 
 
-def test_invalid_plan_rolls_back_run_and_outbox(postgres_browser_api) -> None:
+def test_missing_idempotency_key_and_conflicting_reuse_are_rejected(
+    postgres_browser_api,
+) -> None:
+    client, run_store, _plan_store, _registry, _published = postgres_browser_api
+    payload = valid_payload()
+    missing_key = client.post("/v1/browser/runs", json=payload)
+    assert missing_key.status_code == 428
+
+    first = client.post(
+        "/v1/browser/runs",
+        json=payload,
+        headers={"Idempotency-Key": "browser-run-002"},
+    )
+    assert first.status_code == 201
+    changed_payload = {
+        **payload,
+        "steps": [
+            {"action": "navigate", "url": "https://docs.example.com/other"},
+            {"action": "read_page"},
+        ],
+    }
+    conflict = client.post(
+        "/v1/browser/runs",
+        json=changed_payload,
+        headers={"Idempotency-Key": "browser-run-002"},
+    )
+    assert conflict.status_code == 409
+
+    with psycopg.connect(run_store.dsn) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('agentproof.tenant_id', %s, true)",
+                ("tenant-a",),
+            )
+            cursor.execute("SELECT COUNT(*) FROM agentproof_browser_runs")
+            assert cursor.fetchone()[0] == 1
+            cursor.execute("SELECT COUNT(*) FROM agentproof_browser_outbox")
+            assert cursor.fetchone()[0] == 1
+
+
+def test_invalid_plan_rolls_back_run_outbox_and_idempotency_record(
+    postgres_browser_api,
+) -> None:
     client, run_store, _plan_store, _registry, _published = postgres_browser_api
     missing_steps = client.post(
         "/v1/browser/runs",
@@ -184,6 +246,7 @@ def test_invalid_plan_rolls_back_run_and_outbox(postgres_browser_api) -> None:
 
     invalid_steps = client.post(
         "/v1/browser/runs",
+        headers={"Idempotency-Key": "browser-run-invalid"},
         json={
             "agent_slug": "web-research",
             "agent_version": "1.0.0",
@@ -200,15 +263,14 @@ def test_invalid_plan_rolls_back_run_and_outbox(postgres_browser_api) -> None:
                 "SELECT set_config('agentproof.tenant_id', %s, true)",
                 ("tenant-a",),
             )
-            cursor.execute("SELECT COUNT(*) FROM agentproof_browser_runs")
-            run_count = cursor.fetchone()[0]
-            cursor.execute("SELECT COUNT(*) FROM agentproof_browser_outbox")
-            outbox_count = cursor.fetchone()[0]
-            cursor.execute("SELECT COUNT(*) FROM agentproof_browser_plans")
-            plan_count = cursor.fetchone()[0]
-    assert run_count == 0
-    assert outbox_count == 0
-    assert plan_count == 0
+            for table in (
+                "agentproof_browser_runs",
+                "agentproof_browser_outbox",
+                "agentproof_browser_plans",
+                "agentproof_browser_idempotency_keys",
+            ):
+                cursor.execute(f"SELECT COUNT(*) FROM {table}")
+                assert cursor.fetchone()[0] == 0
 
 
 def test_plan_creation_rejects_hosts_outside_manifest_permissions(
@@ -217,6 +279,7 @@ def test_plan_creation_rejects_hosts_outside_manifest_permissions(
     client, run_store, _plan_store, _registry, _published = postgres_browser_api
     response = client.post(
         "/v1/browser/runs",
+        headers={"Idempotency-Key": "browser-run-domain"},
         json={
             "agent_slug": "web-research",
             "agent_version": "1.0.0",

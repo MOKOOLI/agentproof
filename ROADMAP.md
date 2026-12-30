@@ -53,6 +53,9 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Read-only browser runtime with per-action AgentProof authorization and exact-host egress guard
 - [x] Tenant-scoped run events, action budgets, page-text limits, lifecycle, approval pauses, and cooperative cancellation
 - [x] Authenticated tenant-scoped Browser Run Control API prototype
+- [x] Creator/tenant-admin run authorization, immutable plan retrieval, atomic run+plan+outbox creation, and plan-gated dispatch
+- [x] Tenant/user-scoped 24-hour Idempotency-Key replay protection for hosted run creation
+- [x] Separate API-only and worker-only process factories with a signal-aware worker entry point (deployment runtime and external supervision remain outstanding)
 - [x] PostgreSQL leased browser queue with SKIP LOCKED, fenced leases, heartbeat, retries, and dead-letter recovery
 - [x] PostgreSQL run, approval, plan, registry, and resume stores with tenant RLS and ordered migrations
 - [x] Tenant-scoped transactional outbox and attempt-aware normal/resume queue dispatch
