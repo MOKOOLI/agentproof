@@ -9,7 +9,13 @@ CREATE TABLE IF NOT EXISTS agentproof_tenant_memberships (
     tenant_id TEXT NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 128),
     user_id TEXT NOT NULL CHECK (length(user_id) BETWEEN 1 AND 512),
     publisher_id TEXT,
-    roles TEXT[] NOT NULL CHECK (cardinality(roles) BETWEEN 1 AND 16),
+    roles TEXT[] NOT NULL CHECK (
+        cardinality(roles) BETWEEN 1 AND 16
+        AND roles <@ ARRAY[
+            'member', 'viewer', 'publisher', 'operator',
+            'tenant_admin', 'platform_admin'
+        ]::TEXT[]
+    ),
     status TEXT NOT NULL DEFAULT 'active'
         CHECK (status IN ('active', 'revoked')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

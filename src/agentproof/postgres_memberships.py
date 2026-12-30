@@ -10,6 +10,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from agentproof.marketplace_api import MarketplaceIdentity
 
@@ -58,13 +59,13 @@ class PostgresMembershipStore:
         if (
             not normalized
             or len(normalized) > 16
-            or len(set(normalized)) != len(normalized)
             or any(
                 not isinstance(role, str)
                 or not _ROLE.fullmatch(role)
                 or role not in _ALLOWED_ROLES
                 for role in normalized
             )
+            or len(set(normalized)) != len(normalized)
         ):
             raise ValueError("roles must be unique supported AgentProof role names")
         return normalized
@@ -80,6 +81,9 @@ class PostgresMembershipStore:
     ) -> None:
         """Create or reactivate a membership; call only from trusted admin code."""
         self._validate_text("issuer", issuer, 2048)
+        parsed_issuer = urlparse(issuer)
+        if parsed_issuer.scheme != "https" or not parsed_issuer.netloc:
+            raise ValueError("issuer must be an HTTPS URL")
         self._validate_text("subject", subject, 512)
         self._validate_text("tenant_id", tenant_id, 128)
         if publisher_id is not None:
