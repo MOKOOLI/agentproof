@@ -160,11 +160,14 @@ class PostgresAgentRegistry:
                 raise ValueError(f"{name} must be a non-empty string")
         if not isinstance(expected_manifest_digest, str) or not _SHA256.fullmatch(expected_manifest_digest):
             raise ValueError("expected_manifest_digest must be a lowercase SHA-256 digest")
+        # Published version rows are immutable by trigger and grants. A row lock
+        # is unnecessary; SELECT ... FOR SHARE would require UPDATE privilege
+        # and defeat the intended least-privilege API role.
         with self._connection(tenant_id) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """SELECT manifest_digest FROM agentproof_marketplace_versions
-                    WHERE slug=%s AND version=%s FOR SHARE""", (slug, version),
+                    WHERE slug=%s AND version=%s""", (slug, version),
                 )
                 row = cursor.fetchone()
                 if row is None:

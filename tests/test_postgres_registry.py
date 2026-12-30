@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+from psycopg import sql
 import pytest
 from psycopg.conninfo import make_conninfo
 
@@ -102,3 +103,113 @@ def test_postgres_marketplace_registry_migration_and_tenant_consent() -> None:
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+def test_postgres_marketplace_rls_is_enforced_for_non_owner_role() -> None:
+    """Exercise the consent policy as a role that cannot bypass PostgreSQL RLS."""
+    assert DSN is not None
+    schema = f"agentproof_marketplace_rls_{uuid4().hex[:10]}"
+    role = f"agentproof_rls_{uuid4().hex[:10]}"
+    role_ident = sql.Identifier(role)
+    schema_ident = sql.Identifier(schema)
+
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(schema_ident))
+            cursor.execute(
+                sql.SQL("CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS").format(
+                    role_ident
+                )
+            )
+            cursor.execute(
+                sql.SQL("GRANT {} TO {}").format(
+                    role_ident, sql.Identifier(connection.info.user)
+                )
+            )
+
+    scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
+    try:
+        migration_sql = MIGRATION.read_text(encoding="utf-8")
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(migration_sql)
+                cursor.execute(
+                    sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                        schema_ident, role_ident
+                    )
+                )
+                cursor.execute(
+                    sql.SQL(
+                        "GRANT SELECT, INSERT ON agentproof_marketplace_versions TO {}"
+                    ).format(role_ident)
+                )
+                cursor.execute(
+                    sql.SQL(
+                        "GRANT SELECT, INSERT, UPDATE "
+                        "ON agentproof_marketplace_installation_consents TO {}"
+                    ).format(role_ident)
+                )
+
+        registry = PostgresAgentRegistry(scoped_dsn)
+        original_connect = registry._connect
+
+        def connect_as_restricted_role(*args, **kwargs):
+            connection = original_connect(*args, **kwargs)
+            with connection.cursor() as cursor:
+                cursor.execute(sql.SQL("SET ROLE {}").format(role_ident))
+            return connection
+
+        registry._connect = connect_as_restricted_role
+        manifest = make_manifest()
+        artifact = make_package(manifest)
+        published = registry.publish(
+            manifest, artifact, authenticated_publisher_id="publisher-test"
+        )
+        consent = registry.grant_installation_consent(
+            "tenant-a",
+            manifest.slug,
+            manifest.version,
+            authenticated_user_id="user-a",
+            expected_manifest_digest=published.manifest_digest,
+        )
+        assert consent.tenant_id == "tenant-a"
+        assert registry.has_installation_consent(
+            "tenant-a", manifest.slug, manifest.version, published.manifest_digest
+        )
+        assert not registry.has_installation_consent(
+            "tenant-b", manifest.slug, manifest.version, published.manifest_digest
+        )
+
+        # No tenant context must expose no tenant-owned consent rows.
+        with registry._connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM agentproof_marketplace_installation_consents"
+                )
+                assert cursor.fetchone()[0] == 0
+
+        # A tenant cannot create a row for a different tenant even when it knows
+        # the target tenant ID and the exact public artifact digest.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with registry._connection("tenant-b") as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """INSERT INTO agentproof_marketplace_installation_consents
+                        (tenant_id,slug,version,manifest_digest,granted_by)
+                        VALUES (%s,%s,%s,%s,%s)""",
+                        (
+                            "tenant-a",
+                            manifest.slug,
+                            manifest.version,
+                            published.manifest_digest,
+                            "attacker",
+                        ),
+                    )
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL("DROP SCHEMA {} CASCADE").format(schema_ident)
+                )
+                cursor.execute(sql.SQL("DROP OWNED BY {}").format(role_ident))
+                cursor.execute(sql.SQL("DROP ROLE {}").format(role_ident))

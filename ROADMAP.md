@@ -67,7 +67,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [ ] Production executor adapter, hosted API composition, least-privilege migration roles, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
-See [Platform Architecture](docs/PLATFORM_ARCHITECTURE.md), [Remote Bridge](docs/REMOTE_BRIDGE.md), [Tenant Memberships](docs/TENANT_MEMBERSHIPS.md),  [OIDC Platform Composition](docs/OIDC_PLATFORM_COMPOSITION.md), and [Production Readiness](docs/PRODUCTION_READINESS.md).
+See [Platform Architecture](docs/PLATFORM_ARCHITECTURE.md), [Remote Bridge](docs/REMOTE_BRIDGE.md), [Tenant Memberships](docs/TENANT_MEMBERSHIPS.md), [OIDC Platform Composition](docs/OIDC_PLATFORM_COMPOSITION.md), [Marketplace Database Roles](docs/MARKETPLACE_DATABASE_ROLES.md), and [Production Readiness](docs/PRODUCTION_READINESS.md).
 
 ## Release gate
 
