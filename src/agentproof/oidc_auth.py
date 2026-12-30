@@ -73,12 +73,12 @@ class OIDCAuthenticator:
             or any(item not in {"RS256", "ES256"} for item in algorithms)
         ):
             raise ValueError("only unique RS256 and ES256 algorithms are supported")
-        for name, value, minimum, maximum in (
+        for name, numeric_value, minimum, maximum in (
             ("leeway_seconds", leeway_seconds, 0, 120),
             ("max_token_lifetime_seconds", max_token_lifetime_seconds, 60, 86_400),
             ("max_token_bytes", max_token_bytes, 512, 65_536),
         ):
-            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+            if isinstance(numeric_value, bool) or not isinstance(numeric_value, int) or not minimum <= numeric_value <= maximum:
                 raise ValueError(f"{name} must be between {minimum} and {maximum}")
         self.issuer = issuer
         self.audience = audience
