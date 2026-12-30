@@ -33,6 +33,7 @@ This roadmap describes intended work, not completed functionality.
 - [ ] External checkpoints and export format
 - [x] Structured execution evidence schema (caller-emitted; not remote attestation)
 - [ ] Durable signed execution evidence and independently managed audit persistence
+- [ ] Structured security events
 
 ## 0.5 — Developer experience
 - [ ] CLI for policy validation and decision simulation
@@ -41,3 +42,30 @@ This roadmap describes intended work, not completed functionality.
 - [ ] External developer feedback
 
 No feature is complete until it has tests, documentation, and a clearly stated security boundary.
+
+## 0.6 — Hosted AgentProof platform (architecture defined; implementation planned)
+- [x] Authenticated Marketplace API router prototype (injected identity resolver; publish, search, list, detail, download, consent, tenant installations)
+- [ ] Hosted identity provider, tenant administration, developer console, and production control-plane hardening
+- [x] Agent Marketplace: v1 manifests, safe ZIP inspection, immutable SQLite/PostgreSQL artifact versions, authenticated publisher binding, and permission-digest-bound tenant consent
+- [x] Read-only browser runtime with per-action AgentProof authorization and exact-host egress guard
+- [x] Tenant-scoped run events, action budgets, page-text limits, lifecycle, approval pauses, and cooperative cancellation
+- [x] Authenticated tenant-scoped Browser Run Control API prototype
+- [x] PostgreSQL leased browser queue with SKIP LOCKED, fenced leases, heartbeat, retries, and dead-letter recovery
+- [x] PostgreSQL run, approval, plan, registry, and resume stores with tenant RLS and ordered migrations
+- [x] Tenant-scoped transactional outbox and attempt-aware normal/resume queue dispatch
+- [x] Trusted browser executor and dedicated approval-resume executor with manifest/consent/plan binding and per-instruction authorization
+- [x] One-time approval consumption, immutable pause checkpoints, lease-fenced resume attempts, and continuation re-approval
+- [x] Non-root Chromium worker image base and disposable-sandbox deployment/security contract (not yet wired to per-job execution)
+- [x] Browser egress gateway policy primitives, pinned-IP TLS connector, signed short-lived capabilities, and durable PostgreSQL nonce-consumption primitive
+- [x] Secure outbound WSS remote bridge client prototype: HMAC-signed tenant/run-bound commands, expiry and replay checks, size limits, reconnect loop, and read-only relay dispatch
+- [ ] Durable shared replay store and hosted bridge server/device enrollment/key rotation
+- [ ] End-to-end remote bridge tests against a deployed WSS service, including revocation and cancellation propagation
+- [ ] Per-job container/VM launcher, enforced default-deny egress proxy/firewall, hard timeout/kill supervision, and deployment-level adversarial sandbox tests
+- [ ] Production executor adapter, hosted API composition, least-privilege migration roles, artifact retention, metering, quotas, and live event streaming
+- [ ] Marketplace evaluations, moderation, creator analytics, and billing
+
+See [Platform Architecture](docs/PLATFORM_ARCHITECTURE.md), [Remote Bridge](docs/REMOTE_BRIDGE.md), and [Production Readiness](docs/PRODUCTION_READINESS.md).
+
+## Release gate
+
+The hosted browser service remains NO-GO for public execution until the control-plane, replay, device identity, cancellation, and sandbox gates in docs/PRODUCTION_READINESS.md are verified.
