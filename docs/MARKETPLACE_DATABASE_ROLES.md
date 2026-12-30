@@ -1,105 +1,140 @@
-# Marketplace and database role boundaries
+# Marketplace and browser database role boundaries
 
-This document is an operational grant template, not a migration. Adapt schema
-names, role names, secret delivery, and deployment ownership to the target
-PostgreSQL environment. Never put passwords in SQL files, source control, or CI
-logs. Use a secret manager or the platform's protected database credential
-mechanism.
+This document is an operational grant template, not a migration. Adapt role
+names, schema names, and privileges to the target PostgreSQL environment.
+Never put passwords in SQL files, source control, or CI logs. Deliver
+credentials through a secret manager.
 
-## Required separation
+## Roles
 
-Use distinct, non-superuser roles. None may have BYPASSRLS. The examples below
-show the minimum Marketplace and membership privileges; the browser
-control-plane tables need their own reviewed grants before deployment.
+Use distinct non-superuser roles. None may have BYPASSRLS.
 
-- API runtime: publishes immutable versions and manages tenant installation
-  consent. It does not administer OIDC memberships.
-- Browser worker: reads pinned agent metadata, artifacts, and consent. It
-  cannot publish packages or change tenant consent or memberships.
-- OIDC authentication runtime: reads the membership directory to resolve the
-  verified issuer/subject pair. It cannot provision or revoke memberships.
-- Membership administrator: provisions and revokes membership rows through
-  a trusted administrative workflow. It is not used by browser workers or
-  general API request handlers.
-- Migration owner: applies ordered migrations and owns schema objects. It is
-  never used as an application credential.
+- agentproof_api: authenticated Browser/Marketplace API request handling.
+- agentproof_browser_worker: queue dispatch, worker-side run lifecycle,
+  approval/resume execution, and read-only Marketplace registry access.
+- agentproof_oidc_auth: SELECT-only OIDC subject-to-tenant lookup.
+- agentproof_membership_admin: trusted membership provisioning/revocation.
+- agentproof_migrator: ordered schema migrations and object ownership; never
+  used as an application credential.
+
+The API and worker credentials must point to the same PostgreSQL database and
+schema but must be delivered to separate processes in deployment. The current
+composition factory can construct both store sets from separate DSNs; it does
+not launch or supervise those processes.
 
 ## Example role setup
 
-Run as a database administrator, then grant login credentials through the
-deployment secret manager. These roles intentionally have no passwords here.
-
     CREATE ROLE agentproof_api LOGIN NOSUPERUSER NOBYPASSRLS;
-    CREATE ROLE agentproof_worker LOGIN NOSUPERUSER NOBYPASSRLS;
+    CREATE ROLE agentproof_browser_worker LOGIN NOSUPERUSER NOBYPASSRLS;
     CREATE ROLE agentproof_oidc_auth LOGIN NOSUPERUSER NOBYPASSRLS;
     CREATE ROLE agentproof_membership_admin LOGIN NOSUPERUSER NOBYPASSRLS;
+    CREATE ROLE agentproof_migrator LOGIN NOSUPERUSER NOBYPASSRLS;
 
     GRANT USAGE ON SCHEMA public TO
-        agentproof_api, agentproof_worker,
-        agentproof_oidc_auth, agentproof_membership_admin;
+        agentproof_api, agentproof_browser_worker,
+        agentproof_oidc_auth, agentproof_membership_admin,
+        agentproof_migrator;
 
-The PostgreSQL Marketplace registry is created by migration
-0002_marketplace_registry.sql. Published version metadata and package bytes
-are globally discoverable to authenticated Marketplace users, but versions
-are immutable. Tenant installation consent is protected by forced row-level
-security using the transaction-local agentproof.tenant_id setting.
+The migration owner should own the tables and functions. Runtime roles must
+not own tenant tables and must not have CREATE, ALTER, or DROP privileges.
+
+## Marketplace
+
+Published version metadata and artifacts are globally discoverable to
+authenticated Marketplace users. Tenant installation consent is protected
+by forced RLS using the transaction-local agentproof.tenant_id setting.
 
     GRANT SELECT, INSERT ON agentproof_marketplace_versions TO agentproof_api;
-    GRANT SELECT ON agentproof_marketplace_versions TO agentproof_worker;
+    GRANT SELECT ON agentproof_marketplace_versions TO agentproof_browser_worker;
 
     GRANT SELECT, INSERT, UPDATE
         ON agentproof_marketplace_installation_consents TO agentproof_api;
     GRANT SELECT
-        ON agentproof_marketplace_installation_consents TO agentproof_worker;
+        ON agentproof_marketplace_installation_consents TO agentproof_browser_worker;
 
 Do not grant UPDATE or DELETE on agentproof_marketplace_versions. The
 immutability trigger is defense-in-depth; privileges should prevent mutation
-before the trigger is reached. The consent table is tenant-scoped, so only
-roles that establish a trusted transaction-local tenant setting may access it.
+before the trigger is reached.
 
-The OIDC membership directory is intentionally not tenant-RLS scoped because
-the verified issuer/subject lookup happens before tenant selection. Protect it
+## Browser control plane
+
+The API creates runs and outbox rows, reads plans/checkpoints, and manages
+approval decisions and resume requests. The worker consumes outbox rows,
+updates run/event/approval/resume state, reads immutable plans, and claims
+queue jobs. The queue table is shared internal coordination state and is
+intentionally not tenant-RLS scoped; it must be inaccessible to API users.
+
+    GRANT SELECT, INSERT, UPDATE
+        ON agentproof_browser_runs, agentproof_browser_run_events,
+           agentproof_browser_approvals, agentproof_browser_resume_attempts
+        TO agentproof_api, agentproof_browser_worker;
+
+    GRANT SELECT ON agentproof_browser_plans TO
+        agentproof_api, agentproof_browser_worker;
+
+    GRANT INSERT ON agentproof_browser_outbox,
+        agentproof_browser_resume_outbox TO agentproof_api;
+    GRANT SELECT, UPDATE ON agentproof_browser_outbox,
+        agentproof_browser_resume_outbox TO agentproof_browser_worker;
+
+    GRANT SELECT, INSERT, UPDATE ON agentproof_browser_jobs
+        TO agentproof_browser_worker;
+
+    GRANT SELECT ON agentproof_workflow_checkpoints
+        TO agentproof_api, agentproof_browser_worker;
+    GRANT INSERT ON agentproof_workflow_checkpoints
+        TO agentproof_browser_worker;
+
+    GRANT SELECT, INSERT ON agentproof_browser_resume_cursors,
+        agentproof_browser_resume_execution_grants,
+        agentproof_egress_capability_nonces
+        TO agentproof_browser_worker;
+
+Review these grants against the exact adapter operations and deployment
+version before applying them. Some lifecycle operations require additional
+UPDATE privileges on approval/resume state; do not broaden grants blindly.
+Run the restricted-role integration suite and staging smoke tests using the
+actual API and worker credentials.
+
+## OIDC membership
+
+The membership directory is intentionally not tenant-RLS scoped because the
+verified issuer/subject lookup happens before tenant selection. Protect it
 with database grants instead:
 
     GRANT SELECT ON agentproof_tenant_memberships TO agentproof_oidc_auth;
     GRANT SELECT, INSERT, UPDATE
         ON agentproof_tenant_memberships TO agentproof_membership_admin;
 
-The membership administrator must be a separate trusted control-plane
-identity. Do not expose provision_membership or revoke_membership as
-unauthenticated routes, and do not give those privileges to the API runtime or
-browser worker.
+Do not expose membership provisioning/revocation as unauthenticated routes,
+and do not give those privileges to the API runtime or browser worker.
 
-## Validate the active role
+## Validate active roles
 
-Run these checks after connecting with each application credential:
+Run after connecting with each application credential:
 
     SELECT current_user, rolsuper, rolbypassrls
     FROM pg_roles WHERE rolname = current_user;
 
 Every application role must report rolsuper = false and rolbypassrls = false.
-Verify that the API and worker roles cannot mutate published versions or
-membership rows. Verify that a tenant-A consent cannot be read or written
-while the connection is scoped to tenant B, and that no consent rows are
-visible without tenant context.
+Verify that API and worker cannot mutate published versions or membership
+rows. Verify that a tenant-A consent cannot be read or written in tenant-B
+context and that no consent rows are visible without tenant context.
 
-The CI PostgreSQL integration suite exercises the Marketplace consent policy
-using a restricted non-owner role. Passing that test is useful evidence of
-policy behavior, but it does not replace validation of the actual production
-credentials, grants, schema ownership, connection pool reset behavior, or
-migration process.
+The CI PostgreSQL integration suite tests Marketplace consent RLS using a
+restricted non-owner role. It does not replace validation of production
+credentials, grants, schema ownership, connection-pool reset behavior, or
+migration execution.
 
-## Connection handling
+## Connection and migration handling
 
-The registry sets agentproof.tenant_id with PostgreSQL's transaction-local
-set_config(..., true). Keep this setting transaction-local; never replace it
-with a session-wide setting in a pooled connection. Ensure connection pools
-rollback/close failed transactions before reuse. The API and worker should use
-separate credentials even if they share the same PostgreSQL cluster.
+The registry and tenant-scoped stores use transaction-local set_config for
+agentproof.tenant_id. Keep this transaction-local; never change it to a
+session-wide setting in a pooled connection. The queue itself is global to the
+trusted worker pool and intentionally does not use tenant RLS.
 
-create_oidc_platform now accepts membership_dsn, marketplace_api_dsn, and
-marketplace_worker_dsn. The browser run, plan, approval, queue, and outbox
-stores still share the primary dsn. Full API/worker database role separation
-therefore remains incomplete; do not claim that this factory alone enforces
-all least-privilege roles. Keep the hosted service private until the remaining
-browser-store credential boundaries are implemented and tested.
+create_oidc_platform accepts dsn, worker_dsn, membership_dsn,
+marketplace_api_dsn, and marketplace_worker_dsn. worker_dsn must target the
+same database/schema as dsn. The migration role applies ordered migrations;
+runtime roles do not create or alter tables. This is a grant template, not
+proof that the production credentials have been configured or verified.

@@ -33,3 +33,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS agentproof_browser_jobs_run_unique_idx
 CREATE UNIQUE INDEX IF NOT EXISTS agentproof_browser_jobs_resume_unique_idx
     ON agentproof_browser_jobs (tenant_id, attempt_id)
     WHERE job_kind = 'resume';
+
+CREATE INDEX IF NOT EXISTS agentproof_browser_jobs_claim_kind_idx
+    ON agentproof_browser_jobs (job_kind, available_at, created_at)
+    WHERE status = 'pending';

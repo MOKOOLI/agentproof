@@ -98,6 +98,43 @@ CREATE INDEX IF NOT EXISTS agentproof_outbox_pending_idx
     ON agentproof_browser_outbox (available_at, created_at, outbox_id)
     WHERE status = 'pending';
 
+-- Shared worker queue. It is intentionally not tenant-RLS scoped: trusted workers
+-- claim jobs across tenants, while the queue contains only tenant/run references.
+-- Runtime roles receive DML privileges through deployment grants; this migration
+-- owns schema creation so application credentials never need CREATE/ALTER.
+CREATE TABLE IF NOT EXISTS agentproof_browser_jobs (
+    job_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (
+        status IN ('pending', 'leased', 'succeeded', 'dead')
+    ),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    max_attempts INTEGER NOT NULL CHECK (max_attempts > 0),
+    available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    lease_owner TEXT,
+    lease_token TEXT,
+    lease_expires_at TIMESTAMPTZ,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, run_id),
+    CHECK (
+        (status = 'leased' AND lease_owner IS NOT NULL
+         AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL)
+        OR
+        (status <> 'leased' AND lease_owner IS NULL
+         AND lease_token IS NULL AND lease_expires_at IS NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS agentproof_browser_jobs_claim_idx
+    ON agentproof_browser_jobs (available_at, created_at)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS agentproof_browser_jobs_lease_idx
+    ON agentproof_browser_jobs (lease_expires_at)
+    WHERE status = 'leased';
+
 -- RLS policies use a transaction-local tenant context set by trusted server code.
 -- FORCE ensures table owners are subject to policies as well.
 DO $$

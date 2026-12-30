@@ -5,54 +5,60 @@ FastAPI control plane. It connects the OIDC JWT verifier to the PostgreSQL
 tenant membership directory and passes the same authenticator to both
 Marketplace and Browser API routers.
 
-## Configuration
+## Connection configuration
 
 Supply a fixed HTTPS issuer, audience, and HTTPS JWKS URL from deployment
-configuration. Supply the primary PostgreSQL DSN, worker identity, a
-server-side tenant enumerator, and a runtime context factory that creates a
+configuration. Supply a primary PostgreSQL DSN, worker identity, trusted
+server-side tenant enumerator, and runtime context factory that creates a
 fresh isolated browser context with manifest-bound policy enforcement.
 
-Optional connection strings support partial role separation:
+Optional connection strings separate credentials:
 
-- membership_dsn: a dedicated OIDC membership lookup role (normally SELECT
-  only).
-- marketplace_api_dsn: Marketplace API role for immutable package publication
-  and tenant consent writes.
-- marketplace_worker_dsn: read-only Marketplace role used by normal and
-  approval-resume executors.
+- membership_dsn: dedicated OIDC membership lookup role (normally SELECT-only).
+- dsn: API-side browser run, plan, approval, and resume stores.
+- worker_dsn: worker-side copies of browser state stores, queue, and outbox.
+  It must target the same database/schema as dsn but use a separate role.
+- marketplace_api_dsn: publisher/API registry connection.
+- marketplace_worker_dsn: read-only Marketplace registry connection used by
+  normal and approval-resume executors.
 
-When omitted, these values fall back to the primary dsn for backward
-compatibility. The primary dsn still configures browser run, plan, approval,
-queue, and outbox stores; this factory does not yet split those credentials
-between API and worker processes.
+When omitted, optional DSNs fall back to the compatible legacy dsn behavior.
+The composition factory builds both API and worker components in one process;
+it does not start or supervise a separate worker process.
 
-The factory does not:
+## What the factory does not do
+
 - apply migrations or create database roles/grants;
 - configure an identity provider or provision user memberships;
 - select a tenant from an untrusted request header or JWT claim;
 - create an egress firewall, container boundary, secret vault, or production
-  browser isolation guarantee.
+  browser isolation guarantee;
+- supervise a production API/worker process pair.
 
-Apply migrations, including migrations/0013_tenant_memberships.sql, before
-startup. Restrict membership-table access to the dedicated authentication
-service role. Do not give membership provisioning privileges to browser
-workers. See MARKETPLACE_DATABASE_ROLES.md for the least-privilege grant
-template and its remaining deployment limitations.
+Apply migrations 0001 through 0013 in numeric order before startup. Migration
+0001 creates the shared queue table; the queue adapter checks for the table
+and does not create or alter schema at runtime. Restrict membership-table
+access to the dedicated authentication service role. Do not give membership
+provisioning privileges to browser workers.
+
+See MARKETPLACE_DATABASE_ROLES.md for the grant template. It is not a
+substitute for testing the actual deployed credentials and RLS behavior.
 
 ## Tenant selection and revocation
 
 A subject with one active membership resolves automatically. A subject with
-multiple active memberships fails closed until a trusted tenant-selection
-workflow is implemented; this factory intentionally does not infer a tenant.
-Membership is read during every authenticated request, so revocation is
-effective without waiting for token expiry.
+multiple active tenant memberships fails closed until a trusted tenant
+selection workflow is implemented; this factory intentionally does not infer
+a tenant. Membership is read during every authenticated request, so
+revocation is effective without waiting for token expiry.
 
 ## Example
 
     from agentproof.platform import create_oidc_platform
 
     components = create_oidc_platform(
-        dsn=DATABASE_URL,
+        dsn=API_DATABASE_URL,
+        worker_dsn=WORKER_DATABASE_URL,
         membership_dsn=OIDC_READONLY_DATABASE_URL,
         marketplace_api_dsn=MARKETPLACE_API_DATABASE_URL,
         marketplace_worker_dsn=MARKETPLACE_WORKER_DATABASE_URL,
@@ -65,7 +71,8 @@ effective without waiting for token expiry.
     )
     app = components.app
 
-Install the optional dependencies agentproof[marketplace-api,auth,postgres].
-The process must run behind TLS termination and must not expose the worker
-service as a public endpoint. The caller remains responsible for process
-lifecycle, secret delivery, migration execution, and infrastructure isolation.
+Install agentproof[marketplace-api,auth,postgres]. Run the worker service in a
+separate private process using the worker components and a supervised
+lifecycle. Keep the worker service off the public API network. The caller
+remains responsible for TLS termination, secret delivery, migration
+execution, process lifecycle, and infrastructure isolation.

@@ -63,87 +63,17 @@ class PostgresBrowserJobQueue:
         self.connect_timeout = connect_timeout
         self.table_name = table_name
         self._connect: Any = psycopg.connect
+        # Runtime roles must not need CREATE/ALTER privileges. The queue schema
+        # and indexes are migration-managed; fail early if migrations are missing.
         with self._connect(dsn, connect_timeout=connect_timeout) as connection:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    CREATE TABLE IF NOT EXISTS {self.table_name} (
-                        job_id TEXT PRIMARY KEY,
-                        tenant_id TEXT NOT NULL,
-                        run_id TEXT NOT NULL,
-                        status TEXT NOT NULL CHECK (
-                            status IN ('pending', 'leased', 'succeeded', 'dead')
-                        ),
-                        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-                        max_attempts INTEGER NOT NULL CHECK (max_attempts > 0),
-                        available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        lease_owner TEXT,
-                        lease_token TEXT,
-                        lease_expires_at TIMESTAMPTZ,
-                        last_error TEXT,
-                        job_kind TEXT NOT NULL DEFAULT 'run'
-                            CHECK (job_kind IN ('run', 'resume')),
-                        attempt_id TEXT,
-                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        CHECK ((job_kind = 'run' AND attempt_id IS NULL)
-                            OR (job_kind = 'resume' AND attempt_id IS NOT NULL)),
-                        CHECK (
-                            (status = 'leased' AND lease_owner IS NOT NULL
-                             AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL)
-                            OR
-                            (status <> 'leased' AND lease_owner IS NULL
-                             AND lease_token IS NULL AND lease_expires_at IS NULL)
-                        )
+                cursor.execute("SELECT to_regclass(%s)", (table_name,))
+                relation = cursor.fetchone()
+                if relation is None or relation[0] is None:
+                    raise RuntimeError(
+                        f"PostgreSQL queue table {table_name} is missing; "
+                        "apply the ordered AgentProof migrations first"
                     )
-                    """
-                )
-                cursor.execute(
-                    f"ALTER TABLE {self.table_name} ADD COLUMN IF NOT EXISTS "
-                    "job_kind TEXT NOT NULL DEFAULT 'run'"
-                )
-                cursor.execute(
-                    f"ALTER TABLE {self.table_name} ADD COLUMN IF NOT EXISTS attempt_id TEXT"
-                )
-                cursor.execute(
-                    f"ALTER TABLE {self.table_name} DROP CONSTRAINT IF EXISTS "
-                    f"{self.table_name}_tenant_id_run_id_key"
-                )
-                cursor.execute(
-                    f"""
-                    CREATE UNIQUE INDEX IF NOT EXISTS {table_name}_run_unique_idx
-                    ON {self.table_name} (tenant_id, run_id)
-                    WHERE job_kind = 'run'
-                    """
-                )
-                cursor.execute(
-                    f"""
-                    CREATE UNIQUE INDEX IF NOT EXISTS {table_name}_resume_unique_idx
-                    ON {self.table_name} (tenant_id, attempt_id)
-                    WHERE job_kind = 'resume'
-                    """
-                )
-                cursor.execute(
-                    f"""
-                    CREATE INDEX IF NOT EXISTS {table_name}_claim_idx
-                    ON {table_name} (available_at, created_at)
-                    WHERE status = 'pending'
-                    """
-                )
-                cursor.execute(
-                    f"""
-                    CREATE INDEX IF NOT EXISTS {table_name}_claim_kind_idx
-                    ON {table_name} (job_kind, available_at, created_at)
-                    WHERE status = 'pending'
-                    """
-                )
-                cursor.execute(
-                    f"""
-                    CREATE INDEX IF NOT EXISTS {table_name}_lease_idx
-                    ON {table_name} (lease_expires_at)
-                    WHERE status = 'leased'
-                    """
-                )
 
     @staticmethod
     def _positive_int(name: str, value: int, maximum: int) -> None:
