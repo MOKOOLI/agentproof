@@ -1,13 +1,13 @@
 """Explicit composition root for the AgentProof hosted control plane.
 
-This module wires already-configured PostgreSQL stores, trusted identity
-resolution, isolated runtime factories, queue dispatch, and both executor
-paths. It intentionally does not invent an identity provider, run migrations,
-or claim that a container runtime/network firewall has been provisioned.
+This module wires PostgreSQL stores, trusted identity resolution, isolated
+runtime factories, queue dispatch, and both executor paths. It intentionally
+does not invent an identity provider, run migrations, or claim that a
+container runtime/network firewall has been provisioned.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agentproof.browser_api import create_browser_router
@@ -17,10 +17,12 @@ from agentproof.browser_queue import PostgresBrowserJobQueue
 from agentproof.browser_worker_service import BrowserWorkerService, TenantProvider
 from agentproof.distributed_worker import LeasedBrowserWorker
 from agentproof.marketplace_api import IdentityResolver, create_marketplace_router
+from agentproof.oidc_auth import OIDCAuthenticator
 from agentproof.postgres_browser_approvals import PostgresBrowserApprovalStore
 from agentproof.postgres_browser_plans import PostgresBrowserPlanStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
+from agentproof.postgres_memberships import PostgresMembershipStore
 from agentproof.postgres_registry import PostgresAgentRegistry
 from agentproof.trusted_browser_executor import RuntimeContextFactory, TrustedBrowserExecutor
 from agentproof.trusted_browser_resume_executor import TrustedBrowserResumeExecutor
@@ -41,6 +43,8 @@ class PlatformComponents:
     worker: LeasedBrowserWorker
     executor_router: BrowserExecutorRouter
     worker_service: BrowserWorkerService
+    oidc_authenticator: OIDCAuthenticator | None = None
+    membership_store: Any | None = None
 
 
 def create_platform(
@@ -137,4 +141,63 @@ def create_platform(
         worker=worker,
         executor_router=executor_router,
         worker_service=worker_service,
+    )
+
+
+def create_oidc_platform(
+    *,
+    dsn: str,
+    issuer: str,
+    audience: str,
+    jwks_url: str,
+    runtime_context_factory: RuntimeContextFactory,
+    tenant_ids: TenantProvider,
+    worker_id: str,
+    connect_timeout: int = 10,
+    lease_seconds: int = 90,
+    idle_sleep_seconds: float = 1.0,
+    membership_store: Any | None = None,
+    jwks_client: Any | None = None,
+) -> PlatformComponents:
+    """Build the hosted platform with OIDC and PostgreSQL membership wired in.
+
+    The OIDC issuer, audience, and JWKS URL are fixed deployment trust
+    anchors. Tenant, roles, and publisher identity are read from the trusted
+    membership store; claims and request headers cannot override them.
+    When a subject has multiple active tenant memberships, authentication
+    fails closed. Migrations must be applied before the service starts.
+
+    membership_store and jwks_client are injectable seams for integration
+    tests and controlled deployments. Production should normally use the
+    default PostgreSQL membership store and cached HTTPS JWKS client.
+    """
+    if membership_store is None:
+        membership_store = PostgresMembershipStore(
+            dsn, connect_timeout=connect_timeout
+        )
+    resolver = getattr(membership_store, "resolve_identity", None)
+    if not callable(resolver):
+        raise ValueError("membership_store must provide resolve_identity")
+
+    authenticator = OIDCAuthenticator(
+        issuer=issuer,
+        audience=audience,
+        jwks_url=jwks_url,
+        membership_resolver=resolver,
+        jwks_client=jwks_client,
+    )
+    components = create_platform(
+        dsn=dsn,
+        identity_resolver=authenticator,
+        runtime_context_factory=runtime_context_factory,
+        tenant_ids=tenant_ids,
+        worker_id=worker_id,
+        connect_timeout=connect_timeout,
+        lease_seconds=lease_seconds,
+        idle_sleep_seconds=idle_sleep_seconds,
+    )
+    return replace(
+        components,
+        oidc_authenticator=authenticator,
+        membership_store=membership_store,
     )
