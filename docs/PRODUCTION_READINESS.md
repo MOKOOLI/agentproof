@@ -6,7 +6,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 ## Gate 1 — Trusted control plane
 
-- [ ] Production identity provider and verified session/token validation.
+- [ ] Production identity provider configuration and deployment verification (generic OIDC token-verification adapter is implemented; no provider is configured or production-verified).
 - [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority.
 - [ ] Tenant administration, membership lifecycle, role assignment, revocation, and account recovery.
 - [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS.
