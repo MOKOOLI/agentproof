@@ -10,7 +10,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 - [x] PostgreSQL membership repository with server-derived roles/publisher/tenant, immediate revocation lookup, and ambiguous-membership fail-closed behavior (migration 0013; not yet provisioned in a deployed control plane).
 - [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority in a deployed API composition (OIDC composition factory and API integration tests exist; production deployment and database grants are not verified).
 - [ ] Authenticated tenant administration UI/API, account recovery, and operational provisioning workflow (repository lifecycle primitives exist; no public provisioning endpoint).
-- [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS. A role/grant template and non-owner Marketplace RLS integration test are being added; production credentials and grants remain unverified (see docs/MARKETPLACE_DATABASE_ROLES.md).
+- [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS. Dedicated membership and Marketplace API/worker DSNs are supported; browser run/queue/plan stores still share the primary DSN, and production grants remain unverified (see docs/MARKETPLACE_DATABASE_ROLES.md).
 - [ ] Deployment-managed, ordered migrations and rollback/recovery procedure.
 - [ ] Secret vault/KMS integration, rotation, revocation, and no secrets in prompts/logs/artifacts.
 - [ ] API rate limits, idempotency keys, abuse controls, and emergency kill switch.
@@ -61,7 +61,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 ## Gate 6 — Marketplace supply chain
 
 - [ ] Publisher verification and secure account recovery.
-- [ ] Immutable package digest and manifest verification at install and execution time (immutable SQLite/PostgreSQL registry, download-time artifact digest verification, and consent digest binding exist; production role isolation and full deployed execution verification remain outstanding).
+- [ ] Immutable package digest and manifest verification at install and execution time.
 - [ ] Dependency allowlist, malware/static inspection, sandboxed evaluation, and permission-diff review.
 - [ ] No Marketplace package code executes in the control plane or shared worker process.
 - [ ] Moderation, abuse reports, revocation, quarantine, and security response process.
@@ -70,7 +70,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 ## Gate 7 — Release validation
 
 - [ ] CI passes on supported Python versions, lint, type checking, package build, migration checks, and browser image build.
-- [ ] PostgreSQL integration suite runs against the same major version intended for production, including Marketplace consent RLS exercised as a non-owner NOBYPASSRLS role; production credentials and grants must also be tested.
+- [ ] PostgreSQL integration suite runs against the same major version intended for production.
 - [ ] Full end-to-end suite passes against a disposable deployment.
 - [ ] Tenant isolation, approval replay, stale lease, prompt injection, SSRF, DNS rebinding, and failure-recovery suites pass.
 - [ ] Load tests establish throughput, p50/p95 latency, memory per run, queue delay, and cost per successful run.

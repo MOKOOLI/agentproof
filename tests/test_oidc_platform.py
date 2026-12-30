@@ -48,6 +48,9 @@ class FakeRunStore:
 
 
 class FakeRegistry:
+    def __init__(self, dsn: str = "") -> None:
+        self.dsn = dsn
+
     def list_versions(self, **_kwargs: Any) -> list[Any]:
         return []
 
@@ -67,7 +70,11 @@ class FakeStore:
 
 def patch_platform_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(platform_module, "PostgresBrowserRunStore", lambda *_a, **_k: FakeRunStore())
-    monkeypatch.setattr(platform_module, "PostgresAgentRegistry", lambda *_a, **_k: FakeRegistry())
+    monkeypatch.setattr(
+        platform_module,
+        "PostgresAgentRegistry",
+        lambda dsn, **_kwargs: FakeRegistry(dsn),
+    )
     monkeypatch.setattr(platform_module, "PostgresBrowserPlanStore", lambda *_a, **_k: FakeStore())
     monkeypatch.setattr(
         platform_module,
@@ -162,3 +169,36 @@ def test_oidc_platform_rejects_ambiguous_membership(
         headers={"Authorization": "Bearer signed-token"},
     )
     assert response.status_code == 401
+
+
+def test_oidc_platform_uses_separate_membership_and_marketplace_registry_dsns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patch_platform_stores(monkeypatch)
+    membership_dsns: list[str] = []
+    monkeypatch.setattr(
+        platform_module,
+        "PostgresMembershipStore",
+        lambda dsn, **_kwargs: (
+            membership_dsns.append(dsn) or FakeMembershipStore()
+        ),
+    )
+
+    components = create_oidc_platform(
+        dsn="postgresql://control-plane-role",
+        membership_dsn="postgresql://oidc-readonly-role",
+        marketplace_api_dsn="postgresql://marketplace-api-role",
+        marketplace_worker_dsn="postgresql://marketplace-worker-role",
+        issuer="https://identity.example.test/",
+        audience="agentproof-api",
+        jwks_url="https://identity.example.test/.well-known/jwks.json",
+        runtime_context_factory=lambda *_args: None,
+        tenant_ids=lambda: ("tenant-from-database",),
+        worker_id="test-worker",
+        jwks_client=FakeJwksClient(),
+    )
+
+    assert membership_dsns == ["postgresql://oidc-readonly-role"]
+    assert components.registry.dsn == "postgresql://marketplace-api-role"
+    assert components.worker_registry.dsn == "postgresql://marketplace-worker-role"
+    assert components.membership_store is not None
