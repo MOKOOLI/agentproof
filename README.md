@@ -4,14 +4,14 @@
 
 AgentProof is a framework-independent control layer that evaluates an agent's proposed tool action before execution. It aims to make agent permissions explicit, bounded, reviewable, and portable across agent frameworks and tool protocols.
 
-> **Status: early development (0.1.x).** The authorization SDK is an experimental prototype. The hosted browser/marketplace work on the feature branch is an advanced implementation prototype, not a production-hosted service. Do not expose browser execution publicly until the deployment security gates in docs/PRODUCTION_READINESS.md pass.
+> **Status: early development (0.1.x).** The authorization SDK is an experimental prototype. The hosted browser/marketplace work now merged to main is an advanced implementation prototype, not a production-hosted service. Do not expose browser execution publicly until the deployment security gates in docs/PRODUCTION_READINESS.md pass.
 
 ## Product boundary
 
 AgentProof has two related but distinct deliverables:
 
 1. **Authorization SDK (core):** deterministic policy decisions, fail-closed execution guards, approvals, signed evidence, and integrations.
-2. **Hosted platform prototype (feature branch):** a browser-run control API, marketplace registry, PostgreSQL-backed queue and stores, isolated Playwright runtime primitives, and approval/resume orchestration.
+2. **Hosted platform prototype (in main):** a browser-run control API, marketplace registry, PostgreSQL-backed queue and stores, isolated Playwright runtime primitives, and approval/resume orchestration.
 
 The second deliverable is not yet a complete SaaS application. This repository does not currently provide a finished customer dashboard, hosted identity provider, production browser fleet, billing system, or public multi-tenant deployment. The browser sandbox image is a build artifact, not proof of OS/network isolation.
 
@@ -32,12 +32,12 @@ The second deliverable is not yet a complete SaaS application. This repository d
 - **Execution outcome evidence:** structured caller-emitted records for observed ALLOW execution outcomes; not remote attestation or proof of third-party side effects.
 - **Framework-neutral core:** integrations can be added without making one agent framework a dependency.
 
-### Browser and marketplace prototype (feature branch)
+### Browser and marketplace prototype (in main)
 
-The feature branch additionally contains:
+The hosted platform implementation additionally contains:
 - Versioned Agent manifests, safe ZIP inspection, immutable artifact digests, and tenant installation consent.
-- Authenticated Marketplace and Browser Run API routers (identity resolution is injected by the host application).
-- SQLite/PostgreSQL run and approval stores, PostgreSQL queue/outbox primitives, tenant-scoped RLS migrations, and lease-fenced worker consumers.
+- Authenticated Marketplace and Browser Run API routers, a generic OIDC verifier, a PostgreSQL tenant membership directory, and an OIDC composition factory (a production IdP is not configured).
+- SQLite/PostgreSQL run and approval stores, a PostgreSQL Marketplace registry, PostgreSQL queue/outbox primitives, tenant-scoped RLS migrations, and lease-fenced worker consumers.
 - Read-only Playwright browser primitives with per-action policy evaluation and bounded run budgets.
 - Durable approval checkpoints, one-time resume scheduling records, and a dedicated trusted resume executor with per-instruction re-authorization.
 - A non-root Chromium image base and an egress-gateway design contract.
