@@ -17,6 +17,7 @@ from agentproof.registry import InstallationConsent, PublishedAgent, SQLiteAgent
 from agentproof.postgres_registry import PostgresAgentRegistry
 from agentproof.package import PackageInspection, inspect_agent_package
 from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
+from agentproof.oidc_auth import OIDCAuthenticator, AuthenticationError
 from agentproof.browser_runtime import BrowserActionResult, PolicyGatedBrowserRuntime
 from agentproof.browser_runs import BrowserRun, BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
 from agentproof.browser_api import create_browser_router
@@ -122,6 +123,8 @@ __all__ = [
     "InMemoryApprovalStore",
     "InstallationConsent",
     "MarketplaceIdentity",
+    "OIDCAuthenticator",
+    "AuthenticationError",
     "create_marketplace_router",
     "create_browser_router",
     "PackageInspection",
