@@ -11,7 +11,7 @@ import logging
 import os
 import signal
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 
 logger = logging.getLogger("agentproof.worker")
@@ -81,7 +81,7 @@ def _load_worker_service(factory_spec: str) -> WorkerServiceProtocol:
         raise ValueError(
             "worker factory must return WorkerComponents or a service with run_forever"
         )
-    return service
+    return cast(WorkerServiceProtocol, service)
 
 
 def main() -> None:
