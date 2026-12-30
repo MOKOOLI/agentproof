@@ -17,6 +17,7 @@ dependencies = ["PyYAML>=6.0.2"]
 agentproof = "agentproof.cli:main"
 agentproof-browser = "agentproof.browser:main"
 agentproof-relay = "agentproof.browser_relay:main"
+agentproof-worker = "agentproof.worker_process:main"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2,<3"]

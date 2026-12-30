@@ -1,8 +1,9 @@
 # Distributed browser job queue
 
 **Status:** PostgreSQL leased queue, transactional outbox dispatcher, lease-fenced
-worker consumer, and trusted normal/resume executors are implemented. The
-production worker process, runtime factory, and hardened browser sandbox
+worker consumer, and trusted normal/resume executors are implemented. API-only
+and worker-only composition factories plus a signal-aware worker entry point
+are being added; a production runtime factory and hardened browser sandbox
 deployment remain incomplete.
 
 ## Queue boundary
@@ -53,34 +54,37 @@ and its indexes in the test fixture before constructing the adapter.
 - A queue lease is not browser-action authorization. The worker must reload
   authoritative run, consent, plan, and policy state before every action.
 
-## Platform composition and credentials
+## Separate process composition
 
-create_oidc_platform supports separate connection strings:
-- dsn for API-side browser run, plan, approval, and resume stores;
-- worker_dsn for worker-side copies of those stores, the queue, and the
-  transactional outbox dispatcher;
-- membership_dsn for OIDC membership lookup;
-- marketplace_api_dsn for publisher/API registry writes;
-- marketplace_worker_dsn for read-only worker registry access.
+For an API process, use create_oidc_api_platform. It constructs only the
+authenticated FastAPI app and API-side stores; it does not create a worker
+queue, dispatcher, or browser executor.
 
-worker_dsn must point to the same PostgreSQL database/schema as dsn, but use a
-separate database role. When omitted, the factory reuses the API-side stores
-for backward compatibility. The worker registry defaults to worker_dsn when
-provided, otherwise to the Marketplace API registry DSN. See
-MARKETPLACE_DATABASE_ROLES.md for grant boundaries and remaining gaps.
+For a worker process, use create_worker_platform. It constructs only worker
+stores, the queue, dispatcher, and trusted normal/resume executors. It does not
+create a public FastAPI app or an OIDC membership store. Its DSN must point to
+the same PostgreSQL database/schema as the API DSN but authenticate as the
+worker role.
 
-The factory builds both API and worker components in one Python process. A
-deployment must still run and supervise worker_service separately from the
-public API process, provide a trusted runtime context factory, apply
-migrations, and enforce OS/network isolation. Separate DSNs do not by
-themselves prove that production grants are correct.
+The agentproof-worker console entry point loads a deployment-owned factory
+from AGENTPROOF_WORKER_FACTORY=module:callable, then handles SIGINT/SIGTERM
+through the worker service stop event. The factory module supplies the
+runtime context factory and trusted tenant enumerator. Never let a request,
+Marketplace package, manifest, or browser page select this import path.
+
+The combined create_oidc_platform/create_platform factories remain available
+for backward-compatible in-process deployments and tests. They construct
+both sides in one process and are not a process-isolation boundary.
+
+See WORKER_DEPLOYMENT.md and MARKETPLACE_DATABASE_ROLES.md for process and
+credential boundaries.
 
 ## Current limitations
 
 - Per-job disposable browser container/VM launching and enforced default-deny
   egress are not yet implemented.
-- Runtime context factory, process supervision, forced cleanup, and
-  cancellation-to-browser/tunnel propagation need deployment evidence.
+- The core package does not supply a production runtime context factory,
+  process-level browser cleanup, or a deployment supervisor configuration.
 - API rate limits, idempotency controls, per-tenant concurrency enforcement,
   event retention, artifact storage, metering, and a finished user dashboard
   remain incomplete.

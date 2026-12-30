@@ -36,13 +36,13 @@ The second deliverable is not yet a complete SaaS application. This repository d
 
 The hosted platform implementation additionally contains:
 - Versioned Agent manifests, safe ZIP inspection, immutable artifact digests, and tenant installation consent.
-- Authenticated Marketplace and Browser Run API routers, a generic OIDC verifier, a PostgreSQL tenant membership directory, and an OIDC composition factory (a production IdP is not configured).
+- Authenticated Marketplace and Browser Run API routers, a generic OIDC verifier, a PostgreSQL tenant membership directory, and separate API-only/worker-only composition factories (a production IdP is not configured).
 - SQLite/PostgreSQL run and approval stores, a PostgreSQL Marketplace registry, PostgreSQL queue/outbox primitives, tenant-scoped RLS migrations, and lease-fenced worker consumers.
 - Read-only Playwright browser primitives with per-action policy evaluation and bounded run budgets.
 - Durable approval checkpoints, one-time resume scheduling records, and a dedicated trusted resume executor with per-instruction re-authorization.
-- A non-root Chromium image base and an egress-gateway design contract.
+- A non-root Chromium image base, a signal-aware agentproof-worker entry point, and an egress-gateway design contract.
 
-These are library components and prototypes. Hosted identity, production service composition, per-job container/VM launching, enforced default-deny network egress, live event streaming, artifact lifecycle, quotas, and end-to-end deployment validation remain outstanding. See ROADMAP.md, docs/PRODUCTION_READINESS.md, and docs/PLATFORM_ARCHITECTURE.md.
+These are library components and prototypes. Hosted identity, production runtime factory, external worker supervision, per-job container/VM launching, enforced default-deny network egress, live event streaming, artifact lifecycle, quotas, and end-to-end deployment validation remain outstanding. See ROADMAP.md, docs/PRODUCTION_READINESS.md, and docs/PLATFORM_ARCHITECTURE.md.
 
 ## The problem
 
