@@ -30,7 +30,7 @@ from agentproof.trusted_browser_resume_executor import TrustedBrowserResumeExecu
 
 @dataclass(frozen=True, slots=True)
 class PlatformComponents:
-    """Fully wired application and worker components for one deployment."""
+    """Fully wired API and worker components for one deployment."""
 
     app: Any
     run_store: PostgresBrowserRunStore
@@ -39,6 +39,10 @@ class PlatformComponents:
     plan_store: PostgresBrowserPlanStore
     approval_store: PostgresBrowserApprovalStore
     resume_store: PostgresBrowserApprovalResumeStore
+    worker_run_store: PostgresBrowserRunStore
+    worker_plan_store: PostgresBrowserPlanStore
+    worker_approval_store: PostgresBrowserApprovalStore
+    worker_resume_store: PostgresBrowserApprovalResumeStore
     queue: PostgresBrowserJobQueue
     dispatcher: PostgresBrowserOutboxDispatcher
     worker: LeasedBrowserWorker
@@ -64,23 +68,32 @@ def create_platform(
     connect_timeout: int = 10,
     lease_seconds: int = 90,
     idle_sleep_seconds: float = 1.0,
+    worker_dsn: str | None = None,
     marketplace_api_dsn: str | None = None,
     marketplace_worker_dsn: str | None = None,
 ) -> PlatformComponents:
     """Build the PostgreSQL-backed FastAPI app and its matching worker.
 
-    dsn configures browser run, plan, approval, queue, and outbox stores.
-    Optional Marketplace DSNs split the publisher-facing API registry role
-    from the read-only worker registry role. If omitted, both fall back to
-    dsn for backward compatibility.
+    dsn configures API-side browser run, plan, approval, and resume stores.
+    worker_dsn configures the corresponding worker-side stores, queue, and
+    outbox dispatcher. It must point to the same database/schema as dsn but
+    use a separate least-privilege worker credential. If omitted, the API
+    store objects and dsn are reused for backward compatibility.
+
+    Optional Marketplace DSNs split publisher-facing API writes from the
+    worker's read-only registry access. If omitted, the API registry uses dsn;
+    the worker registry uses worker_dsn when supplied, otherwise the API
+    registry DSN.
 
     The caller must provide a resolver that verifies real sessions/tokens and
     tenant membership, plus a runtime factory that creates a fresh isolated
     browser context and a manifest-bound policy engine for every invocation.
-    SQL migrations must already have been applied by the deployment pipeline.
+    All SQL migrations must be applied before startup; runtime constructors
+    do not create or alter schema objects.
     """
     if not isinstance(dsn, str) or not dsn.strip():
         raise ValueError("dsn must be a non-empty PostgreSQL connection string")
+    worker_dsn = _optional_dsn("worker_dsn", worker_dsn)
     marketplace_api_dsn = _optional_dsn("marketplace_api_dsn", marketplace_api_dsn)
     marketplace_worker_dsn = _optional_dsn(
         "marketplace_worker_dsn", marketplace_worker_dsn
@@ -95,8 +108,37 @@ def create_platform(
         raise ValueError("worker_id must be a non-empty string")
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
+    approval_store = PostgresBrowserApprovalStore(run_store)
+    resume_store = PostgresBrowserApprovalResumeStore(
+        run_store, plan_store=plan_store
+    )
+
+    worker_state_dsn = worker_dsn or dsn
+    if worker_state_dsn == dsn:
+        worker_run_store = run_store
+        worker_plan_store = plan_store
+        worker_approval_store = approval_store
+        worker_resume_store = resume_store
+    else:
+        worker_run_store = PostgresBrowserRunStore(
+            worker_state_dsn, connect_timeout=connect_timeout
+        )
+        worker_plan_store = PostgresBrowserPlanStore(
+            worker_state_dsn, connect_timeout=connect_timeout
+        )
+        worker_approval_store = PostgresBrowserApprovalStore(worker_run_store)
+        worker_resume_store = PostgresBrowserApprovalResumeStore(
+            worker_run_store, plan_store=worker_plan_store
+        )
+
     api_registry_dsn = marketplace_api_dsn or dsn
-    worker_registry_dsn = marketplace_worker_dsn or api_registry_dsn
+    if marketplace_worker_dsn is not None:
+        worker_registry_dsn = marketplace_worker_dsn
+    elif worker_dsn is not None:
+        worker_registry_dsn = worker_state_dsn
+    else:
+        worker_registry_dsn = api_registry_dsn
     registry = PostgresAgentRegistry(
         api_registry_dsn, connect_timeout=connect_timeout
     )
@@ -107,25 +149,23 @@ def create_platform(
             worker_registry_dsn, connect_timeout=connect_timeout
         )
     )
-    plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
-    approval_store = PostgresBrowserApprovalStore(run_store)
-    resume_store = PostgresBrowserApprovalResumeStore(
-        run_store, plan_store=plan_store
+
+    queue = PostgresBrowserJobQueue(
+        worker_state_dsn, connect_timeout=connect_timeout
     )
-    queue = PostgresBrowserJobQueue(dsn, connect_timeout=connect_timeout)
     dispatcher = PostgresBrowserOutboxDispatcher(
-        dsn, connect_timeout=connect_timeout
+        worker_state_dsn, connect_timeout=connect_timeout
     )
 
     run_executor = TrustedBrowserExecutor(
-        run_store, worker_registry, plan_store, runtime_context_factory
+        worker_run_store, worker_registry, worker_plan_store, runtime_context_factory
     )
     resume_executor = TrustedBrowserResumeExecutor(
-        run_store,
+        worker_run_store,
         worker_registry,
-        plan_store,
-        approval_store,
-        resume_store,
+        worker_plan_store,
+        worker_approval_store,
+        worker_resume_store,
         runtime_context_factory,
         worker_id=worker_id,
     )
@@ -166,6 +206,10 @@ def create_platform(
         plan_store=plan_store,
         approval_store=approval_store,
         resume_store=resume_store,
+        worker_run_store=worker_run_store,
+        worker_plan_store=worker_plan_store,
+        worker_approval_store=worker_approval_store,
+        worker_resume_store=worker_resume_store,
         queue=queue,
         dispatcher=dispatcher,
         worker=worker,
@@ -189,10 +233,11 @@ def create_oidc_platform(
     membership_store: Any | None = None,
     jwks_client: Any | None = None,
     membership_dsn: str | None = None,
+    worker_dsn: str | None = None,
     marketplace_api_dsn: str | None = None,
     marketplace_worker_dsn: str | None = None,
 ) -> PlatformComponents:
-    """Build the hosted platform with OIDC and PostgreSQL membership wired in.
+    """Build the hosted platform with OIDC and separate API/worker stores.
 
     The OIDC issuer, audience, and JWKS URL are fixed deployment trust
     anchors. Tenant, roles, and publisher identity are read from the trusted
@@ -201,9 +246,9 @@ def create_oidc_platform(
     fails closed. Migrations must be applied before the service starts.
 
     membership_dsn may use a dedicated SELECT-only OIDC lookup role.
-    marketplace_api_dsn and marketplace_worker_dsn may use separate
-    publisher/API and read-only worker roles. Browser run/queue/plan stores
-    still share dsn and need a separately reviewed role design.
+    worker_dsn must target the same database/schema as dsn but use a distinct
+    worker role for browser state, queue, and outbox access. Marketplace API
+    and worker DSNs may further narrow package publication vs read access.
     """
     membership_dsn = _optional_dsn("membership_dsn", membership_dsn)
     if membership_store is None:
@@ -230,6 +275,7 @@ def create_oidc_platform(
         connect_timeout=connect_timeout,
         lease_seconds=lease_seconds,
         idle_sleep_seconds=idle_sleep_seconds,
+        worker_dsn=worker_dsn,
         marketplace_api_dsn=marketplace_api_dsn,
         marketplace_worker_dsn=marketplace_worker_dsn,
     )

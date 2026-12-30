@@ -104,26 +104,8 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 cursor.execute(resume_paused_attempts_migration)
                 cursor.execute(egress_capability_migration)
                 cursor.execute(egress_capability_migration)
-                cursor.execute(
-                    """
-                    CREATE TABLE agentproof_browser_jobs (
-                        job_id TEXT PRIMARY KEY,
-                        tenant_id TEXT NOT NULL,
-                        run_id TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        attempts INTEGER NOT NULL DEFAULT 0,
-                        max_attempts INTEGER NOT NULL,
-                        available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        lease_owner TEXT,
-                        lease_token TEXT,
-                        lease_expires_at TIMESTAMPTZ,
-                        last_error TEXT,
-                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                        UNIQUE (tenant_id, run_id)
-                    )
-                    """
-                )
+                cursor.execute("SELECT to_regclass('agentproof_browser_jobs')")
+                assert cursor.fetchone()[0] is not None
                 queue_attempt_migration = (
                     Path(__file__).parents[1]
                     / "migrations"

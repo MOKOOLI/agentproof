@@ -39,7 +39,8 @@ class FakeMembershipStore:
 
 
 class FakeRunStore:
-    def __init__(self) -> None:
+    def __init__(self, dsn: str = "") -> None:
+        self.dsn = dsn
         self.list_runs_calls: list[tuple[Any, ...]] = []
 
     def list_runs(self, tenant_id: str, **kwargs: Any) -> list[Any]:
@@ -55,27 +56,43 @@ class FakeRegistry:
         return []
 
 
+class FakePlanStore:
+    def __init__(self, dsn: str = "") -> None:
+        self.dsn = dsn
+
+
 class FakeApprovalStore:
     def __init__(self, run_store: FakeRunStore) -> None:
         self.run_store = run_store
 
 
 class FakeResumeStore:
-    pass
+    def __init__(self, run_store: FakeRunStore, plan_store: FakePlanStore) -> None:
+        self.run_store = run_store
+        self.plan_store = plan_store
 
 
 class FakeStore:
-    pass
+    def __init__(self, dsn: str = "") -> None:
+        self.dsn = dsn
 
 
 def patch_platform_stores(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(platform_module, "PostgresBrowserRunStore", lambda *_a, **_k: FakeRunStore())
+    monkeypatch.setattr(
+        platform_module,
+        "PostgresBrowserRunStore",
+        lambda dsn, **_kwargs: FakeRunStore(dsn),
+    )
     monkeypatch.setattr(
         platform_module,
         "PostgresAgentRegistry",
         lambda dsn, **_kwargs: FakeRegistry(dsn),
     )
-    monkeypatch.setattr(platform_module, "PostgresBrowserPlanStore", lambda *_a, **_k: FakeStore())
+    monkeypatch.setattr(
+        platform_module,
+        "PostgresBrowserPlanStore",
+        lambda dsn, **_kwargs: FakePlanStore(dsn),
+    )
     monkeypatch.setattr(
         platform_module,
         "PostgresBrowserApprovalStore",
@@ -84,10 +101,20 @@ def patch_platform_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         platform_module,
         "PostgresBrowserApprovalResumeStore",
-        lambda *_a, **_k: FakeResumeStore(),
+        lambda run_store, plan_store=None, **_kwargs: FakeResumeStore(
+            run_store, plan_store
+        ),
     )
-    monkeypatch.setattr(platform_module, "PostgresBrowserJobQueue", lambda *_a, **_k: FakeStore())
-    monkeypatch.setattr(platform_module, "PostgresBrowserOutboxDispatcher", lambda *_a, **_k: FakeStore())
+    monkeypatch.setattr(
+        platform_module,
+        "PostgresBrowserJobQueue",
+        lambda dsn, **_kwargs: FakeStore(dsn),
+    )
+    monkeypatch.setattr(
+        platform_module,
+        "PostgresBrowserOutboxDispatcher",
+        lambda dsn, **_kwargs: FakeStore(dsn),
+    )
     monkeypatch.setattr(platform_module, "TrustedBrowserExecutor", lambda *_a, **_k: FakeStore())
     monkeypatch.setattr(platform_module, "TrustedBrowserResumeExecutor", lambda *_a, **_k: FakeStore())
     monkeypatch.setattr(platform_module, "BrowserExecutorRouter", lambda *_a, **_k: FakeStore())
@@ -171,7 +198,7 @@ def test_oidc_platform_rejects_ambiguous_membership(
     assert response.status_code == 401
 
 
-def test_oidc_platform_uses_separate_membership_and_marketplace_registry_dsns(
+def test_oidc_platform_uses_separate_database_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     patch_platform_stores(monkeypatch)
@@ -185,8 +212,9 @@ def test_oidc_platform_uses_separate_membership_and_marketplace_registry_dsns(
     )
 
     components = create_oidc_platform(
-        dsn="postgresql://control-plane-role",
+        dsn="postgresql://api-control-plane-role",
         membership_dsn="postgresql://oidc-readonly-role",
+        worker_dsn="postgresql://browser-worker-role",
         marketplace_api_dsn="postgresql://marketplace-api-role",
         marketplace_worker_dsn="postgresql://marketplace-worker-role",
         issuer="https://identity.example.test/",
@@ -201,4 +229,8 @@ def test_oidc_platform_uses_separate_membership_and_marketplace_registry_dsns(
     assert membership_dsns == ["postgresql://oidc-readonly-role"]
     assert components.registry.dsn == "postgresql://marketplace-api-role"
     assert components.worker_registry.dsn == "postgresql://marketplace-worker-role"
+    assert components.worker_run_store.dsn == "postgresql://browser-worker-role"
+    assert components.worker_plan_store.dsn == "postgresql://browser-worker-role"
+    assert components.queue.dsn == "postgresql://browser-worker-role"
+    assert components.dispatcher.dsn == "postgresql://browser-worker-role"
     assert components.membership_store is not None

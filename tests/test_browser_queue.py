@@ -19,6 +19,19 @@ def make_queue() -> tuple[PostgresBrowserJobQueue, str]:
     return PostgresBrowserJobQueue(DSN, table_name=table), table
 
 
+
+def test_queue_constructor_requires_migration_managed_table_without_creating_it() -> None:
+    assert DSN is not None
+    table = f"agentproof_missing_{uuid4().hex[:16]}"
+    with pytest.raises(RuntimeError, match="apply the ordered AgentProof migrations"):
+        PostgresBrowserJobQueue(DSN, table_name=table)
+
+    with psycopg.connect(DSN) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass(%s)", (table,))
+            assert cursor.fetchone()[0] is None
+
+
 def drop_table(table: str) -> None:
     assert DSN is not None
     with psycopg.connect(DSN) as connection:
