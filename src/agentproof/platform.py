@@ -193,7 +193,12 @@ def create_platform(
     app = FastAPI(title="AgentProof Control Plane", version="0.1.0")
     app.include_router(
         create_browser_router(
-            run_store, registry, identity_resolver, approval_store, resume_store
+            run_store,
+            registry,
+            identity_resolver,
+            approval_store,
+            resume_store,
+            plan_store=plan_store,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))
@@ -354,7 +359,12 @@ def create_api_platform(
     app = FastAPI(title="AgentProof Control Plane", version="0.1.0")
     app.include_router(
         create_browser_router(
-            run_store, registry, identity_resolver, approval_store, resume_store
+            run_store,
+            registry,
+            identity_resolver,
+            approval_store,
+            resume_store,
+            plan_store=plan_store,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))

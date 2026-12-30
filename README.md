@@ -36,7 +36,7 @@ The second deliverable is not yet a complete SaaS application. This repository d
 
 The hosted platform implementation additionally contains:
 - Versioned Agent manifests, safe ZIP inspection, immutable artifact digests, and tenant installation consent.
-- Authenticated Marketplace and Browser Run API routers, a generic OIDC verifier, a PostgreSQL tenant membership directory, and separate API-only/worker-only composition factories (a production IdP is not configured).
+- Authenticated Marketplace and Browser Run API routers, a generic OIDC verifier, PostgreSQL tenant memberships, separate API-only/worker-only process factories, and a signal-aware worker entry point (a production IdP is not configured).
 - SQLite/PostgreSQL run and approval stores, a PostgreSQL Marketplace registry, PostgreSQL queue/outbox primitives, tenant-scoped RLS migrations, and lease-fenced worker consumers.
 - Read-only Playwright browser primitives with per-action policy evaluation and bounded run budgets.
 - Durable approval checkpoints, one-time resume scheduling records, and a dedicated trusted resume executor with per-instruction re-authorization.

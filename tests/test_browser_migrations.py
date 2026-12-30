@@ -122,6 +122,10 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         assert run_a.status is BrowserRunStatus.QUEUED
         assert run_b.status is BrowserRunStatus.QUEUED
 
+        dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
+        # A queued run is not dispatched until its immutable plan exists.
+        assert dispatcher.dispatch_pending("tenant-a") == 0
+
         # Egress capabilities are consumed once in the durable tenant ledger.
         egress_target = EgressTarget.from_resolution(
             "www.example.com",
@@ -263,7 +267,6 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
                 assert cursor.fetchone()[0] == 1
         assert approval_store.get("tenant-b", approval.approval_id) is None
 
-        dispatcher = PostgresBrowserOutboxDispatcher(scoped_dsn)
         assert dispatcher.dispatch_pending("tenant-a") == 2
         assert dispatcher.dispatch_pending("tenant-a") == 0
 

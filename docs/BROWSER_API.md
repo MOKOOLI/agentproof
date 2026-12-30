@@ -1,90 +1,78 @@
-# Browser Run Control API (v1 prototype)
+# Browser API: authenticated runs and plans
 
-**Status:** authenticated run-control router and application-level worker composition root are implemented. A production deployment, process supervisor, and operational worker service are not yet configured.
+The hosted Browser API is tenant-scoped and uses the same OIDC identity
+resolver as the Marketplace API. A run is visible to its creator and to
+tenant administrators. Other users in the same tenant receive 404 for
+another user's run, plan, events, approvals, and cancellation endpoint.
 
-## Router setup
+## Create a run with a plan
 
-Mount `create_browser_router(run_store, registry, identity_resolver)` on a FastAPI application. For durable resume scheduling, also inject the PostgreSQL `resume_store` as the optional keyword argument; without it, the resume endpoint returns `503`. The identity resolver must verify the session/token and derive `user_id` and `tenant_id` from trusted authentication state. The router has no anonymous/default identity mode.
+When create_browser_router is configured with a PostgreSQL plan store (as in
+create_api_platform/create_oidc_api_platform), POST /v1/browser/runs requires
+a declarative steps array. Run row, immutable plan, audit events, and normal
+outbox notification are written in one PostgreSQL transaction. A worker
+cannot claim a run before its plan exists.
 
-## Routes
+Example request:
 
-### Create a run
+    {
+      "agent_slug": "web-research",
+      "agent_version": "1.0.0",
+      "steps": [
+        {"action": "navigate", "url": "https://docs.example.com/guide"},
+        {"action": "read_page"}
+      ],
+      "max_actions": 20,
+      "max_duration_seconds": 600,
+      "max_page_chars": 12000
+    }
 
-`POST /v1/browser/runs`
+Only two plan actions are currently accepted:
+- navigate with exactly one HTTPS URL;
+- read_page with no extra fields.
 
-Request:
-```json
-{
-  "agent_slug": "web-research",
-  "agent_version": "1.0.0",
-  "max_actions": 50,
-  "max_duration_seconds": 600,
-  "max_page_chars": 12000
-}
-```
+Navigation URLs must use the default HTTPS port, contain no embedded
+credentials, and target a hostname declared in the exact published manifest's
+permissions.domains. The plan store also requires the first step to navigate,
+bounds plan size, and binds the plan to the immutable manifest digest. The
+trusted executor re-loads the plan and published artifact before execution.
+No arbitrary Python, JavaScript, shell, or user-supplied code is executed by
+this plan format.
 
-- The router derives tenant and user IDs from the verified identity. Extra fields such as `tenant_id` or `created_by` are rejected.
-- The requested immutable Marketplace version must exist.
-- The authenticated tenant must have explicit installation consent for the exact manifest digest.
-- The run is created in `queued` state with validated action, duration, and page-text budgets.
-- The endpoint does not execute the agent or launch a browser.
+The API returns the run plus plan_digest, manifest_digest, and step_count.
+If plan validation or insertion fails, the run, audit events, plan, and outbox
+row all roll back. Missing steps or a host outside the manifest ceiling are
+rejected before a run is created.
 
-### List run history
+## Read and control a run
 
-`GET /v1/browser/runs?limit=50`
+- GET /v1/browser/runs lists the caller's runs; tenant administrators can
+  list all runs in their tenant.
+- GET /v1/browser/runs/{run_id} reads a run for its creator or tenant admin.
+- GET /v1/browser/runs/{run_id}/plan returns the immutable plan for an
+  authorized reader.
+- GET /v1/browser/runs/{run_id}/events returns paginated audit events.
+- GET /v1/browser/runs/{run_id}/events/stream streams events for an authorized
+  reader.
+- POST /v1/browser/runs/{run_id}/cancel is available to the creator or tenant
+  admin.
+- GET /v1/browser/runs/{run_id}/approvals is available to the creator or
+  tenant admin.
+- Approval decisions and resume remain tenant-admin operations and still
+  require the current approval/request digests.
 
-Returns a keyset-paginated run history. By default, authenticated users see only runs they created. Principals with the trusted `tenant_admin` or `admin` role can see all runs in their authenticated tenant. Pagination uses the pair `before_created_at` and `before_run_id` from `next_cursor`; both must be supplied together.
+Unknown or unauthorized run IDs are intentionally indistinguishable (404) to
+prevent same-tenant run ID enumeration. Tenant administrators do not gain
+cross-tenant access; PostgreSQL RLS still applies.
 
-### Read run state
+## Planning boundary
 
-`GET /v1/browser/runs/{run_id}`
+This API accepts a declarative browser plan; it does not yet turn a natural
+language objective into a plan. A future trusted planner may produce these
+steps, but it must be treated as untrusted input and pass the same schema,
+manifest, policy, approval, and egress checks. Do not expose a generic
+arbitrary-code execution endpoint as a shortcut.
 
-Returns the run only if it belongs to the authenticated tenant. Other tenants receive the same `404` as a nonexistent run.
-
-### Read ordered events
-
-`GET /v1/browser/runs/{run_id}/events?after_sequence=0&limit=100`
-
-Returns tenant-scoped, monotonically sequenced events. Event payloads are JSON objects and should contain redacted operational metadata only.
-
-### Live event stream (Server-Sent Events)
-
-`GET /v1/browser/runs/{run_id}/events/stream?after_sequence=0`
-
-Streams the persisted event ledger as `text/event-stream`. Each event carries its monotonically increasing sequence in the SSE `id` field and its event type in `event`; clients may reconnect with `Last-Event-ID` to replay only later events. The stream checks the authenticated tenant before opening, polls the durable store for newly appended events, emits periodic keep-alives, and closes after a terminal run status has been fully delivered. This is a single-process polling stream over the configured run store, not a managed pub/sub service; production still needs bounded connection management, retention, proxy buffering configuration, and load testing.
-
-### Request cancellation
-
-`POST /v1/browser/runs/{run_id}/cancel`
-
-Queued runs are marked cancelled immediately. Running or approval-paused runs receive a durable cancellation flag; the worker must observe it and transition the run to `cancelled`.
-
-
-### Durable human approval evidence
-
-`POST /v1/browser/runs/{run_id}/approvals`
-
-Creates (or returns the existing idempotent record for) an approval request while the run is `awaiting_approval`. The run creator supplies exactly `step_index`, `action`, and `resource`; the store compares them with the latest durable worker checkpoint rather than trusting client-supplied values. The checkpoint must contain valid plan, manifest, and policy-revision SHA-256 digests. The approval digest binds all of these fields, and the approval record stores the three immutable digests.
-
-`GET /v1/browser/runs/{run_id}/approvals`
-
-Lists approval records scoped to the authenticated tenant and run.
-
-`POST /v1/browser/approvals/{approval_id}/decision`
-
-Only principals with the trusted `tenant_admin` or `admin` role may decide. The request must include `decision` (`approved` or `denied`) and the exact `request_digest`; `reason` is optional. The requester cannot approve their own action. A decision is immutable and appended to the run's ordered audit events. Existing legacy approval records without the three checkpoint bindings remain readable but are not eligible for any future resume operation.
-
-`POST /v1/browser/approvals/{approval_id}/resume`
-
-Only trusted tenant administrators may request resumption. The request body contains exactly the immutable `request_digest`. The injected durable resume store atomically consumes the approved checkpoint, returns an attempt-bound resume record, and writes the resume outbox entry; the endpoint returns `202`. Repeated requests are handled by the store's one-time/idempotent consumption rules. This schedules work only: it does not execute browser actions inside the API request. A hosted dispatcher and dedicated worker must be configured separately.
-
-**Important:** approval is durable evidence, not an execution bypass. An approved record does not resume a worker, change the policy engine's decision, or execute the requested action. A future worker-resume protocol must re-check the exact action/resource digest, cancellation state, run budgets, current policy, and approval expiry before execution. No side-effecting browser action is enabled by this prototype.
-
-## Security and deployment limits
-
-- All identity values are server-derived; the API does not accept a tenant ID in any route or body.
-- Run creation requires tenant consent pinned to the exact Marketplace manifest digest.
-- Cross-tenant reads, event listing, and cancellation are denied.
-- The current run store is SQLite and suitable only for local/single-host prototypes.
-- The API request process does not itself execute browser jobs. `create_platform(...)` provides application-level wiring for the PostgreSQL stores, outbox dispatcher, lease-fenced worker, and separate normal/resume executors. Deployment still must start and supervise `worker_service`, provision the runtime factory and verified identity resolver, apply migrations, and enforce OS/network sandbox controls.
-- Production requires PostgreSQL, a durable queue, worker authentication, per-tenant quotas, cancellation propagation, artifact retention, live event streaming, and security integration tests.
+The current action set is intentionally small and read-oriented. Write,
+purchase, submit, send, delete, or other external side-effect actions are not
+part of this API contract.

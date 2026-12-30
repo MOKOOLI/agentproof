@@ -90,12 +90,18 @@ class PostgresBrowserOutboxDispatcher:
 
                 cursor.execute(
                     f"""
-                    SELECT outbox_id, run_id
-                    FROM {self.outbox_table}
-                    WHERE tenant_id = %s AND status = 'pending'
-                      AND available_at <= NOW()
-                    ORDER BY available_at, created_at, outbox_id
-                    FOR UPDATE SKIP LOCKED
+                    SELECT outbox.outbox_id, outbox.run_id
+                    FROM {self.outbox_table} AS outbox
+                    WHERE outbox.tenant_id = %s AND outbox.status = 'pending'
+                      AND outbox.available_at <= NOW()
+                      AND EXISTS (
+                          SELECT 1
+                          FROM agentproof_browser_plans AS plan
+                          WHERE plan.tenant_id = outbox.tenant_id
+                            AND plan.run_id = outbox.run_id
+                      )
+                    ORDER BY outbox.available_at, outbox.created_at, outbox.outbox_id
+                    FOR UPDATE OF outbox SKIP LOCKED
                     LIMIT %s
                     """,
                     (tenant_id, limit),

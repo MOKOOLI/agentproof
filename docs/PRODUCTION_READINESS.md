@@ -8,9 +8,9 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 - [ ] Production identity provider configuration and deployment verification (generic OIDC token-verification adapter is implemented; no provider is configured or production-verified).
 - [x] PostgreSQL membership repository with server-derived roles/publisher/tenant, immediate revocation lookup, and ambiguous-membership fail-closed behavior (migration 0013; not yet provisioned in a deployed control plane).
-- [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority in a deployed API composition (OIDC composition factory and API integration tests exist; production deployment and database grants are not verified).
+- [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority in a deployed API composition (OIDC composition and creator/tenant-admin run authorization tests exist; production deployment is not verified).
 - [ ] Authenticated tenant administration UI/API, account recovery, and operational provisioning workflow (repository lifecycle primitives exist; no public provisioning endpoint).
-- [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS. Dedicated membership and Marketplace API/worker DSNs are supported; browser run/queue/plan stores still share the primary DSN, and production grants remain unverified (see docs/MARKETPLACE_DATABASE_ROLES.md).
+- [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS. Separate API, worker, Marketplace API/worker, and OIDC DSNs plus API-only/worker-only process factories are implemented; production grants and actual credential tests remain outstanding (see docs/MARKETPLACE_DATABASE_ROLES.md).
 - [ ] Deployment-managed, ordered migrations and rollback/recovery procedure.
 - [ ] Secret vault/KMS integration, rotation, revocation, and no secrets in prompts/logs/artifacts.
 - [ ] API rate limits, idempotency keys, abuse controls, and emergency kill switch.
@@ -20,9 +20,9 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 - [ ] One explicit production composition root wires registry, PostgreSQL API/worker run/approval/plan/resume stores, queue, outbox dispatcher, trusted executors, policy builder, and identity provider (API-only and worker-only factories plus a signal-aware worker entry point exist; deployed runtime policy builder, role grants, and process/deployment evidence remain outstanding).
 - [ ] Normal run jobs and approval-resume jobs route only to their corresponding trusted executor.
 - [ ] Tenant enumeration and worker capability routing come from trusted server configuration.
-- [ ] PostgreSQL end-to-end tests cover run creation through completion, approval, resume, repeated resume, cancellation, retry, and worker crash.
+- [ ] PostgreSQL end-to-end tests cover atomic run+plan+outbox creation, completion, approval, resume, repeated resume, cancellation, retry, and worker crash (atomic creation/plan gating is tested; full lifecycle E2E remains outstanding).
 - [ ] Policy is re-evaluated immediately before each instruction; explicit DENY always wins.
-- [ ] No queue payload, browser page, LLM output, or Marketplace package can supply an authoritative plan or identity.
+- [ ] No queue payload, browser page, LLM output, or Marketplace package can supply an authoritative plan or identity. The authenticated user may submit only a declarative plan that is validated, manifest-bound, and rechecked by the trusted executor.
 
 ## Gate 3 — OS and network isolation (blocking)
 
@@ -52,7 +52,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 - [ ] Hosted run API composition with authenticated worker control (API-only and worker-only composition factories and the worker CLI exist; production deployment and runtime evidence remain outstanding).
 - [ ] SSE/WebSocket event stream with replay cursor, tenant authorization, and bounded retention.
 - [ ] Cancellation propagates to the active browser process and network tunnel within a measured deadline.
-- [ ] User-facing run creation, progress, approval, cancellation, result, and history interface.
+- [ ] User-facing run creation, progress, approval, cancellation, result, and history interface (the API supports declarative read-only plan submission; the integrated dashboard is not yet present).
 - [ ] Structured result schema and artifact retrieval with short-lived authorized URLs.
 - [ ] Per-tenant quotas, concurrency limits, usage metering, budget enforcement, and billing reconciliation.
 - [ ] Structured logs, metrics, traces, alerting, on-call runbooks, and incident response (worker entry point handles SIGINT/SIGTERM; deployment supervisor, browser cleanup, and operational runbooks remain outstanding).

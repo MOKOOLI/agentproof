@@ -7,9 +7,12 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
+from urllib.parse import urlsplit
 
 from agentproof.browser_runs import BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
 from agentproof.browser_approvals import SQLiteBrowserApprovalStore
+from agentproof.browser_worker import BrowserStep
+from agentproof.manifest import AgentManifest
 from agentproof.marketplace_api import MarketplaceIdentity
 
 
@@ -24,6 +27,7 @@ def create_browser_router(
     identity_resolver: BrowserIdentityResolver,
     approval_store: Any | None = None,
     resume_store: Any | None = None,
+    plan_store: Any | None = None,
 ) -> Any:
     """Create an authenticated browser-run API router.
 
@@ -79,6 +83,19 @@ def create_browser_router(
             "created_at": event.created_at,
         }
 
+    def can_access_run(identity: MarketplaceIdentity, run: Any) -> bool:
+        return run.created_by == identity.user_id or bool(
+            {"tenant_admin", "admin"}.intersection(identity.roles)
+        )
+
+    def authorized_run(
+        identity: MarketplaceIdentity, tenant_id: str, run_id: str
+    ) -> Any:
+        run = run_store.get_run(tenant_id, run_id)
+        if run is None or not can_access_run(identity, run):
+            raise HTTPException(status_code=404, detail="Browser run not found")
+        return run
+
     @router.post("/runs", status_code=201)
     async def create_run(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
@@ -90,11 +107,14 @@ def create_browser_router(
             "max_page_chars",
         }
         required_fields = {"agent_slug", "agent_version"}
+        if plan_store is not None:
+            allowed_fields.add("steps")
+            required_fields.add("steps")
         if not required_fields.issubset(payload) or set(payload) - allowed_fields:
-            raise HTTPException(
-                status_code=422,
-                detail="Only agent_slug, agent_version, and run budgets are accepted",
+            required = "agent_slug, agent_version, and steps" if plan_store is not None else (
+                "agent_slug, agent_version, and run budgets"
             )
+            raise HTTPException(status_code=422, detail=f"Only {required} are accepted")
         slug = payload["agent_slug"]
         version = payload["agent_version"]
         if not isinstance(slug, str) or not isinstance(version, str):
@@ -109,12 +129,84 @@ def create_browser_router(
                 status_code=403,
                 detail="Tenant installation consent for this exact manifest is required",
             )
+        try:
+            manifest = AgentManifest.from_dict(json.loads(published.manifest_json))
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=422, detail="Stored agent manifest is invalid") from exc
         budgets = {
             key: payload[key]
             for key in ("max_actions", "max_duration_seconds", "max_page_chars")
             if key in payload
         }
         try:
+            if plan_store is not None:
+                create_with_plan = getattr(run_store, "create_run_with_plan", None)
+                if not callable(create_with_plan):
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Atomic run-and-plan creation is not supported by this store",
+                    )
+                raw_steps = payload["steps"]
+                if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= 100:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="steps must contain between 1 and 100 browser actions",
+                    )
+                steps: list[BrowserStep] = []
+                for item in raw_steps:
+                    if not isinstance(item, dict):
+                        raise HTTPException(status_code=422, detail="each step must be an object")
+                    if item.get("action") == "navigate" and set(item) == {"action", "url"}:
+                        url = item["url"]
+                        if not isinstance(url, str):
+                            raise HTTPException(status_code=422, detail="navigate url must be a string")
+                        try:
+                            parsed = urlsplit(url)
+                            port = parsed.port
+                        except ValueError as exc:
+                            raise HTTPException(status_code=422, detail="invalid navigation URL") from exc
+                        hostname = parsed.hostname
+                        if (
+                            parsed.scheme != "https"
+                            or not hostname
+                            or parsed.username is not None
+                            or parsed.password is not None
+                            or port not in (None, 443)
+                        ):
+                            raise HTTPException(
+                                status_code=422,
+                                detail="navigation URLs must be HTTPS host URLs without credentials or non-standard ports",
+                            )
+                        if hostname.lower() not in manifest.permissions.domains:
+                            raise HTTPException(
+                                status_code=403,
+                                detail="navigation host is outside the agent manifest permission ceiling",
+                            )
+                        steps.append(BrowserStep("navigate", url))
+                    elif item.get("action") == "read_page" and set(item) == {"action"}:
+                        steps.append(BrowserStep("read_page"))
+                    else:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="steps support only navigate(url) and read_page",
+                        )
+                run, plan = create_with_plan(
+                    tenant_id,
+                    identity.user_id,
+                    slug,
+                    version,
+                    plan_store=plan_store,
+                    steps=tuple(steps),
+                    expected_manifest_digest=published.manifest_digest,
+                    **budgets,
+                )
+                response = asdict(run)
+                response["plan"] = {
+                    "plan_digest": plan.plan_digest,
+                    "manifest_digest": plan.manifest_digest,
+                    "step_count": len(plan.steps),
+                }
+                return response
             run = run_store.create_run(
                 tenant_id,
                 identity.user_id,
@@ -122,6 +214,10 @@ def create_browser_router(
                 version,
                 **budgets,
             )
+        except HTTPException:
+            raise
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return asdict(run)
@@ -172,11 +268,31 @@ def create_browser_router(
 
     @router.get("/runs/{run_id}")
     async def get_run(run_id: str, request: Request) -> dict[str, Any]:
-        _, tenant_id = await resolve_identity(request)
-        run = run_store.get_run(tenant_id, run_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail="Browser run not found")
-        return asdict(run)
+        identity, tenant_id = await resolve_identity(request)
+        return asdict(authorized_run(identity, tenant_id, run_id))
+
+    @router.get("/runs/{run_id}/plan")
+    async def get_run_plan(run_id: str, request: Request) -> dict[str, Any]:
+        identity, tenant_id = await resolve_identity(request)
+        authorized_run(identity, tenant_id, run_id)
+        if plan_store is None:
+            raise HTTPException(status_code=503, detail="Browser plan storage is not configured")
+        try:
+            plan = plan_store.load_plan(tenant_id, run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Browser plan not found") from exc
+        return {
+            "run_id": plan.run_id,
+            "tenant_id": plan.tenant_id,
+            "manifest_digest": plan.manifest_digest,
+            "plan_digest": plan.plan_digest,
+            "created_by": plan.created_by,
+            "created_at": plan.created_at,
+            "steps": [
+                {"action": step.action, **({"url": step.url} if step.url is not None else {})}
+                for step in plan.steps
+            ],
+        }
 
     @router.get("/runs/{run_id}/events")
     async def list_events(
@@ -185,9 +301,8 @@ def create_browser_router(
         after_sequence: int = 0,
         limit: int = 100,
     ) -> dict[str, Any]:
-        _, tenant_id = await resolve_identity(request)
-        if run_store.get_run(tenant_id, run_id) is None:
-            raise HTTPException(status_code=404, detail="Browser run not found")
+        identity, tenant_id = await resolve_identity(request)
+        authorized_run(identity, tenant_id, run_id)
         try:
             events = run_store.list_events(
                 tenant_id,
@@ -206,7 +321,7 @@ def create_browser_router(
         after_sequence: int = 0,
     ) -> Any:
         """Stream persisted tenant-scoped events with replayable sequence IDs."""
-        _, tenant_id = await resolve_identity(request)
+        identity, tenant_id = await resolve_identity(request)
         if isinstance(after_sequence, bool) or after_sequence < 0:
             raise HTTPException(status_code=400, detail="after_sequence must be non-negative")
         last_event_id = request.headers.get("last-event-id")
@@ -222,7 +337,8 @@ def create_browser_router(
                     status_code=400, detail="Last-Event-ID must be non-negative"
                 )
             after_sequence = max(after_sequence, header_sequence)
-        if await asyncio.to_thread(run_store.get_run, tenant_id, run_id) is None:
+        current_run = await asyncio.to_thread(run_store.get_run, tenant_id, run_id)
+        if current_run is None or not can_access_run(identity, current_run):
             raise HTTPException(status_code=404, detail="Browser run not found")
 
         async def generate() -> AsyncIterator[str]:
@@ -282,7 +398,8 @@ def create_browser_router(
 
     @router.post("/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
-        _, tenant_id = await resolve_identity(request)
+        identity, tenant_id = await resolve_identity(request)
+        authorized_run(identity, tenant_id, run_id)
         try:
             run = run_store.request_cancel(tenant_id, run_id)
         except KeyError as exc:
@@ -321,9 +438,8 @@ def create_browser_router(
 
     @router.get("/runs/{run_id}/approvals")
     async def list_approvals(run_id: str, request: Request) -> dict[str, Any]:
-        _, tenant_id = await resolve_identity(request)
-        if run_store.get_run(tenant_id, run_id) is None:
-            raise HTTPException(status_code=404, detail="Browser run not found")
+        identity, tenant_id = await resolve_identity(request)
+        authorized_run(identity, tenant_id, run_id)
         items = approvals.list_for_run(tenant_id, run_id)
         return {"items": [asdict(item) for item in items], "count": len(items)}
 
