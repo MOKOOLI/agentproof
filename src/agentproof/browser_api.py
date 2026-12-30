@@ -84,7 +84,9 @@ def create_browser_router(
         }
 
     def can_access_run(identity: MarketplaceIdentity, run: Any) -> bool:
-        return run.created_by == identity.user_id or "tenant_admin" in identity.roles
+        return run.created_by == identity.user_id or bool(
+            {"tenant_admin", "admin"}.intersection(identity.roles)
+        )
 
     def authorized_run(
         identity: MarketplaceIdentity, tenant_id: str, run_id: str
