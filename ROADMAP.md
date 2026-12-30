@@ -47,6 +47,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Authenticated Marketplace API router prototype (injected identity resolver; publish, search, list, detail, download, consent, tenant installations)
 - [x] Generic OIDC JWT verification adapter with fixed issuer/audience, pinned JWKS URL, short token lifetime, and server-side membership callback
 - [x] PostgreSQL-backed OIDC subject-to-tenant membership repository with trusted role/publisher resolution, revocation, explicit reactivation, and fail-closed ambiguous tenant handling (migration 0013; DB grants remain deployment-managed)
+- [x] OIDC platform composition factory wiring the verifier and membership directory into Marketplace and Browser APIs, with API-level tenant/role/revocation integration tests (not deployment-verified)
 - [ ] Hosted identity provider configuration, authenticated tenant administration, developer console, and production control-plane hardening
 - [x] Agent Marketplace: v1 manifests, safe ZIP inspection, immutable SQLite/PostgreSQL artifact versions, authenticated publisher binding, and permission-digest-bound tenant consent
 - [x] Read-only browser runtime with per-action AgentProof authorization and exact-host egress guard
@@ -66,7 +67,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [ ] Production executor adapter, hosted API composition, least-privilege migration roles, artifact retention, metering, quotas, and live event streaming
 - [ ] Marketplace evaluations, moderation, creator analytics, and billing
 
-See [Platform Architecture](docs/PLATFORM_ARCHITECTURE.md), [Remote Bridge](docs/REMOTE_BRIDGE.md), [Tenant Memberships](docs/TENANT_MEMBERSHIPS.md), and [Production Readiness](docs/PRODUCTION_READINESS.md).
+See [Platform Architecture](docs/PLATFORM_ARCHITECTURE.md), [Remote Bridge](docs/REMOTE_BRIDGE.md), [Tenant Memberships](docs/TENANT_MEMBERSHIPS.md),  [OIDC Platform Composition](docs/OIDC_PLATFORM_COMPOSITION.md), and [Production Readiness](docs/PRODUCTION_READINESS.md).
 
 ## Release gate
 

@@ -8,7 +8,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 - [ ] Production identity provider configuration and deployment verification (generic OIDC token-verification adapter is implemented; no provider is configured or production-verified).
 - [x] PostgreSQL membership repository with server-derived roles/publisher/tenant, immediate revocation lookup, and ambiguous-membership fail-closed behavior (migration 0013; not yet provisioned in a deployed control plane).
-- [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority in a deployed API composition.
+- [ ] Server-derived user, tenant, publisher, and worker identities; no client-supplied tenant authority in a deployed API composition (OIDC composition factory and API integration tests exist; production deployment and database grants are not verified).
 - [ ] Authenticated tenant administration UI/API, account recovery, and operational provisioning workflow (repository lifecycle primitives exist; no public provisioning endpoint).
 - [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS.
 - [ ] Deployment-managed, ordered migrations and rollback/recovery procedure.
@@ -17,7 +17,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 
 ## Gate 2 — Trusted execution composition
 
-- [ ] One explicit production composition root wires registry, PostgreSQL run/approval/plan/resume stores, queue, outbox dispatcher, trusted executors, policy builder, and identity provider.
+- [ ] One explicit production composition root wires registry, PostgreSQL run/approval/plan/resume stores, queue, outbox dispatcher, trusted executors, policy builder, and identity provider (OIDC composition helper now wires API identity and stores; deployed runtime policy builder and production deployment evidence remain outstanding).
 - [ ] Normal run jobs and approval-resume jobs route only to their corresponding trusted executor.
 - [ ] Tenant enumeration and worker capability routing come from trusted server configuration.
 - [ ] PostgreSQL end-to-end tests cover run creation through completion, approval, resume, repeated resume, cancellation, retry, and worker crash.
