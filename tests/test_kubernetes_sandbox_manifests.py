@@ -130,3 +130,44 @@ def test_egress_gateway_accepts_only_sandbox_ingress_on_proxy_port() -> None:
     assert peer["podSelector"]["matchLabels"] == {
         "agentproof.io/run-sandbox": "true"
     }
+
+
+def test_egress_gateway_egress_is_limited_to_dns_and_public_web() -> None:
+    documents = _documents("egress-gateway-egress-network-policy.yaml")
+    assert len(documents) == 1
+    policy = documents[0]
+    spec = policy["spec"]
+    assert isinstance(spec, dict)
+    assert spec["policyTypes"] == ["Egress"]
+    assert spec["podSelector"]["matchLabels"] == {
+        "agentproof.io/role": "egress-gateway"
+    }
+    rules = spec["egress"]
+    assert isinstance(rules, list) and len(rules) == 2
+
+    dns_rule, public_web_rule = rules
+    assert dns_rule["ports"] == [
+        {"protocol": "UDP", "port": 53},
+        {"protocol": "TCP", "port": 53},
+    ]
+    dns_peer = dns_rule["to"][0]
+    assert dns_peer["namespaceSelector"]["matchLabels"] == {
+        "kubernetes.io/metadata.name": "kube-system"
+    }
+    assert dns_peer["podSelector"]["matchLabels"] == {"k8s-app": "kube-dns"}
+
+    assert public_web_rule["ports"] == [
+        {"protocol": "TCP", "port": 80},
+        {"protocol": "TCP", "port": 443},
+    ]
+    peers = public_web_rule["to"]
+    assert len(peers) == 2
+    ipv4 = next(peer["ipBlock"] for peer in peers if peer["ipBlock"]["cidr"] == "0.0.0.0/0")
+    ipv6 = next(peer["ipBlock"] for peer in peers if peer["ipBlock"]["cidr"] == "::/0")
+    for blocked in (
+        "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
+        "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    ):
+        assert blocked in ipv4["except"]
+    for blocked in ("::1/128", "fc00::/7", "fe80::/10", "ff00::/8"):
+        assert blocked in ipv6["except"]
