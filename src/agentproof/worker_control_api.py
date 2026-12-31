@@ -84,7 +84,7 @@ async def _read_control_body(request: Any) -> dict[str, Any]:
             object_pairs_hook=unique_object,
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("invalid constant")),
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         from fastapi import HTTPException
 
         raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
@@ -105,7 +105,7 @@ async def _read_control_body(request: Any) -> dict[str, Any]:
         not isinstance(reason, str)
         or not reason.strip()
         or len(reason) > MAX_REASON_CHARS
-        or any(ord(char) < 32 and char not in "\\t" for char in reason)
+        or any(not char.isprintable() and char != "\\t" for char in reason)
     ):
         from fastapi import HTTPException
 
@@ -147,7 +147,7 @@ def create_worker_control_router(
         raise ValueError("control_store must provide read_state and set_enabled")
     if not callable(identity_resolver):
         raise ValueError("identity_resolver must be callable")
-    if not isinstance(platform_tenant_id, str) or not platform_tenant_id.strip():
+    if (\n        not isinstance(platform_tenant_id, str)\n        or not platform_tenant_id.strip()\n        or len(platform_tenant_id) > 256\n    ):
         raise ValueError("platform_tenant_id must be a non-empty trusted identifier")
     if type(rate_limiter) is not PostgresBrowserRateLimiter:
         raise ValueError("rate_limiter must be a shared PostgresBrowserRateLimiter")

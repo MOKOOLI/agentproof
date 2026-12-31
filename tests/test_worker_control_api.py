@@ -344,3 +344,56 @@ def test_control_endpoint_supports_async_trusted_identity_resolver() -> None:
     response = TestClient(app).get("/v1/platform/worker-control")
     assert response.status_code == 200
     assert response.json()["enabled"] is True
+
+
+
+def test_control_endpoint_rejects_deeply_nested_json_without_server_error() -> None:
+    identity = MarketplaceIdentity(
+        user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
+    )
+    client, store, _ = make_client(identity)
+    body = (
+        '{"enabled":false,"reason":"x","extra":'
+        + ("[" * 600)
+        + "0"
+        + ("]" * 600)
+        + "}"
+    )
+    response = client.post(
+        "/v1/platform/worker-control",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert store.calls == []
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        MarketplaceIdentity(
+            user_id="u" * 257, tenant_id="platform-system", roles=("platform_admin",)
+        ),
+        MarketplaceIdentity(
+            user_id="admin-1", tenant_id="t" * 257, roles=("platform_admin",)
+        ),
+    ],
+)
+def test_control_endpoint_rejects_oversized_trusted_identity_fields(identity) -> None:
+    client, store, limiter = make_client(identity)
+    response = client.get("/v1/platform/worker-control")
+    assert response.status_code == 401
+    assert store.calls == []
+    assert limiter.__dict__["calls"] == []
+
+
+def test_router_rejects_oversized_platform_tenant_configuration() -> None:
+    with pytest.raises(ValueError, match="platform_tenant_id"):
+        create_worker_control_router(
+            FakeStore(),
+            lambda _request: MarketplaceIdentity(
+                user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
+            ),
+            make_limiter(),
+            platform_tenant_id="p" * 257,
+        )
