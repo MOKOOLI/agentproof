@@ -8,7 +8,7 @@ import pytest
 from agentproof.browser_executor_router import BrowserExecutorRouter
 from agentproof.browser_queue import BrowserJob
 from agentproof.distributed_worker import LeasedBrowserWorker
-from agentproof.browser_worker_service import BrowserWorkerService
+from agentproof.browser_worker_service import BrowserWorkerService, WorkerAdmissionGate
 
 
 class _Queue:
@@ -261,3 +261,62 @@ def test_service_validates_max_jobs_per_cycle():
                 worker, router, dispatcher, tenant_ids=lambda: (),
                 max_jobs_per_cycle=invalid,
             )
+
+
+
+def test_admission_gate_stops_dispatch_and_new_claims_until_reenabled():
+    service, dispatcher = _service()
+    gate = service.admission_gate
+    gate.disable()
+
+    paused = asyncio.run(service.run_once())
+
+    assert paused.status == "paused"
+    assert paused.job is None
+    assert service.worker.queue.reaped == 1
+    assert dispatcher.calls == []
+
+    gate.enable()
+    resumed = asyncio.run(service.run_once())
+
+    assert resumed.status == "empty"
+    assert service.worker.queue.reaped == 2
+    assert dispatcher.calls == [("tenant-a", 12, 4), ("tenant-b", 12, 4)]
+
+
+def test_admission_gate_stops_a_batch_between_jobs():
+    class MultiQueue(_Queue):
+        def __init__(self):
+            super().__init__()
+            self.claims = 0
+
+        def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
+            self.claims += 1
+            return BrowserJob(
+                job_id=f"job-{self.claims}", tenant_id="tenant-a",
+                run_id=f"run-{self.claims}", status="leased", attempts=1,
+                max_attempts=3, available_at=datetime.now(UTC),
+                lease_owner=worker_id, lease_token=f"token-{self.claims}",
+                lease_expires_at=datetime.now(UTC), last_error=None,
+            )
+
+    queue = MultiQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    dispatcher = _Dispatcher()
+    gate = WorkerAdmissionGate()
+    observed = []
+
+    async def execute(job):
+        observed.append(job.run_id)
+        gate.disable()
+
+    router = BrowserExecutorRouter(execute, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker, router, dispatcher, tenant_ids=lambda: (),
+        max_jobs_per_cycle=5, admission_gate=gate,
+    )
+    outcomes = asyncio.run(service.run_batch())
+
+    assert len(outcomes) == 1
+    assert observed == ["run-1"]
+    assert queue.claims == 1
