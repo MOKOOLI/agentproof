@@ -31,7 +31,7 @@ The SQLite adapter must implement the same observable semantics using a transact
 - Same key with changed body returns 409.
 - Same key across distinct users/tenants does not collide.
 - Parallel requests across separate database connections create exactly one run.
-- A forced failure after reservation rolls back the entire operation.
+- A forced failure during the final ledger insert rolls back the run, plan, events, outbox, and ledger as one transaction (PostgreSQL and SQLite).
 - Invalid manifest/consent/plan does not consume the key.
 - RLS denies cross-tenant lookup and mutation using a non-owner role without BYPASSRLS.
 - SQLite tests verify same-key replay and changed-body conflict.

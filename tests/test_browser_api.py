@@ -149,6 +149,39 @@ def test_idempotency_replays_conflicts_and_is_user_scoped(browser_api) -> None:
     assert (run_count, ledger_count, event_count) == (2, 2, 2)
 
 
+
+def test_sqlite_idempotency_ledger_failure_rolls_back_run_and_event(browser_api) -> None:
+    _client, run_store, _registry, _published = browser_api
+    with sqlite3.connect(run_store.database) as connection:
+        connection.execute(
+            """CREATE TRIGGER fail_browser_idempotency_insert
+            BEFORE INSERT ON agentproof_browser_idempotency
+            BEGIN SELECT RAISE(ABORT, 'forced idempotency ledger failure'); END"""
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced idempotency ledger failure"):
+        run_store.create_run_idempotent(
+            "tenant-a",
+            "user-a",
+            "web-research",
+            "1.0.0",
+            key_digest="a" * 64,
+            request_digest="b" * 64,
+        )
+
+    with sqlite3.connect(run_store.database) as connection:
+        run_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_runs"
+        ).fetchone()[0]
+        event_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_run_events"
+        ).fetchone()[0]
+        ledger_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_idempotency"
+        ).fetchone()[0]
+    assert (run_count, event_count, ledger_count) == (0, 0, 0)
+
+
 def test_idempotency_key_rejects_unsafe_header(browser_api) -> None:
     client, _run_store, _registry, _published = browser_api
     response = client.post(
