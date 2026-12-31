@@ -186,6 +186,7 @@ def create_platform(
         queue,
         worker_id=worker_id,
         lease_seconds=lease_seconds,
+        heartbeat_interval_seconds=min(5.0, max(1.0, lease_seconds / 3)),
         execution_enabled=worker_execution_gate.is_enabled,
     )
     worker_service = BrowserWorkerService(
@@ -511,6 +512,7 @@ def create_worker_platform(
         queue,
         worker_id=worker_id,
         lease_seconds=lease_seconds,
+        heartbeat_interval_seconds=min(5.0, max(1.0, lease_seconds / 3)),
         execution_enabled=execution_gate.is_enabled,
     )
     worker_service = BrowserWorkerService(
