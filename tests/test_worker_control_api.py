@@ -354,9 +354,9 @@ def test_control_endpoint_rejects_deeply_nested_json_without_server_error() -> N
     client, store, _ = make_client(identity)
     body = (
         '{"enabled":false,"reason":"x","extra":'
-        + ("[" * 600)
+        + ("[" * 1500)
         + "0"
-        + ("]" * 600)
+        + ("]" * 1500)
         + "}"
     )
     response = client.post(
