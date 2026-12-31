@@ -16,6 +16,7 @@ from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.browser_queue import PostgresBrowserJobQueue
 from agentproof.browser_worker_service import BrowserWorkerService, TenantProvider
 from agentproof.api_rate_limits import PostgresBrowserRateLimiter
+from agentproof.control_plane import PostgresBrowserExecutionGate
 from agentproof.distributed_worker import LeasedBrowserWorker
 from agentproof.marketplace_api import IdentityResolver, create_marketplace_router
 from agentproof.oidc_auth import OIDCAuthenticator
@@ -52,6 +53,8 @@ class PlatformComponents:
     oidc_authenticator: OIDCAuthenticator | None = None
     membership_store: Any | None = None
     rate_limiter: PostgresBrowserRateLimiter | None = None
+    execution_gate: PostgresBrowserExecutionGate | None = None
+    worker_execution_gate: PostgresBrowserExecutionGate | None = None
 
 
 def _optional_dsn(name: str, value: str | None) -> str | None:
@@ -111,6 +114,7 @@ def create_platform(
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
     rate_limiter = PostgresBrowserRateLimiter(dsn, connect_timeout=connect_timeout)
+    execution_gate = PostgresBrowserExecutionGate(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -118,6 +122,9 @@ def create_platform(
     )
 
     worker_state_dsn = worker_dsn or dsn
+    worker_execution_gate = PostgresBrowserExecutionGate(
+        worker_state_dsn, connect_timeout=connect_timeout
+    )
     if worker_state_dsn == dsn:
         worker_run_store = run_store
         worker_plan_store = plan_store
@@ -176,7 +183,11 @@ def create_platform(
         run_executor, resume_executor, worker_id=worker_id
     )
     worker = LeasedBrowserWorker(
-        queue, worker_id=worker_id, lease_seconds=lease_seconds
+        queue,
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
+        heartbeat_interval_seconds=min(5.0, max(1.0, lease_seconds / 3)),
+        execution_enabled=worker_execution_gate.is_enabled,
     )
     worker_service = BrowserWorkerService(
         worker,
@@ -184,6 +195,7 @@ def create_platform(
         dispatcher,
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
+        execution_enabled=worker_execution_gate.is_enabled,
     )
 
     try:
@@ -203,6 +215,7 @@ def create_platform(
             resume_store,
             plan_store=plan_store,
             rate_limiter=rate_limiter,
+            execution_enabled=execution_gate.is_enabled,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))
@@ -225,6 +238,8 @@ def create_platform(
         executor_router=executor_router,
         worker_service=worker_service,
         rate_limiter=rate_limiter,
+        execution_gate=execution_gate,
+        worker_execution_gate=worker_execution_gate,
     )
 
 
@@ -309,6 +324,7 @@ class ApiComponents:
     oidc_authenticator: OIDCAuthenticator | None = None
     membership_store: Any | None = None
     rate_limiter: PostgresBrowserRateLimiter | None = None
+    execution_gate: PostgresBrowserExecutionGate | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,6 +341,7 @@ class WorkerComponents:
     worker: LeasedBrowserWorker
     executor_router: BrowserExecutorRouter
     worker_service: BrowserWorkerService
+    execution_gate: PostgresBrowserExecutionGate
 
 
 def create_api_platform(
@@ -347,6 +364,7 @@ def create_api_platform(
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
     rate_limiter = PostgresBrowserRateLimiter(dsn, connect_timeout=connect_timeout)
+    execution_gate = PostgresBrowserExecutionGate(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -373,6 +391,7 @@ def create_api_platform(
             resume_store,
             plan_store=plan_store,
             rate_limiter=rate_limiter,
+            execution_enabled=execution_gate.is_enabled,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))
@@ -384,6 +403,7 @@ def create_api_platform(
         approval_store=approval_store,
         resume_store=resume_store,
         rate_limiter=rate_limiter,
+        execution_gate=execution_gate,
     )
 
 
@@ -462,6 +482,7 @@ def create_worker_platform(
         raise ValueError("worker_id must be a non-empty string")
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    execution_gate = PostgresBrowserExecutionGate(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -491,7 +512,11 @@ def create_worker_platform(
         run_executor, resume_executor, worker_id=worker_id
     )
     worker = LeasedBrowserWorker(
-        queue, worker_id=worker_id, lease_seconds=lease_seconds
+        queue,
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
+        heartbeat_interval_seconds=min(5.0, max(1.0, lease_seconds / 3)),
+        execution_enabled=execution_gate.is_enabled,
     )
     worker_service = BrowserWorkerService(
         worker,
@@ -499,6 +524,7 @@ def create_worker_platform(
         dispatcher,
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
+        execution_enabled=execution_gate.is_enabled,
     )
     return WorkerComponents(
         run_store=run_store,
@@ -511,4 +537,5 @@ def create_worker_platform(
         worker=worker,
         executor_router=executor_router,
         worker_service=worker_service,
+        execution_gate=execution_gate,
     )

@@ -14,6 +14,7 @@ Use distinct non-superuser roles. None may have BYPASSRLS.
   approval/resume execution, and read-only Marketplace registry access.
 - agentproof_oidc_auth: SELECT-only OIDC subject-to-tenant lookup.
 - agentproof_membership_admin: trusted membership provisioning/revocation.
+- agentproof_control_plane_ops: audited global browser-execution kill-switch operations.
 - agentproof_migrator: ordered schema migrations and object ownership; never
   used as an application credential.
 
@@ -29,12 +30,13 @@ and tests, not as a process-isolation boundary.
     CREATE ROLE agentproof_browser_worker LOGIN NOSUPERUSER NOBYPASSRLS;
     CREATE ROLE agentproof_oidc_auth LOGIN NOSUPERUSER NOBYPASSRLS;
     CREATE ROLE agentproof_membership_admin LOGIN NOSUPERUSER NOBYPASSRLS;
+    CREATE ROLE agentproof_control_plane_ops LOGIN NOSUPERUSER NOBYPASSRLS;
     CREATE ROLE agentproof_migrator LOGIN NOSUPERUSER NOBYPASSRLS;
 
     GRANT USAGE ON SCHEMA public TO
         agentproof_api, agentproof_browser_worker,
         agentproof_oidc_auth, agentproof_membership_admin,
-        agentproof_migrator;
+        agentproof_control_plane_ops, agentproof_migrator;
 
 The migration owner should own the tables and functions. Runtime roles must
 not own tenant tables and must not have CREATE, ALTER, or DROP privileges.
@@ -78,6 +80,13 @@ intentionally not tenant-RLS scoped; it must be inaccessible to API users.
 
     GRANT SELECT, INSERT, UPDATE, DELETE ON agentproof_api_rate_limits
         TO agentproof_api;
+
+    GRANT SELECT ON agentproof_control_plane_flags
+        TO agentproof_api, agentproof_browser_worker;
+    GRANT SELECT, UPDATE ON agentproof_control_plane_flags
+        TO agentproof_control_plane_ops;
+    GRANT SELECT, INSERT ON agentproof_control_plane_flag_events
+        TO agentproof_control_plane_ops;
 
     GRANT INSERT ON agentproof_browser_outbox,
         agentproof_browser_resume_outbox TO agentproof_api;

@@ -178,6 +178,35 @@ def test_idempotency_replays_conflicts_and_is_user_scoped(browser_api) -> None:
 
 
 
+
+def test_browser_api_rejects_run_creation_when_execution_kill_switch_is_off(
+    browser_api,
+) -> None:
+    _client, run_store, registry, _published = browser_api
+    identity = MarketplaceIdentity(
+        user_id="user-a",
+        publisher_id="publisher-one",
+        tenant_id="tenant-a",
+        roles=("publisher",),
+    )
+    app = FastAPI()
+    app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda _request: identity,
+            execution_enabled=lambda: False,
+        )
+    )
+    response = TestClient(app).post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+    )
+    assert response.status_code == 503
+    assert "kill switch" in response.json()["detail"]
+    assert run_store.list_runs("tenant-a") == ()
+
+
 def test_browser_api_rate_limit_returns_429_and_retry_after(browser_api) -> None:
     _client, run_store, registry, _published = browser_api
     limiter = SQLiteBrowserRateLimiter(

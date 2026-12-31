@@ -13,7 +13,7 @@ This checklist is an acceptance contract. Mark an item complete only after imple
 - [ ] Least-privilege PostgreSQL roles; runtime roles must not have BYPASSRLS. Separate API, worker, Marketplace API/worker, and OIDC DSNs plus API-only/worker-only process factories are implemented; production grants and actual credential tests remain outstanding (see docs/MARKETPLACE_DATABASE_ROLES.md).
 - [ ] Deployment-managed, ordered migrations and rollback/recovery procedure.
 - [ ] Secret vault/KMS integration, rotation, revocation, and no secrets in prompts/logs/artifacts.
-- [ ] Abuse controls and emergency kill switch. Tenant/user-scoped idempotency and fixed-window rate limits for browser API mutations are implemented and tested; production grants/monitoring and the emergency kill switch remain outstanding.
+- [ ] Abuse controls and emergency kill-switch operational drill. Tenant/user-scoped idempotency and fixed-window API limits are implemented; the global DB-backed execution switch (migration 0016) defaults to disabled. Production ops-role provisioning, staging drill, monitoring, and tenant-wide concurrency quotas remain outstanding.
 
 ## Gate 2 — Trusted execution composition
 

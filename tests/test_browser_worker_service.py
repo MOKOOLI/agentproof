@@ -78,6 +78,30 @@ def test_service_dispatches_each_trusted_tenant_before_claiming():
     ]
 
 
+
+def test_service_does_not_reap_dispatch_or_claim_when_kill_switch_is_off():
+    queue = _Queue()
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", execution_enabled=lambda: False
+    )
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker,
+        router,
+        dispatcher,
+        tenant_ids=lambda: ("tenant-a",),
+        execution_enabled=lambda: False,
+    )
+
+    outcome = asyncio.run(service.run_once())
+
+    assert outcome.status == "disabled"
+    assert outcome.job is None
+    assert queue.reaped == 0
+    assert dispatcher.calls == []
+
+
 def test_service_rejects_string_as_tenant_collection():
     service, _ = _service(tenant_ids=lambda: "tenant-a")
 
