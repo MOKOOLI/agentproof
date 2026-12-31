@@ -171,3 +171,43 @@ def test_egress_gateway_egress_is_limited_to_dns_and_public_web() -> None:
         assert blocked in ipv4["except"]
     for blocked in ("::1/128", "fc00::/7", "fe80::/10", "ff00::/8"):
         assert blocked in ipv6["except"]
+
+
+
+def test_pod_namespace_and_labels_match_network_policy_contract() -> None:
+    pod = _documents("browser-sandbox-pod.yaml")[0]
+    metadata = pod["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["labels"]["agentproof.io/run-sandbox"] == "true"
+
+    sandbox_policies = _documents("browser-sandbox-network-policy.yaml")
+    assert all(item["metadata"]["namespace"] == "agentproof-sandboxes" for item in sandbox_policies)
+    for policy in sandbox_policies:
+        selector = policy["spec"]["podSelector"]["matchLabels"]
+        assert selector == {"agentproof.io/run-sandbox": "true"}
+
+    gateway_ingress = _documents("egress-gateway-network-policy.yaml")[0]
+    gateway_egress = _documents("egress-gateway-egress-network-policy.yaml")[0]
+    assert gateway_ingress["metadata"]["namespace"] == "agentproof-egress"
+    assert gateway_egress["metadata"]["namespace"] == "agentproof-egress"
+    assert gateway_ingress["spec"]["podSelector"] == gateway_egress["spec"]["podSelector"]
+
+
+def test_gateway_egress_policy_blocks_metadata_and_special_use_ranges() -> None:
+    policy = _documents("egress-gateway-egress-network-policy.yaml")[0]
+    rules = policy["spec"]["egress"]
+    assert len(rules) == 2
+    dns, web = rules
+    assert {item["protocol"] for item in dns["ports"]} == {"UDP", "TCP"}
+    assert all(item["port"] == 53 for item in dns["ports"])
+    assert {item["port"] for item in web["ports"]} == {80, 443}
+    assert all(item["protocol"] == "TCP" for item in web["ports"])
+
+    ipv4 = next(peer["ipBlock"] for peer in web["to"] if peer["ipBlock"]["cidr"] == "0.0.0.0/0")
+    ipv6 = next(peer["ipBlock"] for peer in web["to"] if peer["ipBlock"]["cidr"] == "::/0")
+    assert "169.254.0.0/16" in ipv4["except"]  # includes cloud metadata addresses
+    assert "100.64.0.0/10" in ipv4["except"]  # shared address space
+    assert "127.0.0.0/8" in ipv4["except"]
+    assert "fc00::/7" in ipv6["except"]
+    assert "fe80::/10" in ipv6["except"]
+    assert "ff00::/8" in ipv6["except"]
