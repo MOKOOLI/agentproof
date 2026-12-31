@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import agentproof.worker_process as worker_process
+from agentproof.distributed_worker import ExecutorCancellationTimeout
 
 
 class FakeWorkerService:
@@ -67,3 +68,14 @@ def test_worker_main_loads_deployment_factory_and_runs_gracefully(
     monkeypatch.setenv("AGENTPROOF_LOG_LEVEL", "CRITICAL")
 
     worker_process.main()
+
+
+def test_fatal_executor_cancellation_timeout_escapes_process_runner() -> None:
+    class StuckExecutorService:
+        async def run_forever(self, *, stop_event: asyncio.Event) -> int:
+            raise ExecutorCancellationTimeout(
+                "executor ignored cancellation; supervisor must terminate worker"
+            )
+
+    with pytest.raises(ExecutorCancellationTimeout, match="supervisor must terminate"):
+        worker_process.run_worker_process(StuckExecutorService())
