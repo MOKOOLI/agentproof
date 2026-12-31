@@ -54,3 +54,22 @@ limiter or an arbitrary duck-typed implementation, so its rate limit is shared
 across management-service processes. Apply migrations 0015 and 0016 before
 mounting it. Keep the control-store and limiter credentials least-privileged
 and isolated from the public API and worker roles.
+
+
+### Required management-service wiring
+
+A deployment-owned management application should construct the router with
+three trusted inputs: the PostgreSQL worker-control store, the existing OIDC
+identity resolver, and a PostgreSQL-backed rate limiter. Pass a reserved
+platform tenant identifier from deployment configuration as
+`platform_tenant_id`. The resolver must validate the identity token and
+resolve membership/roles server-side; it must never accept role claims from
+unverified headers or request JSON. The platform tenant must be provisioned
+through a separate trusted administrative workflow.
+
+The router deliberately refuses SQLite and custom in-memory limiters. Its
+rate-limit connection needs access to migration 0015 under the same tenant RLS
+contract, and its control-store connection needs the minimal privileges for
+migration 0016. A separate management service should expose only this router
+behind private network controls and TLS. This code does not create or deploy
+that service, provision a platform administrator, or establish a firewall.

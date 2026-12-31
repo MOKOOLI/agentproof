@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from psycopg.conninfo import make_conninfo
 
-from agentproof.api_rate_limits import PostgresBrowserRateLimiter
+from agentproof.api_rate_limits import PostgresBrowserRateLimiter, SQLiteBrowserRateLimiter
 from agentproof.marketplace_api import MarketplaceIdentity
 from agentproof.worker_control import PostgresWorkerControlStore
 from agentproof.worker_control_api import create_worker_control_router
@@ -171,7 +171,7 @@ def test_control_body_is_strict(body: dict[str, object]) -> None:
 
 def test_database_outage_fails_closed() -> None:
     identity = MarketplaceIdentity(
-        user_id="admin-1", tenant_id="tenant-a", roles=("platform_admin",)
+        user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
     )
     store = FakeStore()
     store.fail = True
@@ -267,3 +267,16 @@ def test_management_http_api_mutates_postgres_and_records_authenticated_actor() 
         with psycopg.connect(POSTGRES_DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+def test_router_rejects_local_sqlite_rate_limiter(tmp_path) -> None:
+    identity = MarketplaceIdentity(
+        user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
+    )
+    with pytest.raises(ValueError, match="shared PostgresBrowserRateLimiter"):
+        create_worker_control_router(
+            FakeStore(),
+            lambda _request: identity,
+            SQLiteBrowserRateLimiter(tmp_path / "local.sqlite"),
+            platform_tenant_id="platform-system",
+        )
