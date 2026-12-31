@@ -58,8 +58,9 @@ class PostgresBrowserExecutionGate:
             raise ValueError("actor_id must be a non-empty string of at most 256 characters")
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
             raise ValueError("reason must contain between 1 and 1000 characters")
-        if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", reason):
-            raise ValueError("reason contains unsupported control characters")
+        controls = r"[\x00-\x08\x0b\x0c\x0e-\x1f]"
+        if re.search(controls, actor_id) or re.search(controls, reason):
+            raise ValueError("actor_id and reason cannot contain control characters")
 
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
