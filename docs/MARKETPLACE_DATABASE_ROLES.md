@@ -76,6 +76,9 @@ intentionally not tenant-RLS scoped; it must be inaccessible to API users.
     GRANT SELECT, INSERT ON agentproof_browser_idempotency
         TO agentproof_api;
 
+    GRANT SELECT, INSERT, UPDATE, DELETE ON agentproof_api_rate_limits
+        TO agentproof_api;
+
     GRANT INSERT ON agentproof_browser_outbox,
         agentproof_browser_resume_outbox TO agentproof_api;
     GRANT SELECT, UPDATE ON agentproof_browser_outbox,

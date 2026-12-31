@@ -7,7 +7,7 @@ plus the shared worker queue table. Later migrations add Marketplace registry
 resume attempts/outbox (0005), attempt-aware queue jobs (0006), resume lease
 binding (0007), immutable resume cursors (0008), one-time execution grants
 (0009), paused resume attempts (0010), egress capability nonces (0011),
-workflow checkpoints (0012), trusted OIDC memberships (0013), and the tenant/user-scoped browser idempotency ledger (0014).
+workflow checkpoints (0012), trusted OIDC memberships (0013), the tenant/user-scoped browser idempotency ledger (0014), and tenant-scoped API rate-limit counters (0015).
 
 ## Tenant-scoped state
 
