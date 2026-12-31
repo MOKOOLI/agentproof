@@ -334,6 +334,7 @@ class WorkerComponents:
     worker: LeasedBrowserWorker
     executor_router: BrowserExecutorRouter
     worker_service: BrowserWorkerService
+    worker_control_store: PostgresWorkerControlStore | None = None
 
 
 def create_api_platform(
@@ -479,7 +480,14 @@ def create_worker_platform(
     registry = PostgresAgentRegistry(
         marketplace_worker_dsn or dsn, connect_timeout=connect_timeout
     )
-    queue = PostgresBrowserJobQueue(dsn, connect_timeout=connect_timeout)
+    worker_control_store = PostgresWorkerControlStore(
+        dsn, connect_timeout=connect_timeout
+    )
+    queue = PostgresBrowserJobQueue(
+        dsn,
+        connect_timeout=connect_timeout,
+        worker_control_table="agentproof_worker_control",
+    )
     dispatcher = PostgresBrowserOutboxDispatcher(
         dsn, connect_timeout=connect_timeout
     )
@@ -508,6 +516,7 @@ def create_worker_platform(
         dispatcher,
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
+        worker_control_store=worker_control_store,
     )
     return WorkerComponents(
         run_store=run_store,
@@ -520,4 +529,5 @@ def create_worker_platform(
         worker=worker,
         executor_router=executor_router,
         worker_service=worker_service,
+        worker_control_store=worker_control_store,
     )
