@@ -110,6 +110,11 @@ class SQLiteBrowserRateLimiter:
         with closing(sqlite3.connect(self.database, timeout=10.0)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                connection.execute(
+                    "DELETE FROM agentproof_api_rate_limits "
+                    "WHERE tenant_id=? AND updated_at < ?",
+                    (tenant_id, (now - timedelta(days=2)).isoformat()),
+                )
                 row = connection.execute(
                     """INSERT INTO agentproof_api_rate_limits (
                         tenant_id, user_id, bucket, window_started_at,
@@ -176,6 +181,11 @@ class PostgresBrowserRateLimiter:
                 cursor.execute(
                     "SELECT set_config('agentproof.tenant_id', %s, true)",
                     (tenant_id,),
+                )
+                cursor.execute(
+                    """DELETE FROM agentproof_api_rate_limits
+                    WHERE tenant_id=%s AND updated_at < %s""",
+                    (tenant_id, now - timedelta(days=2)),
                 )
                 cursor.execute(
                     """INSERT INTO agentproof_api_rate_limits (
