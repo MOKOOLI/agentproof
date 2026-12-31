@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 
 from agentproof.browser_api import create_browser_router
+from agentproof.api_rate_limits import PostgresBrowserRateLimiter
 from agentproof.browser_runs import BrowserRunStatus
 from agentproof.browser_worker import BrowserStep
 from agentproof.manifest import AgentManifest
@@ -79,6 +80,11 @@ def postgres_browser_api(tmp_path):
                 )
                 cursor.execute(
                     (ROOT / "migrations/0014_browser_run_idempotency.sql").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                cursor.execute(
+                    (ROOT / "migrations/0015_api_rate_limits.sql").read_text(
                         encoding="utf-8"
                     )
                 )
@@ -255,6 +261,28 @@ def test_postgres_idempotency_replay_conflict_and_parallel_requests(
     assert (run_count, ledger_count, event_count, plan_count, outbox_count) == (1, 1, 2, 1, 1)
 
 
+
+
+
+def test_postgres_rate_limiter_is_tenant_user_scoped_and_fixed_window(
+    postgres_browser_api,
+) -> None:
+    _client, run_store, _plan_store, _registry, _published = postgres_browser_api
+    limiter = PostgresBrowserRateLimiter(
+        run_store.dsn,
+        limits={"browser.run.create": (2, 60)},
+    )
+    first = limiter.check("tenant-a", "user-a", "browser.run.create")
+    second = limiter.check("tenant-a", "user-a", "browser.run.create")
+    blocked = limiter.check("tenant-a", "user-a", "browser.run.create")
+    other_user = limiter.check("tenant-a", "user-b", "browser.run.create")
+    other_tenant = limiter.check("tenant-b", "user-a", "browser.run.create")
+
+    assert first.allowed and second.allowed
+    assert not blocked.allowed
+    assert 1 <= blocked.retry_after_seconds <= 60
+    assert other_user.allowed
+    assert other_tenant.allowed
 
 
 def test_invalid_plan_does_not_consume_postgres_idempotency_key(
