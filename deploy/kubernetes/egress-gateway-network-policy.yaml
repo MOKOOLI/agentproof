@@ -1,0 +1,28 @@
+# The gateway namespace must carry label:
+#   agentproof.io/network-zone: egress
+# Gateway pods must carry:
+#   agentproof.io/role: egress-gateway
+# Sandbox namespace must carry:
+#   agentproof.io/network-zone: browser-sandboxes
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentproof-egress-gateway-ingress
+  namespace: agentproof-egress
+spec:
+  podSelector:
+    matchLabels:
+      agentproof.io/role: egress-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              agentproof.io/network-zone: browser-sandboxes
+          podSelector:
+            matchLabels:
+              agentproof.io/run-sandbox: "true"
+      ports:
+        - protocol: TCP
+          port: 3128
