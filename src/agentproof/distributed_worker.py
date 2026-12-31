@@ -49,6 +49,10 @@ Executor = Callable[[BrowserJob], Awaitable[None]]
 RetryClassifier = Callable[[Exception], bool]
 
 
+class ExecutorCancellationTimeout(RuntimeError):
+    """Raised when a browser executor ignores cancellation; process must stop."""
+
+
 class LeasedBrowserWorker:
     """Consume one job while maintaining a fenced PostgreSQL lease.
 
@@ -189,9 +193,9 @@ class LeasedBrowserWorker:
                 # A deadline is a terminal execution failure by default: browser
                 # side effects may already have occurred, so never retry blindly.
                 execution_task.cancel()
-                # Cancellation is cooperative; bound cleanup waiting so a
-                # stuck executor cannot pin this worker indefinitely.
-                await asyncio.wait({execution_task}, timeout=1.0)
+                # Never let this worker claim another job while a previous
+                # browser coroutine is still alive after cancellation.
+                stopped, _ = await asyncio.wait({execution_task}, timeout=1.0)
                 stop.set()
                 lease_lost = await heartbeat_task
                 if lease_lost:
@@ -208,12 +212,19 @@ class LeasedBrowserWorker:
                 )
                 if not accepted:
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
+                if not stopped:
+                    raise ExecutorCancellationTimeout(
+                        "browser executor ignored timeout cancellation; terminate worker process"
+                    )
                 return WorkerOutcome("timed_out", job, "ExecutionTimeout")
             if heartbeat_task in done and heartbeat_task.result():
                 execution_task.cancel()
-                # Do not let a non-cooperative executor hold the worker forever.
-                await asyncio.wait({execution_task}, timeout=1.0)
+                stopped, _ = await asyncio.wait({execution_task}, timeout=1.0)
                 await self._mark_fenced_job_terminal(job, token)
+                if not stopped:
+                    raise ExecutorCancellationTimeout(
+                        "browser executor ignored lease-loss cancellation; terminate worker process"
+                    )
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
 
             try:
