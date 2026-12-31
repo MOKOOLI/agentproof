@@ -120,15 +120,22 @@ SQL does not provision roles or alter a live database.
 
 ## Durable pause semantics and limits
 
-The PostgreSQL control row is read before dispatch, between tenant dispatches,
-and again immediately before a new queue claim. A failed read or malformed
-state fails closed. This is an admission pause, not an in-flight execution
-kill switch: a job that has already been claimed may continue until its
-executor reaches its normal completion, cancellation, lease, or timeout
-boundary. A pause must therefore be combined with the deployment supervisor's
-ability to terminate worker processes and disposable per-job sandboxes during
-an incident. The current control epoch is validated as a positive integer;
-it is not a substitute for queue lease fencing and does not itself terminate
-or revoke an already-running browser process. Do not advertise this feature
-as an immediate global stop until a separately tested in-flight cancellation
-and sandbox termination path exists.
+The worker service reads the durable control row before queue maintenance,
+between tenant dispatches, and immediately before a new claim. The PostgreSQL
+queue independently enforces the same control row under a shared row lock
+inside claim, heartbeat, acknowledgement, and failure transactions. Each
+claim captures the current control epoch in worker-process memory. A committed
+pause or pause/resume transition invalidates that lease at its next heartbeat
+or final queue operation; the worker then cancels the executor and cannot
+acknowledge success or schedule a retry from the stale epoch.
+
+This is not an instantaneous process kill. Active-job cancellation latency is
+bounded by the configured heartbeat interval plus executor cancellation
+grace. If the executor ignores cancellation, the worker raises a fatal
+cancellation-timeout error and the OS/container supervisor must terminate the
+worker and its per-job sandbox. The control epoch complements queue lease
+tokens; it does not replace them, prove exactly-once external side effects, or
+replace OS-level browser isolation and network egress enforcement. Production
+worker composition enables queue-level enforcement; custom queue adapters
+must not be used for hosted execution unless they provide equivalent atomic
+claim/heartbeat/acknowledgement/failure fencing.
