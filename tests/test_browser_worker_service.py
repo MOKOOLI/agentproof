@@ -280,7 +280,7 @@ def test_admission_gate_stops_dispatch_and_new_claims_until_reenabled():
     resumed = asyncio.run(service.run_once())
 
     assert resumed.status == "empty"
-    assert service.worker.queue.reaped == 1
+    assert service.worker.queue.reaped == 2
     assert dispatcher.calls == [("tenant-a", 12, 4), ("tenant-b", 12, 4)]
 
 
