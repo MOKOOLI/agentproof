@@ -298,3 +298,34 @@ def test_worker_executes_with_postgres_run_store() -> None:
         with psycopg.connect(POSTGRES_DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+
+def test_worker_cancellation_marks_run_interrupted_and_propagates(tmp_path) -> None:
+    store, run, _page, worker = setup_worker(tmp_path)
+    started = asyncio.Event()
+
+    async def blocked_navigate(_url: str):
+        started.set()
+        await asyncio.Event().wait()
+
+    worker.runtime.navigate = blocked_navigate  # type: ignore[method-assign]
+    task = asyncio.create_task(
+        worker.execute((BrowserStep("navigate", "https://www.example.com/"),))
+    )
+
+    async def cancel_after_start():
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_after_start())
+    final = store.get_run("tenant-a", run.run_id)
+    assert final is not None
+    assert final.status is BrowserRunStatus.FAILED
+    assert final.error == "worker_interrupted"
+    assert any(
+        event.event_type == "worker.execution_interrupted"
+        for event in store.list_events("tenant-a", run.run_id)
+    )
