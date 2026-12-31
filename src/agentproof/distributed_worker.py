@@ -67,6 +67,7 @@ class LeasedBrowserWorker:
         retry_delay_seconds: int = 5,
         job_kind: Literal["run", "resume"] | None = None,
         execution_timeout_seconds: float | None = None,
+        execution_enabled: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be a non-empty string")
@@ -93,20 +94,52 @@ class LeasedBrowserWorker:
             or not 0 < execution_timeout_seconds <= 86_400
         ):
             raise ValueError("execution_timeout_seconds must be between 0 and 86400")
+        if execution_enabled is not None and not callable(execution_enabled):
+            raise ValueError("execution_enabled must be a trusted callable")
+        self.execution_enabled = execution_enabled
         self.job_kind = job_kind
         self.execution_timeout_seconds = (
             None if execution_timeout_seconds is None
             else float(execution_timeout_seconds)
         )
 
+    async def _execution_allowed(self) -> bool:
+        if self.execution_enabled is None:
+            return True
+        try:
+            return bool(await asyncio.to_thread(self.execution_enabled))
+        except Exception:
+            # An unavailable global control-plane authority fails closed.
+            return False
+
+    async def _fail_disabled(self, job: BrowserJob, token: str) -> WorkerOutcome:
+        accepted = await asyncio.to_thread(
+            self.queue.fail,
+            job.job_id,
+            self.worker_id,
+            token,
+            error="BrowserExecutionDisabled",
+            retryable=False,
+            retry_delay_seconds=self.retry_delay_seconds,
+        )
+        if not accepted:
+            return WorkerOutcome("lease_lost", job, "lease_fenced")
+        return WorkerOutcome("disabled", job, "browser_execution_disabled")
+
     async def _heartbeat_until_stopped(
-        self, job: BrowserJob, stop: asyncio.Event,
+        self,
+        job: BrowserJob,
+        stop: asyncio.Event,
+        disabled_event: asyncio.Event,
     ) -> bool:
-        """Return True when the lease is lost; False on orderly shutdown."""
+        """Return True when the lease is lost or execution is disabled."""
         token = job.lease_token
         if token is None:
             return True
         while True:
+            if not await self._execution_allowed():
+                disabled_event.set()
+                return True
             try:
                 await asyncio.wait_for(
                     stop.wait(), timeout=self.heartbeat_interval_seconds
@@ -132,6 +165,8 @@ class LeasedBrowserWorker:
         """Claim and execute at most one job; never trust queue data as a plan."""
         if not callable(executor):
             raise ValueError("executor must be callable")
+        if not await self._execution_allowed():
+            return WorkerOutcome("disabled", None, "browser_execution_disabled")
         if self.job_kind is None:
             # Preserve compatibility with queue adapters that implement the
             # original unfiltered claim contract.
@@ -150,10 +185,13 @@ class LeasedBrowserWorker:
         token = job.lease_token
         if job.status != "leased" or not token:
             return WorkerOutcome("invalid_lease", job, "missing_lease_identity")
+        if not await self._execution_allowed():
+            return await self._fail_disabled(job, token)
 
         stop = asyncio.Event()
+        disabled_event = asyncio.Event()
         heartbeat_task: asyncio.Task[bool] = asyncio.create_task(
-            self._heartbeat_until_stopped(job, stop)
+            self._heartbeat_until_stopped(job, stop, disabled_event)
         )
         execution_task: asyncio.Future[None] = asyncio.ensure_future(executor(job))
         try:
@@ -175,6 +213,8 @@ class LeasedBrowserWorker:
                 await asyncio.wait({execution_task}, timeout=1.0)
                 stop.set()
                 lease_lost = await heartbeat_task
+                if disabled_event.is_set():
+                    return await self._fail_disabled(job, token)
                 if lease_lost:
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 accepted = await asyncio.to_thread(
@@ -191,8 +231,11 @@ class LeasedBrowserWorker:
                 return WorkerOutcome("timed_out", job, "ExecutionTimeout")
             if heartbeat_task in done and heartbeat_task.result():
                 execution_task.cancel()
-                # Do not let a non-cooperative executor hold the worker forever.
+                # Cancellation is cooperative; the deployment supervisor must
+                # terminate a stuck worker process if browser cleanup does not finish.
                 await asyncio.wait({execution_task}, timeout=1.0)
+                if disabled_event.is_set():
+                    return await self._fail_disabled(job, token)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
 
             try:
@@ -224,6 +267,8 @@ class LeasedBrowserWorker:
 
             stop.set()
             lease_lost = await heartbeat_task
+            if disabled_event.is_set() or not await self._execution_allowed():
+                return await self._fail_disabled(job, token)
             if lease_lost:
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
             acknowledged = await asyncio.to_thread(
