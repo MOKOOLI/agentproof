@@ -712,14 +712,20 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
+                cursor.execute(f'DROP ROLE IF EXISTS "{rls_role}"')
 
 
 def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> None:
     assert DSN is not None
-    schema = f"agentproof_idempotency_{uuid4().hex[:12]}"
+    suffix = uuid4().hex[:12]
+    schema = f"agentproof_idempotency_{suffix}"
+    rls_role = f"agentproof_rls_test_{suffix}"
     with psycopg.connect(DSN, autocommit=True) as connection:
         with connection.cursor() as cursor:
             cursor.execute(f'CREATE SCHEMA "{schema}"')
+            # The CI connection is a database administrator. Exercise RLS as a
+            # separate non-owner role; superusers and BYPASSRLS roles bypass policies.
+            cursor.execute(f'CREATE ROLE "{rls_role}" NOLOGIN')
     scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
     try:
         root = Path(__file__).parents[1]
@@ -740,8 +746,15 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
         other_run = run_store.create_run("tenant-a", "user-a", "research", "1.0.0")
         key_digest = "a" * 64
         request_digest = "b" * 64
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{rls_role}"')
+                cursor.execute(
+                    f'GRANT SELECT, INSERT ON agentproof_browser_idempotency TO "{rls_role}"'
+                )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
+                cursor.execute(f'SET LOCAL ROLE "{rls_role}"')
                 cursor.execute(
                     "SELECT set_config('agentproof.tenant_id', %s, true)",
                     ("tenant-a",),
@@ -765,6 +778,7 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
         # FORCE ROW LEVEL SECURITY must hide the record when the tenant context changes.
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
+                cursor.execute(f'SET LOCAL ROLE "{rls_role}"')
                 cursor.execute(
                     "SELECT set_config('agentproof.tenant_id', %s, true)",
                     ("tenant-b",),
