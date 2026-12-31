@@ -34,10 +34,25 @@ Re-enabling creates a new epoch; it does not revive interrupted jobs.
 The migration does not create grants because deployment role names vary.
 Apply it through the existing migration-only deployment path.
 
-## Remaining integration work
+## Runtime wiring and limits
 
-This commit provides durable control state and atomic lease revocation.
-Worker admission reads and the atomic queue-claim guard still need wiring
-before this is a complete distributed kill switch. It does not terminate an
-OS process or prove browser-context cleanup. Public browser execution remains
-disabled pending OS/network sandbox and staging evidence.
+The platform factory now gives the worker a read-only control-store connection.
+The service checks the durable state before dispatch and before each batch
+claim. The PostgreSQL queue also takes a shared lock on the singleton control
+row in the same transaction as a claim, so a concurrent disable either wins
+before the claim or waits and then revokes that newly created lease. A control
+database read error propagates and prevents dispatch/claim (fail closed).
+
+Disabling changes leased jobs to terminal dead in the same transaction as the
+epoch update. The worker heartbeat then detects the revoked lease and cancels
+its executor on the next heartbeat check. This is bounded by the configured
+heartbeat interval; it is not an instantaneous OS process kill. Executors
+must still cooperate with cancellation and clean up browser contexts. If an
+external side effect may already have happened, the job remains terminal and
+is not automatically retried.
+
+The platform factory requires migration 0016 before startup. The control
+store write method must be used only with a separate privileged operator
+credential after platform-admin authentication and authorization. No public
+admin endpoint is included. Public browser execution remains disabled pending
+OS/network sandbox and staging evidence.
