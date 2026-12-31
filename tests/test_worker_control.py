@@ -60,6 +60,7 @@ def test_worker_control_state_is_durable_audited_and_epoch_fenced() -> None:
                     "SELECT epoch, enabled, actor_id FROM agentproof_worker_control_events ORDER BY epoch"
                 )
                 assert cursor.fetchall() == [
+                    (1, True, "system"),
                     (2, False, "platform-admin-1"),
                     (3, True, "platform-admin-1"),
                 ]

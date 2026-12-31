@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS agentproof_worker_control_events (
 CREATE INDEX IF NOT EXISTS idx_agentproof_worker_control_events_created
     ON agentproof_worker_control_events(created_at DESC);
 
+INSERT INTO agentproof_worker_control_events (
+    control_id, epoch, enabled, reason, actor_id
+)
+SELECT control.control_id, control.epoch, control.enabled,
+       control.reason, control.updated_by
+FROM agentproof_worker_control AS control
+WHERE NOT EXISTS (
+    SELECT 1 FROM agentproof_worker_control_events AS event
+    WHERE event.control_id = control.control_id
+      AND event.epoch = control.epoch
+);
+
 -- Prevent ordinary application roles from rewriting or deleting audit history.
 CREATE OR REPLACE FUNCTION agentproof_reject_worker_control_event_mutation()
 RETURNS trigger
