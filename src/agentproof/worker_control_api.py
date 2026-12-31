@@ -105,7 +105,7 @@ async def _read_control_body(request: Any) -> dict[str, Any]:
         not isinstance(reason, str)
         or not reason.strip()
         or len(reason) > MAX_REASON_CHARS
-        or any(not char.isprintable() and char != "\\t" for char in reason)
+        or any(not char.isprintable() and char != "\t" for char in reason)
     ):
         from fastapi import HTTPException
 
