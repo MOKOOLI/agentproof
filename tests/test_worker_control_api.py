@@ -284,3 +284,47 @@ def test_router_rejects_local_sqlite_rate_limiter(tmp_path) -> None:
             SQLiteBrowserRateLimiter(tmp_path / "local.sqlite"),
             platform_tenant_id="platform-system",
         )
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type", "expected_status"),
+    [
+        ('{"enabled":false,"enabled":true,"reason":"duplicate"}', "application/json", 400),
+        ('{"enabled":false,"reason":NaN}', "application/json", 400),
+        ('{"enabled":false,"reason":"x"}', "text/plain", 415),
+        ('{"enabled":false,"reason":"' + ("x" * 2_100) + '"}', "application/json", 413),
+    ],
+)
+def test_control_endpoint_rejects_ambiguous_or_oversized_http_bodies(
+    body: str, content_type: str, expected_status: int
+) -> None:
+    identity = MarketplaceIdentity(
+        user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
+    )
+    client, store, _ = make_client(identity)
+    response = client.post(
+        "/v1/platform/worker-control",
+        content=body,
+        headers={"content-type": content_type},
+    )
+    assert response.status_code == expected_status
+    assert store.calls == []
+
+
+def test_control_endpoint_supports_async_trusted_identity_resolver() -> None:
+    identity = MarketplaceIdentity(
+        user_id="admin-async", tenant_id="platform-system", roles=("platform_admin",)
+    )
+
+    async def resolver(_request):
+        return identity
+
+    app = FastAPI()
+    app.include_router(
+        create_worker_control_router(
+            FakeStore(), resolver, make_limiter(), platform_tenant_id="platform-system"
+        )
+    )
+    response = TestClient(app).get("/v1/platform/worker-control")
+    assert response.status_code == 200
+    assert response.json()["enabled"] is True
