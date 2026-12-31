@@ -343,7 +343,7 @@ def test_distributed_worker_lease_loss_takes_precedence_over_execution_timeout()
     assert result.status == "lease_lost"
     assert result.error_code == "lease_fenced"
     assert cancelled.is_set()
-    assert queue.failed is None
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
     assert not queue.acknowledged
 
 

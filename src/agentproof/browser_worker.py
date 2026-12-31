@@ -176,13 +176,13 @@ class BrowserWorker:
                     if current.cancel_requested
                     else BrowserRunStatus.FAILED
                 )
-                self.run_store.transition(
-                    self.tenant_id, self.run_id, target,
-                    error=None if target is BrowserRunStatus.CANCELLED else "worker_interrupted",
-                )
                 self.run_store.append_event(
                     self.tenant_id, self.run_id, "worker.execution_interrupted",
                     {"reason": "lease_or_admission_lost"},
+                )
+                self.run_store.transition(
+                    self.tenant_id, self.run_id, target,
+                    error=None if target is BrowserRunStatus.CANCELLED else "worker_interrupted",
                 )
             raise
         except Exception as exc:
