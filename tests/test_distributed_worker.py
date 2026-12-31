@@ -358,3 +358,28 @@ def test_distributed_worker_rejects_nan_execution_deadline() -> None:
         assert "execution_timeout_seconds" in str(exc)
     else:
         raise AssertionError("NaN execution deadline should be rejected")
+
+
+
+def test_distributed_worker_fails_stop_if_executor_ignores_lease_loss_cancellation() -> None:
+    import pytest
+    from agentproof.distributed_worker import ExecutorCancellationTimeout
+
+    queue = FakeQueue(heartbeat_ok=False)
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", lease_seconds=3,
+        heartbeat_interval_seconds=0.01,
+    )
+    release = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # Simulate a broken executor that suppresses cancellation.
+            await release.wait()
+
+    with pytest.raises(ExecutorCancellationTimeout, match="terminate worker process"):
+        asyncio.run(worker.run_once(execute))
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
+    assert not queue.acknowledged

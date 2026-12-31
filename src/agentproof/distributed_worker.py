@@ -200,6 +200,10 @@ class LeasedBrowserWorker:
                 lease_lost = await heartbeat_task
                 if lease_lost:
                     await self._mark_fenced_job_terminal(job, token)
+                    if not stopped:
+                        raise ExecutorCancellationTimeout(
+                            "browser executor ignored lease-loss cancellation; terminate worker process"
+                        )
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 accepted = await asyncio.to_thread(
                     self.queue.fail,
