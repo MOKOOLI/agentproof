@@ -712,7 +712,6 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
-                cursor.execute(f'DROP ROLE IF EXISTS "{rls_role}"')
 
 
 def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> None:
@@ -750,7 +749,7 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
             with connection.cursor() as cursor:
                 cursor.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{rls_role}"')
                 cursor.execute(
-                    f'GRANT SELECT, INSERT ON agentproof_browser_idempotency TO "{rls_role}"'
+                    f'GRANT SELECT, INSERT ON "{schema}".agentproof_browser_idempotency TO "{rls_role}"'
                 )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
@@ -798,3 +797,4 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
+                cursor.execute(f'DROP ROLE IF EXISTS "{rls_role}"')
