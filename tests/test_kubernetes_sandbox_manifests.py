@@ -50,6 +50,32 @@ def test_browser_pod_template_has_hard_security_defaults() -> None:
         "ephemeral-storage": "512Mi",
     }
     assert "REPLACE_WITH_VERIFIED_64_HEX_DIGEST" in str(container["image"])
+    assert "@sha256:" in str(container["image"])
+    assert container["imagePullPolicy"] == "IfNotPresent"
+    assert container["command"] == ["/opt/agentproof/bin/one-job"]
+    assert container["args"] == ["--capability-file", "/run/agentproof/capability"]
+    assert container["env"] == [
+        {"name": "HOME", "value": "/tmp/home"},
+        {"name": "TMPDIR", "value": "/tmp"},
+        {"name": "PLAYWRIGHT_BROWSERS_PATH", "value": "/ms-playwright"},
+    ]
+    mounts = container["volumeMounts"]
+    assert isinstance(mounts, list)
+    capability_mounts = [item for item in mounts if item["name"] == "capability"]
+    assert capability_mounts == [
+        {"name": "capability", "mountPath": "/run/agentproof", "readOnly": True}
+    ]
+    volumes = spec["volumes"]
+    assert isinstance(volumes, list)
+    capability_volumes = [item for item in volumes if item["name"] == "capability"]
+    assert len(capability_volumes) == 1
+    assert capability_volumes[0]["secret"]["defaultMode"] == 0o400
+    assert capability_volumes[0]["secret"]["secretName"] == "REPLACE_WITH_PER_RUN_SECRET_NAME"
+    assert all("hostPath" not in item for item in volumes)
+    assert all(item.get("name") != "host-root" for item in volumes)
+    assert spec["enableServiceLinks"] is False
+    assert spec["restartPolicy"] == "Never"
+    assert spec["terminationGracePeriodSeconds"] <= 5
 
 
 def test_browser_network_policy_is_default_deny_with_gateway_exception() -> None:
