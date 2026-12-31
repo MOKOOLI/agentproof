@@ -204,7 +204,7 @@ def test_browser_api_rejects_run_creation_when_execution_kill_switch_is_off(
     )
     assert response.status_code == 503
     assert "kill switch" in response.json()["detail"]
-    assert run_store.list_runs("tenant-a") == []
+    assert run_store.list_runs("tenant-a") == ()
 
 
 def test_browser_api_rate_limit_returns_429_and_retry_after(browser_api) -> None:
