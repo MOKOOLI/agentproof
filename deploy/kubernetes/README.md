@@ -109,3 +109,20 @@ using a maintained IP classification library, resolve and pin destinations
 itself, and repeat validation after redirects and before each new connection.
 Test the effective policy from the actual cluster; never infer enforcement
 from these YAML files alone.
+
+
+## Namespace security and aggregate resource bounds
+
+Apply `namespaces.yaml` before the NetworkPolicies. Both namespaces enable
+Pod Security Admission in `restricted` enforce, audit, and warn modes. The
+sandbox namespace also carries the exact network-zone label selected by the
+gateway policies. Namespace creation and label mutation must be restricted to
+deployment administrators; a tenant or job must never be able to relabel a
+namespace or create workloads in the gateway namespace.
+
+Apply `browser-sandbox-quota.yaml` to bound aggregate sandbox Pod count,
+CPU, memory, and ephemeral storage. The values are conservative starting
+points, not capacity guarantees; tune them with measured browser workloads.
+The LimitRange caps per-container resources even if a future launcher submits
+a malformed Pod. Tenant-specific concurrency and usage quotas still belong
+in the trusted control plane and must be enforced before Pod creation.
