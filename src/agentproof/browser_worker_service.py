@@ -131,8 +131,6 @@ class BrowserWorkerService:
 
     async def _durable_admission_enabled(self) -> bool:
         """Refresh shared control state; any read/validation error fails closed."""
-        if not self.admission_gate.is_enabled:
-            return False
         if self.control_store is None:
             return True
         try:
@@ -211,10 +209,10 @@ class BrowserWorkerService:
         if not await self._durable_admission_enabled():
             return WorkerOutcome("paused", None)
         await self.reap_expired_once()
-        if not await self._durable_admission_enabled():
+        if not self.admission_gate.is_enabled or not await self._durable_admission_enabled():
             return WorkerOutcome("paused", None)
         await self.dispatch_once()
-        if not await self._durable_admission_enabled():
+        if not self.admission_gate.is_enabled or not await self._durable_admission_enabled():
             return WorkerOutcome("paused", None)
         return await self.worker.run_once(self.executor)
 
@@ -233,14 +231,14 @@ class BrowserWorkerService:
         if not await self._durable_admission_enabled():
             return ()
         await self.reap_expired_once()
-        if not await self._durable_admission_enabled():
+        if not self.admission_gate.is_enabled or not await self._durable_admission_enabled():
             return ()
         await self.dispatch_once()
         outcomes: list[WorkerOutcome] = []
         for _ in range(limit):
             if stop_event is not None and stop_event.is_set():
                 break
-            if not await self._durable_admission_enabled():
+            if not self.admission_gate.is_enabled or not await self._durable_admission_enabled():
                 break
             outcome = await self.worker.run_once(self.executor)
             if outcome.job is None:
