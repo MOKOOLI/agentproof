@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -49,6 +49,11 @@ _TRANSITIONS = {
 }
 _EVENT_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 MAX_EVENT_BYTES = 65_536
+
+
+class IdempotencyConflictError(ValueError):
+    """A scoped idempotency key was reused for a different request."""
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +139,17 @@ class SQLiteBrowserRunStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_agentproof_run_events_tenant
                     ON agentproof_browser_run_events(tenant_id, run_id, sequence);
+                CREATE TABLE IF NOT EXISTS agentproof_browser_idempotency (
+                    tenant_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    key_digest TEXT NOT NULL CHECK (length(key_digest) = 64),
+                    request_digest TEXT NOT NULL CHECK (length(request_digest) = 64),
+                    run_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, user_id, key_digest),
+                    FOREIGN KEY (run_id) REFERENCES agentproof_browser_runs(run_id)
+                );
                 """
             )
 
@@ -283,6 +299,110 @@ class SQLiteBrowserRunStore:
         if result is None:
             raise RuntimeError("created browser run could not be retrieved")
         return result
+
+    def create_run_idempotent(
+        self,
+        tenant_id: str,
+        created_by: str,
+        agent_slug: str,
+        agent_version: str,
+        *,
+        key_digest: str,
+        request_digest: str,
+        max_actions: int = 100,
+        max_duration_seconds: int = 900,
+        max_page_chars: int = 12_000,
+    ) -> tuple[BrowserRun, bool]:
+        """Create or replay a run atomically for one tenant/user/key scope."""
+        self._validate_identity(tenant_id, created_by)
+        for name, digest in (("key_digest", key_digest), ("request_digest", request_digest)):
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+        for name, value, maximum in (
+            ("max_actions", max_actions, 10_000),
+            ("max_duration_seconds", max_duration_seconds, 86_400),
+            ("max_page_chars", max_page_chars, 100_000),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise ValueError(f"{name} must be an integer between 1 and {maximum}")
+        for name, text_value in (("agent_slug", agent_slug), ("agent_version", agent_version)):
+            if not isinstance(text_value, str) or not text_value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    """SELECT request_digest, run_id
+                    FROM agentproof_browser_idempotency
+                    WHERE tenant_id=? AND user_id=? AND key_digest=?""",
+                    (tenant_id, created_by, key_digest),
+                ).fetchone()
+                if existing is not None:
+                    if existing[0] != request_digest:
+                        raise IdempotencyConflictError(
+                            "Idempotency-Key was already used for a different request"
+                        )
+                    row = connection.execute(
+                        """SELECT run_id, tenant_id, created_by, agent_slug, agent_version,
+                                  status, created_at, updated_at, max_actions,
+                                  max_duration_seconds, max_page_chars, actions_used,
+                                  cancel_requested, error
+                           FROM agentproof_browser_runs WHERE tenant_id=? AND run_id=?""",
+                        (tenant_id, existing[1]),
+                    ).fetchone()
+                    if row is None:
+                        raise RuntimeError("idempotency record references a missing browser run")
+                    connection.commit()
+                    return self._run_from_row(row), True
+
+                run_id = uuid.uuid4().hex
+                now = self._now()
+                connection.execute(
+                    """INSERT INTO agentproof_browser_runs (
+                        run_id, tenant_id, created_by, agent_slug, agent_version,
+                        status, created_at, updated_at, max_actions,
+                        max_duration_seconds, max_page_chars
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        run_id, tenant_id, created_by, agent_slug, agent_version,
+                        BrowserRunStatus.QUEUED.value, now, now, max_actions,
+                        max_duration_seconds, max_page_chars,
+                    ),
+                )
+                self._append_event(
+                    connection, tenant_id, run_id, "run.created",
+                    {
+                        "agent_slug": agent_slug,
+                        "agent_version": agent_version,
+                        "max_actions": max_actions,
+                        "max_duration_seconds": max_duration_seconds,
+                        "max_page_chars": max_page_chars,
+                    },
+                )
+                expires_at = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+                connection.execute(
+                    """INSERT INTO agentproof_browser_idempotency (
+                        tenant_id, user_id, key_digest, request_digest, run_id,
+                        created_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (tenant_id, created_by, key_digest, request_digest, run_id, now, expires_at),
+                )
+                row = connection.execute(
+                    """SELECT run_id, tenant_id, created_by, agent_slug, agent_version,
+                              status, created_at, updated_at, max_actions,
+                              max_duration_seconds, max_page_chars, actions_used,
+                              cancel_requested, error
+                       FROM agentproof_browser_runs WHERE tenant_id=? AND run_id=?""",
+                    (tenant_id, run_id),
+                ).fetchone()
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        if row is None:
+            raise RuntimeError("created browser run could not be retrieved")
+        return self._run_from_row(row), False
 
     def get_run(self, tenant_id: str, run_id: str) -> BrowserRun | None:
         with closing(self._connect()) as connection:

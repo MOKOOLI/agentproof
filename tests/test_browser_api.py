@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import sqlite3
 import zipfile
 from dataclasses import dataclass
 
@@ -100,6 +101,95 @@ def test_create_run_requires_exact_tenant_consent_and_derives_identity(browser_a
         },
     )
     assert spoofed.status_code == 422
+
+
+
+def test_idempotency_replays_conflicts_and_is_user_scoped(browser_api) -> None:
+    client, run_store, registry, _published = browser_api
+    headers = {"Idempotency-Key": "client-request-001"}
+    body = {"agent_slug": "web-research", "agent_version": "1.0.0", "max_actions": 12}
+
+    first = client.post("/v1/browser/runs", json=body, headers=headers)
+    replay = client.post("/v1/browser/runs", json=body, headers=headers)
+    assert first.status_code == 201
+    assert replay.status_code == 200
+    assert replay.json()["run_id"] == first.json()["run_id"]
+
+    conflict = client.post(
+        "/v1/browser/runs",
+        json={**body, "max_actions": 13},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+
+    other_app = FastAPI()
+    other_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda _request: MarketplaceIdentity(
+                user_id="user-b", tenant_id="tenant-a", roles=("member",)
+            ),
+        )
+    )
+    other = TestClient(other_app).post("/v1/browser/runs", json=body, headers=headers)
+    assert other.status_code == 201
+    assert other.json()["run_id"] != first.json()["run_id"]
+
+    with sqlite3.connect(run_store.database) as connection:
+        run_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_runs"
+        ).fetchone()[0]
+        ledger_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_idempotency"
+        ).fetchone()[0]
+        event_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_run_events"
+        ).fetchone()[0]
+    assert (run_count, ledger_count, event_count) == (2, 2, 2)
+
+
+
+def test_sqlite_idempotency_ledger_failure_rolls_back_run_and_event(browser_api) -> None:
+    _client, run_store, _registry, _published = browser_api
+    with sqlite3.connect(run_store.database) as connection:
+        connection.execute(
+            """CREATE TRIGGER fail_browser_idempotency_insert
+            BEFORE INSERT ON agentproof_browser_idempotency
+            BEGIN SELECT RAISE(ABORT, 'forced idempotency ledger failure'); END"""
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced idempotency ledger failure"):
+        run_store.create_run_idempotent(
+            "tenant-a",
+            "user-a",
+            "web-research",
+            "1.0.0",
+            key_digest="a" * 64,
+            request_digest="b" * 64,
+        )
+
+    with sqlite3.connect(run_store.database) as connection:
+        run_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_runs"
+        ).fetchone()[0]
+        event_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_run_events"
+        ).fetchone()[0]
+        ledger_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_idempotency"
+        ).fetchone()[0]
+    assert (run_count, event_count, ledger_count) == (0, 0, 0)
+
+
+def test_idempotency_key_rejects_unsafe_header(browser_api) -> None:
+    client, _run_store, _registry, _published = browser_api
+    response = client.post(
+        "/v1/browser/runs",
+        json={"agent_slug": "web-research", "agent_version": "1.0.0"},
+        headers={"Idempotency-Key": "invalid key with spaces"},
+    )
+    assert response.status_code == 400
 
 
 def test_run_creation_is_blocked_without_installation_consent(tmp_path) -> None:

@@ -2,14 +2,21 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
 from urllib.parse import urlsplit
 
-from agentproof.browser_runs import BrowserRunEvent, BrowserRunStatus, SQLiteBrowserRunStore
+from agentproof.browser_runs import (
+    BrowserRunEvent,
+    BrowserRunStatus,
+    IdempotencyConflictError,
+    SQLiteBrowserRunStore,
+)
 from agentproof.browser_approvals import SQLiteBrowserApprovalStore
 from agentproof.browser_worker import BrowserStep
 from agentproof.manifest import AgentManifest
@@ -36,7 +43,7 @@ def create_browser_router(
     """
     try:
         from fastapi import APIRouter, HTTPException, Request
-        from fastapi.responses import StreamingResponse
+        from fastapi.responses import JSONResponse, StreamingResponse
     except ImportError as exc:
         raise RuntimeError(
             "Browser API support requires FastAPI. Install agentproof[marketplace-api]."
@@ -97,8 +104,19 @@ def create_browser_router(
         return run
 
     @router.post("/runs", status_code=201)
-    async def create_run(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
+    async def create_run(
+        request: Request, payload: dict[str, Any]
+    ) -> Any:
         identity, tenant_id = await resolve_identity(request)
+        replayed = False
+        idempotency_key = request.headers.get("idempotency-key")
+        if idempotency_key is not None and not re.fullmatch(
+            r"[A-Za-z0-9._~:-]{1,128}", idempotency_key, flags=re.ASCII
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Idempotency-Key must contain 1 to 128 safe ASCII characters",
+            )
         allowed_fields = {
             "agent_slug",
             "agent_version",
@@ -190,37 +208,127 @@ def create_browser_router(
                             status_code=422,
                             detail="steps support only navigate(url) and read_page",
                         )
-                run, plan = create_with_plan(
-                    tenant_id,
-                    identity.user_id,
-                    slug,
-                    version,
-                    plan_store=plan_store,
-                    steps=tuple(steps),
-                    expected_manifest_digest=published.manifest_digest,
-                    **budgets,
-                )
-                response = asdict(run)
-                response["plan"] = {
+                normalized_steps = [
+                    {"action": step.action, **({"url": step.url} if step.url is not None else {})}
+                    for step in steps
+                ]
+                if idempotency_key is not None:
+                    key_digest = hashlib.sha256(idempotency_key.encode("ascii")).hexdigest()
+                    canonical_request = {
+                        "agent_slug": slug,
+                        "agent_version": version,
+                        "manifest_digest": published.manifest_digest,
+                        "budgets": {
+                            "max_actions": budgets.get("max_actions", 100),
+                            "max_duration_seconds": budgets.get("max_duration_seconds", 900),
+                            "max_page_chars": budgets.get("max_page_chars", 12_000),
+                        },
+                        "steps": normalized_steps,
+                    }
+                    encoded_request = json.dumps(
+                        canonical_request,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    )
+                    request_digest = hashlib.sha256(encoded_request.encode("utf-8")).hexdigest()
+                    create_idempotent = getattr(
+                        run_store, "create_run_with_plan_idempotent", None
+                    )
+                    if not callable(create_idempotent):
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Atomic idempotent run-and-plan creation is not supported by this store",
+                        )
+                    run, plan, replayed = create_idempotent(
+                        tenant_id,
+                        identity.user_id,
+                        slug,
+                        version,
+                        plan_store=plan_store,
+                        steps=tuple(steps),
+                        expected_manifest_digest=published.manifest_digest,
+                        key_digest=key_digest,
+                        request_digest=request_digest,
+                        **budgets,
+                    )
+                    if replayed:
+                        replayed = True
+                else:
+                    run, plan = create_with_plan(
+                        tenant_id,
+                        identity.user_id,
+                        slug,
+                        version,
+                        plan_store=plan_store,
+                        steps=tuple(steps),
+                        expected_manifest_digest=published.manifest_digest,
+                        **budgets,
+                    )
+                body = asdict(run)
+                body["plan"] = {
                     "plan_digest": plan.plan_digest,
                     "manifest_digest": plan.manifest_digest,
                     "step_count": len(plan.steps),
                 }
-                return response
-            run = run_store.create_run(
-                tenant_id,
-                identity.user_id,
-                slug,
-                version,
-                **budgets,
-            )
+                return JSONResponse(status_code=200, content=body) if replayed else body
+            if idempotency_key is not None:
+                key_digest = hashlib.sha256(idempotency_key.encode("ascii")).hexdigest()
+                canonical_request = {
+                    "agent_slug": slug,
+                    "agent_version": version,
+                    "manifest_digest": published.manifest_digest,
+                    "budgets": {
+                        "max_actions": budgets.get("max_actions", 100),
+                        "max_duration_seconds": budgets.get("max_duration_seconds", 900),
+                        "max_page_chars": budgets.get("max_page_chars", 12_000),
+                    },
+                    "steps": None,
+                }
+                encoded_request = json.dumps(
+                    canonical_request,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                )
+                request_digest = hashlib.sha256(encoded_request.encode("utf-8")).hexdigest()
+                create_idempotent = getattr(run_store, "create_run_idempotent", None)
+                if not callable(create_idempotent):
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Atomic idempotent run creation is not supported by this store",
+                    )
+                run, replayed = create_idempotent(
+                    tenant_id,
+                    identity.user_id,
+                    slug,
+                    version,
+                    key_digest=key_digest,
+                    request_digest=request_digest,
+                    **budgets,
+                )
+                if replayed:
+                    replayed = True
+            else:
+                run = run_store.create_run(
+                    tenant_id,
+                    identity.user_id,
+                    slug,
+                    version,
+                    **budgets,
+                )
         except HTTPException:
             raise
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except IdempotencyConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return asdict(run)
+        body = asdict(run)
+        return JSONResponse(status_code=200, content=body) if replayed else body
 
     @router.get("/runs")
     async def list_runs(

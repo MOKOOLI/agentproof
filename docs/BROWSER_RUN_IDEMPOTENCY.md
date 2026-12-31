@@ -1,10 +1,10 @@
 # Browser run idempotency contract
 
-**Status: schema foundation only.** Migration 0014 creates the durable tenant/user-scoped ledger. It does not, by itself, make the Browser API idempotent. Do not advertise the feature as available until the API and run-store integration described below is merged and tested.
+**Status: runtime implementation is in the open follow-up PR and is not yet merged.** Migration 0014 supplies the ledger; the follow-up wires optional `Idempotency-Key` support into the Browser API and SQLite/PostgreSQL run stores. Do not advertise the feature as available until that implementation passes CI and is merged.
 
 ## Required request behavior
 
-- Accept an Idempotency-Key header on browser run creation. Bound its length and character set; reject missing/invalid keys when the endpoint is configured to require idempotency.
+- The current rollout accepts an optional `Idempotency-Key` header on browser run creation for backwards compatibility. When present, it must be 1–128 safe ASCII characters. Requests without the header retain the existing non-idempotent behavior.
 - Scope a key by the authenticated tenant and authenticated user. Never accept either identity from request JSON.
 - Hash the key with SHA-256 before persistence. Never persist the raw key.
 - Canonicalize the validated request after schema validation and manifest/consent resolution. Hash the canonical representation with SHA-256. Do not hash raw JSON bytes, since key ordering and insignificant whitespace must not change the identity of a request.
@@ -18,7 +18,7 @@ The idempotency ledger row, run, immutable plan, initial audit events, and outbo
 
 Concurrent requests for the same scoped key must serialize in PostgreSQL (for example, a transaction-scoped advisory lock derived from the full scope and key digest, followed by a ledger lookup). A process-local mutex is insufficient for multi-host API deployments. A unique primary key remains the final race-condition defense.
 
-The ledger's run_id references the created run. Expired rows may be purged only after the documented retention window; expiry must not cause a second execution while the original run is active. The retention and cleanup policy must be finalized before enabling expiry-based key reuse.
+The ledger's run_id references the created run. Runtime writes a 30-day `expires_at` retention marker, but no cleanup or key-reuse behavior is enabled: an expired record continues to replay/conflict until it is safely removed under a future documented policy. Expiry must never cause a second execution while the original run is active.
 
 ## SQLite compatibility
 
@@ -31,7 +31,7 @@ The SQLite adapter must implement the same observable semantics using a transact
 - Same key with changed body returns 409.
 - Same key across distinct users/tenants does not collide.
 - Parallel requests across separate database connections create exactly one run.
-- A forced failure after reservation rolls back the entire operation.
+- A forced failure during the final ledger insert rolls back the run, plan, events, outbox, and ledger as one transaction (PostgreSQL and SQLite).
 - Invalid manifest/consent/plan does not consume the key.
 - RLS denies cross-tenant lookup and mutation using a non-owner role without BYPASSRLS.
 - SQLite tests verify same-key replay and changed-body conflict.

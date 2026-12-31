@@ -6,7 +6,7 @@ import re
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agentproof.browser_runs import (
@@ -14,6 +14,7 @@ from agentproof.browser_runs import (
     BrowserRun,
     BrowserRunEvent,
     BrowserRunStatus,
+    IdempotencyConflictError,
     _EVENT_TYPE,
     _TERMINAL,
     _TRANSITIONS,
@@ -225,6 +226,109 @@ class PostgresBrowserRunStore:
             raise RuntimeError("created browser run could not be retrieved")
         return result
 
+    @staticmethod
+    def _validate_idempotency_digests(key_digest: str, request_digest: str) -> None:
+        for name, value in (("key_digest", key_digest), ("request_digest", request_digest)):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+
+    @staticmethod
+    def _lock_idempotency_key(
+        cursor: Any, tenant_id: str, user_id: str, key_digest: str
+    ) -> None:
+        lock_identity = chr(31).join((tenant_id, user_id, key_digest))
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (lock_identity,),
+        )
+
+    def create_run_idempotent(
+        self,
+        tenant_id: str,
+        created_by: str,
+        agent_slug: str,
+        agent_version: str,
+        *,
+        key_digest: str,
+        request_digest: str,
+        max_actions: int = 100,
+        max_duration_seconds: int = 900,
+        max_page_chars: int = 12_000,
+    ) -> tuple[BrowserRun, bool]:
+        """Create/replay a run under a PostgreSQL transaction-scoped key lock."""
+        self._validate_identity(tenant_id, created_by)
+        self._validate_idempotency_digests(key_digest, request_digest)
+        for name, value, maximum in (
+            ("max_actions", max_actions, 10_000),
+            ("max_duration_seconds", max_duration_seconds, 86_400),
+            ("max_page_chars", max_page_chars, 100_000),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise ValueError(f"{name} must be an integer between 1 and {maximum}")
+        for name, text_value in (("agent_slug", agent_slug), ("agent_version", agent_version)):
+            if not isinstance(text_value, str) or not text_value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+
+        replay_run_id: str | None = None
+        run_id = uuid.uuid4().hex
+        now = self._now()
+        with self._tenant_connection(tenant_id) as connection:
+            with connection.cursor() as cursor:
+                self._lock_idempotency_key(cursor, tenant_id, created_by, key_digest)
+                cursor.execute(
+                    """SELECT request_digest, run_id FROM agentproof_browser_idempotency
+                    WHERE tenant_id=%s AND user_id=%s AND key_digest=%s""",
+                    (tenant_id, created_by, key_digest),
+                )
+                existing = cursor.fetchone()
+                if existing is not None:
+                    if existing[0].strip() != request_digest:
+                        raise IdempotencyConflictError(
+                            "Idempotency-Key was already used for a different request"
+                        )
+                    replay_run_id = existing[1]
+                else:
+                    cursor.execute(
+                        f"""INSERT INTO {self.runs_table} (
+                            tenant_id, run_id, created_by, agent_slug, agent_version,
+                            status, created_at, updated_at, max_actions,
+                            max_duration_seconds, max_page_chars
+                        ) VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s, %s)""",
+                        (
+                            tenant_id, run_id, created_by, agent_slug, agent_version,
+                            now, now, max_actions, max_duration_seconds, max_page_chars,
+                        ),
+                    )
+                    self._append_event(
+                        cursor, tenant_id, run_id, "run.created",
+                        {
+                            "agent_slug": agent_slug,
+                            "agent_version": agent_version,
+                            "max_actions": max_actions,
+                            "max_duration_seconds": max_duration_seconds,
+                            "max_page_chars": max_page_chars,
+                        },
+                    )
+                    cursor.execute(
+                        f"""INSERT INTO {self.outbox_table} (
+                            outbox_id, tenant_id, run_id, event_type
+                        ) VALUES (%s, %s, %s, 'browser.run.requested')""",
+                        (uuid.uuid4().hex, tenant_id, run_id),
+                    )
+                    cursor.execute(
+                        """INSERT INTO agentproof_browser_idempotency (
+                            tenant_id, user_id, key_digest, request_digest, run_id, expires_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s)""",
+                        (
+                            tenant_id, created_by, key_digest, request_digest, run_id,
+                            now + timedelta(days=30),
+                        ),
+                    )
+        result = self.get_run(tenant_id, replay_run_id or run_id)
+        if result is None:
+            raise RuntimeError("idempotent browser run could not be retrieved")
+        return result, replay_run_id is not None
+
     def create_run_with_plan(
         self,
         tenant_id: str,
@@ -238,14 +342,23 @@ class PostgresBrowserRunStore:
         max_actions: int = 100,
         max_duration_seconds: int = 900,
         max_page_chars: int = 12_000,
-    ) -> tuple[BrowserRun, Any]:
-        """Atomically create a run, immutable plan, and queue outbox notification."""
+        idempotency_key_digest: str | None = None,
+        idempotency_request_digest: str | None = None,
+        _return_replayed: bool = False,
+    ) -> tuple[Any, ...]:
+        """Atomically create run, immutable plan, outbox and optional idempotency record."""
         self._validate_identity(tenant_id, created_by)
         if getattr(plan_store, "dsn", None) != self.dsn:
             raise ValueError("plan_store must use the same database DSN as run_store")
         save_plan = getattr(plan_store, "save_plan_in_transaction", None)
         if not callable(save_plan):
             raise ValueError("plan_store must support transactional plan insertion")
+        if (idempotency_key_digest is None) != (idempotency_request_digest is None):
+            raise ValueError("both idempotency digests must be supplied together")
+        if idempotency_key_digest is not None and idempotency_request_digest is not None:
+            self._validate_idempotency_digests(
+                idempotency_key_digest, idempotency_request_digest
+            )
         for name, value, maximum in (
             ("max_actions", max_actions, 10_000),
             ("max_duration_seconds", max_duration_seconds, 86_400),
@@ -259,65 +372,118 @@ class PostgresBrowserRunStore:
 
         run_id = uuid.uuid4().hex
         now = self._now()
+        replay_run_id: str | None = None
+        plan: Any | None = None
         with self._tenant_connection(tenant_id) as connection:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    INSERT INTO {self.runs_table} (
-                        tenant_id, run_id, created_by, agent_slug, agent_version,
-                        status, created_at, updated_at, max_actions,
-                        max_duration_seconds, max_page_chars
-                    ) VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        tenant_id, run_id, created_by, agent_slug, agent_version,
-                        now, now, max_actions, max_duration_seconds, max_page_chars,
-                    ),
-                )
-                self._append_event(
-                    cursor,
-                    tenant_id,
-                    run_id,
-                    "run.created",
-                    {
-                        "agent_slug": agent_slug,
-                        "agent_version": agent_version,
-                        "max_actions": max_actions,
-                        "max_duration_seconds": max_duration_seconds,
-                        "max_page_chars": max_page_chars,
-                    },
-                )
-                plan = save_plan(
-                    cursor,
-                    tenant_id,
-                    run_id,
-                    steps,
-                    authenticated_user_id=created_by,
-                    expected_manifest_digest=expected_manifest_digest,
-                )
-                self._append_event(
-                    cursor,
-                    tenant_id,
-                    run_id,
-                    "run.plan_saved",
-                    {
-                        "plan_digest": plan.plan_digest,
-                        "manifest_digest": plan.manifest_digest,
-                        "step_count": len(plan.steps),
-                    },
-                )
-                cursor.execute(
-                    f"""
-                    INSERT INTO {self.outbox_table} (
-                        outbox_id, tenant_id, run_id, event_type
-                    ) VALUES (%s, %s, %s, 'browser.run.requested')
-                    """,
-                    (uuid.uuid4().hex, tenant_id, run_id),
-                )
-        result = self.get_run(tenant_id, run_id)
+                if idempotency_key_digest is not None:
+                    assert idempotency_request_digest is not None
+                    self._lock_idempotency_key(
+                        cursor, tenant_id, created_by, idempotency_key_digest
+                    )
+                    cursor.execute(
+                        """SELECT request_digest, run_id FROM agentproof_browser_idempotency
+                        WHERE tenant_id=%s AND user_id=%s AND key_digest=%s""",
+                        (tenant_id, created_by, idempotency_key_digest),
+                    )
+                    existing = cursor.fetchone()
+                    if existing is not None:
+                        if existing[0].strip() != idempotency_request_digest:
+                            raise IdempotencyConflictError(
+                                "Idempotency-Key was already used for a different request"
+                            )
+                        replay_run_id = existing[1]
+                if replay_run_id is None:
+                    cursor.execute(
+                        f"""INSERT INTO {self.runs_table} (
+                            tenant_id, run_id, created_by, agent_slug, agent_version,
+                            status, created_at, updated_at, max_actions,
+                            max_duration_seconds, max_page_chars
+                        ) VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s, %s, %s, %s)""",
+                        (
+                            tenant_id, run_id, created_by, agent_slug, agent_version,
+                            now, now, max_actions, max_duration_seconds, max_page_chars,
+                        ),
+                    )
+                    self._append_event(
+                        cursor, tenant_id, run_id, "run.created",
+                        {
+                            "agent_slug": agent_slug,
+                            "agent_version": agent_version,
+                            "max_actions": max_actions,
+                            "max_duration_seconds": max_duration_seconds,
+                            "max_page_chars": max_page_chars,
+                        },
+                    )
+                    plan = save_plan(
+                        cursor, tenant_id, run_id, steps,
+                        authenticated_user_id=created_by,
+                        expected_manifest_digest=expected_manifest_digest,
+                    )
+                    self._append_event(
+                        cursor, tenant_id, run_id, "run.plan_saved",
+                        {
+                            "plan_digest": plan.plan_digest,
+                            "manifest_digest": plan.manifest_digest,
+                            "step_count": len(plan.steps),
+                        },
+                    )
+                    cursor.execute(
+                        f"""INSERT INTO {self.outbox_table} (
+                            outbox_id, tenant_id, run_id, event_type
+                        ) VALUES (%s, %s, %s, 'browser.run.requested')""",
+                        (uuid.uuid4().hex, tenant_id, run_id),
+                    )
+                    if idempotency_key_digest is not None:
+                        assert idempotency_request_digest is not None
+                        cursor.execute(
+                            """INSERT INTO agentproof_browser_idempotency (
+                                tenant_id, user_id, key_digest, request_digest, run_id, expires_at
+                            ) VALUES (%s, %s, %s, %s, %s, %s)""",
+                            (
+                                tenant_id, created_by, idempotency_key_digest,
+                                idempotency_request_digest, run_id, now + timedelta(days=30),
+                            ),
+                        )
+        effective_run_id = replay_run_id or run_id
+        result = self.get_run(tenant_id, effective_run_id)
         if result is None:
             raise RuntimeError("created browser run could not be retrieved")
+        replayed = replay_run_id is not None
+        if replayed:
+            plan = plan_store.load_plan(tenant_id, effective_run_id)
+        if _return_replayed:
+            return result, plan, replayed
         return result, plan
+
+    def create_run_with_plan_idempotent(
+        self,
+        tenant_id: str,
+        created_by: str,
+        agent_slug: str,
+        agent_version: str,
+        *,
+        plan_store: Any,
+        steps: tuple[Any, ...],
+        expected_manifest_digest: str,
+        key_digest: str,
+        request_digest: str,
+        max_actions: int = 100,
+        max_duration_seconds: int = 900,
+        max_page_chars: int = 12_000,
+    ) -> tuple[Any, Any, bool]:
+        return self.create_run_with_plan(
+            tenant_id, created_by, agent_slug, agent_version,
+            plan_store=plan_store,
+            steps=steps,
+            expected_manifest_digest=expected_manifest_digest,
+            max_actions=max_actions,
+            max_duration_seconds=max_duration_seconds,
+            max_page_chars=max_page_chars,
+            idempotency_key_digest=key_digest,
+            idempotency_request_digest=request_digest,
+            _return_replayed=True,
+        )
 
     def get_run(self, tenant_id: str, run_id: str) -> BrowserRun | None:
         with self._tenant_connection(tenant_id) as connection:
