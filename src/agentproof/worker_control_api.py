@@ -24,6 +24,7 @@ def _state_payload(state: Any) -> dict[str, Any]:
     reason = getattr(state, "reason", None)
     updated_by = getattr(state, "updated_by", None)
     updated_at = getattr(state, "updated_at", None)
+    isoformat = getattr(updated_at, "isoformat", None)
     if (
         not isinstance(enabled, bool)
         or isinstance(epoch, bool)
@@ -32,7 +33,7 @@ def _state_payload(state: Any) -> dict[str, Any]:
         or (reason is not None and not isinstance(reason, str))
         or not isinstance(updated_by, str)
         or not updated_by.strip()
-        or not callable(getattr(updated_at, "isoformat", None))
+        or not callable(isoformat)
     ):
         raise RuntimeError("worker control store returned an invalid state")
     return {
@@ -40,7 +41,7 @@ def _state_payload(state: Any) -> dict[str, Any]:
         "epoch": epoch,
         "reason": reason,
         "updated_by": updated_by,
-        "updated_at": updated_at.isoformat(),
+        "updated_at": isoformat(),
     }
 
 
