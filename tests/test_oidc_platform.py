@@ -112,6 +112,11 @@ def patch_platform_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(
         platform_module,
+        "PostgresWorkerControlStore",
+        lambda dsn, **_kwargs: FakeStore(dsn),
+    )
+    monkeypatch.setattr(
+        platform_module,
         "PostgresBrowserOutboxDispatcher",
         lambda dsn, **_kwargs: FakeStore(dsn),
     )
@@ -234,3 +239,21 @@ def test_oidc_platform_uses_separate_database_credentials(
     assert components.queue.dsn == "postgresql://browser-worker-role"
     assert components.dispatcher.dsn == "postgresql://browser-worker-role"
     assert components.membership_store is not None
+
+
+def test_worker_only_platform_wires_durable_admission_control(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentproof.platform import create_worker_platform
+
+    patch_platform_stores(monkeypatch)
+    components = create_worker_platform(
+        dsn="postgresql://browser-worker-role",
+        runtime_context_factory=lambda *_args: None,
+        tenant_ids=lambda: ("tenant-a",),
+        worker_id="worker-a",
+    )
+
+    assert components.worker_control_store is not None
+    assert components.worker_control_store.dsn == "postgresql://browser-worker-role"
+    assert components.queue.dsn == "postgresql://browser-worker-role"

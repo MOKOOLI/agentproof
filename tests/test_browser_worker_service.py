@@ -14,6 +14,7 @@ from agentproof.browser_worker_service import BrowserWorkerService, WorkerAdmiss
 class _Queue:
     def __init__(self):
         self.reaped = 0
+        self.claimed_kind = None
 
     def reap_expired(self, *, batch_size=100):
         self.reaped += 1
@@ -262,6 +263,38 @@ def test_service_validates_max_jobs_per_cycle():
                 max_jobs_per_cycle=invalid,
             )
 
+
+def test_service_does_not_dispatch_or_claim_when_durable_control_is_disabled():
+    from types import SimpleNamespace
+
+    class DisabledControl:
+        def read_state(self):
+            return SimpleNamespace(enabled=False, epoch=4)
+
+    service, dispatcher = _service()
+    service.worker_control_store = DisabledControl()
+
+    outcome = asyncio.run(service.run_once())
+
+    assert outcome.status == "paused"
+    assert outcome.job is None
+    assert dispatcher.calls == []
+    assert service.worker.queue.claimed_kind is None
+
+
+def test_service_fails_closed_when_durable_control_cannot_be_read():
+    class UnavailableControl:
+        def read_state(self):
+            raise OSError("control database unavailable")
+
+    service, dispatcher = _service()
+    service.worker_control_store = UnavailableControl()
+
+    with pytest.raises(OSError, match="control database unavailable"):
+        asyncio.run(service.run_once())
+
+    assert dispatcher.calls == []
+    assert service.worker.queue.claimed_kind is None
 
 
 def test_admission_gate_stops_dispatch_and_new_claims_until_reenabled():

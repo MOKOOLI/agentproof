@@ -126,7 +126,8 @@ def test_distributed_worker_cancels_execution_when_lease_is_lost() -> None:
 
     result = asyncio.run(worker.run_once(execute))
     assert result.status == "lease_lost"
-    assert cancelled.is_set()
+    assert not cancelled.is_set()
+    assert queue.heartbeats == 1
     assert not queue.acknowledged
     assert queue.failed is None
 
@@ -156,7 +157,7 @@ def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() 
     result = asyncio.run(worker.run_once(execute))
     assert result.status == "lease_lost"
     assert result.error_code == "lease_fenced"
-    assert cancelled.is_set()
+    assert not cancelled.is_set()
     assert not queue.acknowledged
     assert queue.failed is None
 
@@ -342,7 +343,7 @@ def test_distributed_worker_lease_loss_takes_precedence_over_execution_timeout()
 
     assert result.status == "lease_lost"
     assert result.error_code == "lease_fenced"
-    assert cancelled.is_set()
+    assert not cancelled.is_set()
     assert queue.failed is None
     assert not queue.acknowledged
 

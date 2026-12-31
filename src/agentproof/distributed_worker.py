@@ -151,6 +151,22 @@ class LeasedBrowserWorker:
         if job.status != "leased" or not token:
             return WorkerOutcome("invalid_lease", job, "missing_lease_identity")
 
+        # Confirm ownership immediately before starting any executor work.
+        # A concurrent durable control disable may have revoked the lease
+        # just after claim committed.
+        try:
+            initially_owned = await asyncio.to_thread(
+                self.queue.heartbeat,
+                job.job_id,
+                self.worker_id,
+                token,
+                lease_seconds=self.lease_seconds,
+            )
+        except Exception:
+            return WorkerOutcome("lease_lost", job, "lease_fenced")
+        if not initially_owned:
+            return WorkerOutcome("lease_lost", job, "lease_fenced")
+
         stop = asyncio.Event()
         heartbeat_task: asyncio.Task[bool] = asyncio.create_task(
             self._heartbeat_until_stopped(job, stop)

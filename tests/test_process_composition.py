@@ -158,6 +158,11 @@ def test_worker_only_factory_does_not_construct_public_api_or_oidc_components(
     )
     monkeypatch.setattr(
         platform_module,
+        "PostgresWorkerControlStore",
+        lambda dsn, **_kwargs: FakeStore(dsn),
+    )
+    monkeypatch.setattr(
+        platform_module,
         "PostgresBrowserOutboxDispatcher",
         lambda dsn, **_kwargs: FakeStore(dsn),
     )

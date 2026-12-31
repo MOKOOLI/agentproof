@@ -11,7 +11,7 @@ import asyncio
 import inspect
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from typing import Protocol
+from typing import Any, Protocol
 
 from agentproof.distributed_worker import (
     Executor,
@@ -31,12 +31,12 @@ class OutboxDispatcher(Protocol):
 TenantProvider = Callable[[], Iterable[str]]
 
 
-class WorkerAdmissionGate:
-    """Thread-safe process-local switch stopping new browser-job admission.
+class WorkerControlReader(Protocol):
+    def read_state(self) -> Any: ...
 
-    Disabling prevents dispatch and new lease claims. It does not terminate
-    an already executing job; each worker process must be controlled itself.
-    """
+
+class WorkerAdmissionGate:
+    """Thread-safe process-local switch stopping new browser-job admission."""
 
     def __init__(self, *, enabled: bool = True) -> None:
         if not isinstance(enabled, bool):
@@ -78,6 +78,7 @@ class BrowserWorkerService:
         idle_sleep_seconds: float = 1.0,
         reap_batch_size: int = 100,
         max_jobs_per_cycle: int = 10,
+        worker_control_store: WorkerControlReader | None = None,
         admission_gate: WorkerAdmissionGate | None = None,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
@@ -115,9 +116,18 @@ class BrowserWorkerService:
         self.idle_sleep_seconds = float(idle_sleep_seconds)
         self.reap_batch_size = reap_batch_size
         self.max_jobs_per_cycle = max_jobs_per_cycle
+        self.worker_control_store = worker_control_store
         if admission_gate is not None and not isinstance(admission_gate, WorkerAdmissionGate):
             raise ValueError("admission_gate must be a WorkerAdmissionGate")
         self.admission_gate = admission_gate or WorkerAdmissionGate()
+
+    async def _admission_enabled(self) -> bool:
+        if not self.admission_gate.is_enabled:
+            return False
+        if self.worker_control_store is None:
+            return self.admission_gate.is_enabled
+        state = await asyncio.to_thread(self.worker_control_store.read_state)
+        return bool(state.enabled) and self.admission_gate.is_enabled
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
@@ -157,12 +167,12 @@ class BrowserWorkerService:
         return recovered
 
     async def dispatch_once(self) -> int:
-        """Dispatch pending outbox rows unless admission is disabled."""
-        if not self.admission_gate.is_enabled:
+        """Dispatch pending outbox rows only while durable admission is enabled."""
+        if not await self._admission_enabled():
             return 0
         total = 0
         for tenant_id in self._trusted_tenants():
-            if not self.admission_gate.is_enabled:
+            if not await self._admission_enabled():
                 break
             dispatched = await asyncio.to_thread(
                 self.dispatcher.dispatch_pending,
@@ -180,12 +190,12 @@ class BrowserWorkerService:
         return total
 
     async def run_once(self) -> WorkerOutcome:
-        """Reap expired leases, then dispatch/consume only while admission is enabled."""
+        """Dispatch outbox rows, then consume at most one leased queue job."""
         await self.reap_expired_once()
-        if not self.admission_gate.is_enabled:
+        if not await self._admission_enabled():
             return WorkerOutcome("paused", None)
         await self.dispatch_once()
-        if not self.admission_gate.is_enabled:
+        if not await self._admission_enabled():
             return WorkerOutcome("paused", None)
         return await self.worker.run_once(self.executor)
 
@@ -202,14 +212,14 @@ class BrowserWorkerService:
         if stop_event is not None and not isinstance(stop_event, asyncio.Event):
             raise ValueError("stop_event must be an asyncio.Event")
         await self.reap_expired_once()
-        if not self.admission_gate.is_enabled:
+        if not await self._admission_enabled():
             return ()
         await self.dispatch_once()
         outcomes: list[WorkerOutcome] = []
         for _ in range(limit):
             if stop_event is not None and stop_event.is_set():
                 break
-            if not self.admission_gate.is_enabled:
+            if not await self._admission_enabled():
                 break
             outcome = await self.worker.run_once(self.executor)
             if outcome.job is None:

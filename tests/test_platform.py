@@ -99,6 +99,10 @@ def test_platform_separates_api_and_worker_database_credentials(
         platform_module, "PostgresBrowserJobQueue", lambda dsn, **_kwargs: FakeRunStore(dsn)
     )
     monkeypatch.setattr(
+        platform_module, "PostgresWorkerControlStore",
+        lambda dsn, **_kwargs: FakeRunStore(dsn),
+    )
+    monkeypatch.setattr(
         platform_module,
         "PostgresBrowserOutboxDispatcher",
         lambda dsn, **_kwargs: FakeRunStore(dsn),
@@ -183,6 +187,9 @@ def test_platform_reuses_api_store_objects_when_worker_dsn_is_omitted(
         FakeResumeStore,
     )
     monkeypatch.setattr(platform_module, "PostgresBrowserJobQueue", lambda *_a, **_k: object())
+    monkeypatch.setattr(
+        platform_module, "PostgresWorkerControlStore", lambda *_a, **_k: FakeRunStore()
+    )
     monkeypatch.setattr(platform_module, "PostgresBrowserOutboxDispatcher", lambda *_a, **_k: object())
     monkeypatch.setattr(platform_module, "TrustedBrowserExecutor", lambda *_a, **_k: object())
     monkeypatch.setattr(platform_module, "TrustedBrowserResumeExecutor", lambda *_a, **_k: object())
