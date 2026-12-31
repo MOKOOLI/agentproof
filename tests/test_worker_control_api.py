@@ -226,8 +226,9 @@ def test_management_http_api_mutates_postgres_and_records_authenticated_actor() 
                 )
                 cursor.execute(migration)
         store = PostgresWorkerControlStore(scoped_dsn)
+        fixed_clock = lambda: datetime(2026, 12, 31, tzinfo=UTC)
         limiter = PostgresBrowserRateLimiter(
-            scoped_dsn, limits={"worker.control": (10, 60)}
+            scoped_dsn, limits={"worker.control": (10, 60)}, clock=fixed_clock
         )
         identity = MarketplaceIdentity(
             user_id="oidc-admin-42",
@@ -256,6 +257,20 @@ def test_management_http_api_mutates_postgres_and_records_authenticated_actor() 
         assert current.status_code == 200
         assert current.json()["enabled"] is False
         assert current.json()["reason"] == "verified incident"
+
+        # Two independent limiter instances share one PostgreSQL counter.
+        second_process_limiter = PostgresBrowserRateLimiter(
+            scoped_dsn, limits={"worker.control": (10, 60)}, clock=fixed_clock
+        )
+        for _ in range(4):
+            assert limiter.check("platform-system", "oidc-admin-42", "worker.control").allowed
+        for _ in range(4):
+            assert second_process_limiter.check(
+                "platform-system", "oidc-admin-42", "worker.control"
+            ).allowed
+        assert not limiter.check(
+            "platform-system", "oidc-admin-42", "worker.control"
+        ).allowed
 
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
