@@ -366,6 +366,19 @@ class PostgresBrowserJobQueue:
         self._validate_lease_identity(job_id, worker_id, lease_token)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.enforce_worker_control:
+                    cursor.execute(
+                        """SELECT enabled, epoch FROM agentproof_worker_control
+                        WHERE control_id = 1 FOR SHARE"""
+                    )
+                    control = cursor.fetchone()
+                    claimed_epoch = self._claimed_control_epochs.get(job_id)
+                    if (
+                        control is None or not control[0] or claimed_epoch is None
+                        or int(control[1]) != claimed_epoch
+                    ):
+                        self._claimed_control_epochs.pop(job_id, None)
+                        return False
                 cursor.execute(
                     f"""
                     UPDATE {self.table_name}
@@ -399,6 +412,20 @@ class PostgresBrowserJobQueue:
         self._positive_int("retry_delay_seconds", retry_delay_seconds, 86_400)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.enforce_worker_control:
+                    cursor.execute(
+                        """SELECT enabled, epoch FROM agentproof_worker_control
+                        WHERE control_id = 1 FOR SHARE"""
+                    )
+                    control = cursor.fetchone()
+                    claimed_epoch = self._claimed_control_epochs.get(job_id)
+                    if (
+                        control is None or not control[0] or claimed_epoch is None
+                        or int(control[1]) != claimed_epoch
+                    ):
+                        # A stale worker may record a terminal failure, but may
+                        # never schedule another attempt after a pause/epoch bump.
+                        retryable = False
                 cursor.execute(
                     f"""
                     UPDATE {self.table_name}
