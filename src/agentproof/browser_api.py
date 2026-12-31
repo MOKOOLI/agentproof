@@ -62,6 +62,8 @@ def create_browser_router(
         approvals = approval_store
     if approvals.run_store is not run_store:
         raise ValueError("approval_store must use the same run_store")
+    if rate_limiter is not None and not callable(getattr(rate_limiter, "check", None)):
+        raise ValueError("rate_limiter must provide check(tenant_id, user_id, bucket)")
 
     async def resolve_identity(request: Any) -> tuple[MarketplaceIdentity, str]:
         try:
@@ -101,7 +103,11 @@ def create_browser_router(
             raise HTTPException(
                 status_code=429,
                 detail="API rate limit exceeded",
-                headers={"Retry-After": str(decision.retry_after_seconds)},
+                headers={
+                    "Retry-After": str(decision.retry_after_seconds),
+                    "X-RateLimit-Limit": str(decision.limit),
+                    "X-RateLimit-Remaining": "0",
+                },
             )
 
     def can_access_run(identity: MarketplaceIdentity, run: Any) -> bool:
