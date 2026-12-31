@@ -8,6 +8,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
+from agentproof.browser_queue import PostgresBrowserJobQueue
 from agentproof.postgres_worker_control import (
     PostgresWorkerControlStore,
     WorkerControlConflict,
@@ -17,6 +18,7 @@ DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 ROOT = Path(__file__).parents[1]
 MIGRATIONS = (
     ROOT / "migrations" / "0001_browser_control_plane.sql",
+    ROOT / "migrations" / "0006_attempt_aware_browser_jobs.sql",
     ROOT / "migrations" / "0016_durable_worker_control.sql",
 )
 
@@ -133,3 +135,47 @@ def test_worker_control_validates_inputs_before_database_access() -> None:
         PostgresWorkerControlStore._validate_actor("")
     with pytest.raises(ValueError, match="reason"):
         PostgresWorkerControlStore._validate_reason("x" * 501)
+
+
+def test_postgres_queue_claim_is_atomically_gated_by_worker_control() -> None:
+    if DSN is None:
+        pytest.skip("PostgreSQL integration DSN not configured")
+    schema = f"agentproof_worker_claim_gate_{uuid4().hex[:12]}"
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+    scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
+    try:
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                for migration in MIGRATIONS:
+                    cursor.execute(migration.read_text(encoding="utf-8"))
+        store = PostgresWorkerControlStore(scoped_dsn)
+        queue = PostgresBrowserJobQueue(
+            scoped_dsn, worker_control_table="agentproof_worker_control"
+        )
+        queued = queue.enqueue("tenant-a", "run-gated")
+        state = store.read_state()
+        disabled = store.set_enabled(
+            False,
+            actor="platform-operator",
+            reason="pause before claim",
+            expected_epoch=state.epoch,
+        )
+        assert queue.claim("worker-a") is None
+
+        enabled = store.set_enabled(
+            True,
+            actor="platform-operator",
+            reason="resume admission",
+            expected_epoch=disabled.epoch,
+        )
+        claimed = queue.claim("worker-a")
+        assert claimed is not None
+        assert claimed.job_id == queued.job_id
+        assert claimed.status == "leased"
+        assert enabled.epoch > disabled.epoch
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
