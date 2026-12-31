@@ -15,6 +15,7 @@ from psycopg.conninfo import make_conninfo
 
 from agentproof.browser_api import create_browser_router
 from agentproof.api_rate_limits import PostgresBrowserRateLimiter
+from agentproof.control_plane import PostgresBrowserExecutionGate
 from agentproof.browser_runs import BrowserRunStatus
 from agentproof.browser_worker import BrowserStep
 from agentproof.manifest import AgentManifest
@@ -85,6 +86,11 @@ def postgres_browser_api(tmp_path):
                 )
                 cursor.execute(
                     (ROOT / "migrations/0015_api_rate_limits.sql").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                cursor.execute(
+                    (ROOT / "migrations/0016_browser_execution_kill_switch.sql").read_text(
                         encoding="utf-8"
                     )
                 )
@@ -262,6 +268,36 @@ def test_postgres_idempotency_replay_conflict_and_parallel_requests(
 
 
 
+
+
+
+def test_postgres_execution_kill_switch_is_audited_and_fails_closed(
+    postgres_browser_api,
+) -> None:
+    _client, run_store, _plan_store, _registry, _published = postgres_browser_api
+    gate = PostgresBrowserExecutionGate(run_store.dsn)
+    assert gate.is_enabled() is True
+
+    assert gate.set_enabled(
+        False, actor_id="ops-operator", reason="Incident response drill"
+    ) is False
+    assert gate.is_enabled() is False
+    assert gate.set_enabled(
+        True, actor_id="ops-operator", reason="Incident resolved"
+    ) is True
+    assert gate.is_enabled() is True
+
+    with psycopg.connect(run_store.dsn) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT previous_enabled, enabled, actor_id, reason "
+                "FROM agentproof_control_plane_flag_events ORDER BY changed_at, event_id"
+            )
+            events = cursor.fetchall()
+    assert events == [
+        (True, False, "ops-operator", "Incident response drill"),
+        (False, True, "ops-operator", "Incident resolved"),
+    ]
 
 
 def test_postgres_rate_limiter_is_tenant_user_scoped_and_fixed_window(

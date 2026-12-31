@@ -161,6 +161,64 @@ def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() 
     assert queue.failed is None
 
 
+
+def test_distributed_worker_cancels_and_dead_letters_active_job_when_kill_switch_turns_off() -> None:
+    queue = FakeQueue()
+    enabled = [True]
+    worker = LeasedBrowserWorker(
+        queue,
+        worker_id="worker-a",
+        lease_seconds=3,
+        heartbeat_interval_seconds=0.01,
+        execution_enabled=lambda: enabled[0],
+    )
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        started.set()
+        try:
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def scenario():
+        task = asyncio.create_task(worker.run_once(execute))
+        await started.wait()
+        enabled[0] = False
+        return await task
+
+    result = asyncio.run(scenario())
+    assert result.status == "disabled"
+    assert result.error_code == "browser_execution_disabled"
+    assert cancelled.is_set()
+    assert queue.failed == {
+        "error": "BrowserExecutionDisabled",
+        "retryable": False,
+    }
+    assert not queue.acknowledged
+
+
+def test_distributed_worker_does_not_claim_when_kill_switch_is_off() -> None:
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(
+        queue,
+        worker_id="worker-a",
+        lease_seconds=3,
+        execution_enabled=lambda: False,
+    )
+
+    async def execute(_job: BrowserJob) -> None:
+        raise AssertionError("executor must not run while kill switch is off")
+
+    result = asyncio.run(worker.run_once(execute))
+    assert result.status == "disabled"
+    assert result.job is None
+    assert queue.claimed_kind is None
+    assert not queue.acknowledged
+
+
 def test_distributed_worker_validates_heartbeat_and_lease_configuration() -> None:
     queue = FakeQueue()
     try:
