@@ -7,7 +7,7 @@ plus the shared worker queue table. Later migrations add Marketplace registry
 resume attempts/outbox (0005), attempt-aware queue jobs (0006), resume lease
 binding (0007), immutable resume cursors (0008), one-time execution grants
 (0009), paused resume attempts (0010), egress capability nonces (0011),
-workflow checkpoints (0012), and trusted OIDC memberships (0013).
+workflow checkpoints (0012), trusted OIDC memberships (0013), and the tenant/user-scoped browser idempotency ledger (0014).
 
 ## Tenant-scoped state
 
@@ -41,6 +41,17 @@ The dispatcher independently selects only normal outbox rows whose matching
 immutable plan exists. A legacy caller may create a run and save the plan
 later; the outbox row remains pending until the plan exists. This closes the
 race where a worker could claim a queued run before its plan had been stored.
+
+Browser run creation optionally accepts an Idempotency-Key. The API hashes the
+client key and canonical validated request, scopes the ledger by authenticated
+tenant and user, and commits the ledger row with the run, plan, audit events,
+and outbox in one transaction. PostgreSQL requests for the same scope/key
+serialize with a transaction-scoped advisory lock. Replays re-run authentication,
+tenant consent, and request validation; matching requests return the original
+run/plan with HTTP 200, while a changed request returns HTTP 409. The 30-day
+expires_at value is a retention marker only: expired keys are not reused and
+no cleanup process is enabled. The API role requires SELECT and INSERT on
+agentproof_browser_idempotency (see MARKETPLACE_DATABASE_ROLES.md).
 
 The approval-resume store writes a dedicated tenant-scoped resume outbox row
 when it consumes an approved checkpoint. PostgresBrowserOutboxDispatcher
