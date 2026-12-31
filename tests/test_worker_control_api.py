@@ -2,12 +2,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from psycopg.conninfo import make_conninfo
+
+from agentproof.api_rate_limits import SQLiteBrowserRateLimiter
 from agentproof.marketplace_api import MarketplaceIdentity
+from agentproof.worker_control import PostgresWorkerControlStore
 from agentproof.worker_control_api import create_worker_control_router
 
 
@@ -173,3 +182,67 @@ def test_router_requires_explicit_worker_control_rate_bucket() -> None:
             ),
             MissingBucket(),
         )
+
+
+POSTGRES_DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
+
+
+@pytest.mark.skipif(not POSTGRES_DSN, reason="PostgreSQL integration DSN not configured")
+def test_management_http_api_mutates_postgres_and_records_authenticated_actor(tmp_path) -> None:
+    assert POSTGRES_DSN is not None
+    schema = f"agentproof_worker_control_api_{uuid4().hex[:12]}"
+    with psycopg.connect(POSTGRES_DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+    scoped_dsn = make_conninfo(POSTGRES_DSN, options=f"-csearch_path={schema}")
+    migration = (
+        Path(__file__).parents[1] / "migrations" / "0016_worker_control_state.sql"
+    ).read_text(encoding="utf-8")
+    try:
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(migration)
+        store = PostgresWorkerControlStore(scoped_dsn)
+        limiter = SQLiteBrowserRateLimiter(
+            tmp_path / "management-rate-limit.sqlite",
+            limits={"worker.control": (10, 60)},
+        )
+        identity = MarketplaceIdentity(
+            user_id="oidc-admin-42",
+            tenant_id="platform-tenant",
+            roles=("platform_admin",),
+        )
+        app = FastAPI()
+        app.include_router(
+            create_worker_control_router(store, lambda _request: identity, limiter)
+        )
+        client = TestClient(app)
+
+        paused = client.post(
+            "/v1/platform/worker-control",
+            json={"enabled": False, "reason": "verified incident"},
+        )
+        assert paused.status_code == 200
+        assert paused.json()["enabled"] is False
+        assert paused.json()["epoch"] == 2
+        assert paused.json()["updated_by"] == "oidc-admin-42"
+
+        current = client.get("/v1/platform/worker-control")
+        assert current.status_code == 200
+        assert current.json()["enabled"] is False
+        assert current.json()["reason"] == "verified incident"
+
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT epoch, enabled, actor_id, reason "
+                    "FROM agentproof_worker_control_events ORDER BY epoch"
+                )
+                assert cursor.fetchall() == [
+                    (1, True, "system", "initial state"),
+                    (2, False, "oidc-admin-42", "verified incident"),
+                ]
+    finally:
+        with psycopg.connect(POSTGRES_DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
