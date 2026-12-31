@@ -19,10 +19,12 @@ mounted or invoked by the library today.
 4. Create a unique, short-lived, read-only capability secret for the run.
    Mount only that file; do not put credentials in environment variables,
    command arguments, logs, or artifacts. Delete the Secret with the Pod.
-5. Apply both NetworkPolicies and verify that the cluster CNI actually enforces
-   them. The browser may connect only to the dedicated gateway on TCP/3128.
-   It must not use cluster DNS; the gateway performs DNS resolution and
-   destination/IP validation itself.
+5. Apply the browser ingress/egress policies and both gateway policies. Verify
+   that the cluster CNI enforces all of them. The browser may connect only to
+   the dedicated gateway on TCP/3128. The gateway policy permits only the
+   designated cluster DNS resolver and public TCP/80,443, with special-use
+   address ranges excluded. The proxy must still validate every resolved IP,
+   redirect, and reconnect; NetworkPolicy alone cannot stop DNS rebinding.
 6. Configure an external supervisor deadline. On cancellation or timeout,
    terminate the Pod, wait only a bounded grace period, force-delete it, and
    verify that the container and network namespace are gone.
@@ -42,14 +44,20 @@ cannot accidentally omit them.
 The RuntimeClass is a hard requirement. Confirm its handler is backed by an
 audited sandbox runtime and that node configuration, kernel, and runtime
 versions are patched. A Kubernetes NetworkPolicy is only as strong as the CNI
-implementation and its configuration. Verify policy enforcement from inside
-a real sandbox; do not infer it from successful manifest application.
+implementation and its configuration. The gateway egress policy is defense in
+depth: confirm the CNI's IPv4/IPv6 IPBlock behavior and DNS selector semantics
+for the actual cluster. Verify policy enforcement from inside a real sandbox
+and gateway; do not infer it from successful manifest application. The gateway
+must reject loopback, private, link-local, multicast, shared, reserved, and
+metadata IPs after every resolution and before every connection.
 
 ## Required adversarial deployment tests
 
 Run these tests from inside a disposable browser Pod in a staging cluster:
 
-- direct IPv4/IPv6 TCP to public addresses is blocked;
+- direct IPv4/IPv6 TCP to public addresses is blocked from the browser Pod;
+- the gateway cannot connect to private, link-local, metadata, multicast, or
+  reserved destinations even when a hostname resolves or redirects there;
 - UDP, QUIC, DNS (UDP/TCP 53), and arbitrary ports are blocked;
 - only the designated gateway address and TCP/3128 are reachable;
 - loopback, RFC1918, link-local, multicast, IPv4-mapped IPv6, and cloud
