@@ -712,3 +712,74 @@ def test_browser_control_plane_migration_is_idempotent_and_outbox_is_atomic() ->
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> None:
+    assert DSN is not None
+    schema = f"agentproof_idempotency_{uuid4().hex[:12]}"
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+    scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
+    try:
+        root = Path(__file__).parents[1]
+        control_plane = (root / "migrations" / "0001_browser_control_plane.sql").read_text(
+            encoding="utf-8"
+        )
+        idempotency = (
+            root / "migrations" / "0014_browser_run_idempotency.sql"
+        ).read_text(encoding="utf-8")
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(control_plane)
+                cursor.execute(idempotency)
+                cursor.execute(idempotency)
+
+        run_store = PostgresBrowserRunStore(scoped_dsn)
+        run = run_store.create_run("tenant-a", "user-a", "research", "1.0.0")
+        key_digest = "a" * 64
+        request_digest = "b" * 64
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('agentproof.tenant_id', %s, true)",
+                    ("tenant-a",),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO agentproof_browser_idempotency
+                        (tenant_id, user_id, key_digest, request_digest, run_id, expires_at)
+                    VALUES (%s, %s, %s, %s, %s, NOW() + INTERVAL '1 day')
+                    """,
+                    ("tenant-a", "user-a", key_digest, request_digest, run.run_id),
+                )
+                cursor.execute(
+                    "SELECT user_id, key_digest, request_digest, run_id "
+                    "FROM agentproof_browser_idempotency"
+                )
+                assert cursor.fetchone() == (
+                    "user-a", key_digest, request_digest, run.run_id
+                )
+
+        # FORCE ROW LEVEL SECURITY must hide the record when the tenant context changes.
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('agentproof.tenant_id', %s, true)",
+                    ("tenant-b",),
+                )
+                cursor.execute("SELECT COUNT(*) FROM agentproof_browser_idempotency")
+                assert cursor.fetchone()[0] == 0
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute(
+                        """
+                        INSERT INTO agentproof_browser_idempotency
+                            (tenant_id, user_id, key_digest, request_digest, run_id, expires_at)
+                        VALUES (%s, %s, %s, %s, %s, NOW() + INTERVAL '1 day')
+                        """,
+                        ("tenant-a", "attacker", "c" * 64, "d" * 64, run.run_id),
+                    )
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'DROP SCHEMA "{schema}" CASCADE')
