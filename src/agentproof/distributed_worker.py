@@ -113,15 +113,19 @@ class LeasedBrowserWorker:
             return False
 
     async def _fail_disabled(self, job: BrowserJob, token: str) -> WorkerOutcome:
-        accepted = await asyncio.to_thread(
-            self.queue.fail,
-            job.job_id,
-            self.worker_id,
-            token,
-            error="BrowserExecutionDisabled",
-            retryable=False,
-            retry_delay_seconds=self.retry_delay_seconds,
-        )
+        try:
+            accepted = await asyncio.to_thread(
+                self.queue.fail,
+                job.job_id,
+                self.worker_id,
+                token,
+                error="BrowserExecutionDisabled",
+                retryable=False,
+                retry_delay_seconds=self.retry_delay_seconds,
+            )
+        except Exception:
+            # If the queue authority is unavailable, the lease expires naturally.
+            return WorkerOutcome("lease_lost", job, "lease_fenced")
         if not accepted:
             return WorkerOutcome("lease_lost", job, "lease_fenced")
         return WorkerOutcome("disabled", job, "browser_execution_disabled")
