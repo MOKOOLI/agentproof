@@ -59,6 +59,27 @@ jobs:
         run: mypy src
 
 
+
+  package:
+    name: Build and validate Python distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build frontend
+        run: python -m pip install --upgrade build
+      - name: Build source and wheel distributions
+        run: python -m build
+      - name: Install and import built wheel
+        run: |
+          python -m pip install --no-deps --target "$RUNNER_TEMP/agentproof-wheel" dist/*.whl
+          PYTHONPATH="$RUNNER_TEMP/agentproof-wheel" python -c "import agentproof; print(agentproof.__file__)"
+
+
   browser-sandbox-image:
     name: Build browser sandbox image
     runs-on: ubuntu-latest
