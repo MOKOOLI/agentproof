@@ -8,8 +8,11 @@ from agentproof.distributed_worker import LeasedBrowserWorker
 
 
 class FakeQueue:
-    def __init__(self, *, heartbeat_ok: bool = True) -> None:
+    def __init__(
+        self, *, heartbeat_ok: bool = True, acknowledge_ok: bool = True
+    ) -> None:
         self.heartbeat_ok = heartbeat_ok
+        self.acknowledge_ok = acknowledge_ok
         self.job = BrowserJob(
             job_id="job-1",
             tenant_id="tenant-a",
@@ -48,7 +51,7 @@ class FakeQueue:
 
     def acknowledge(self, job_id: str, worker_id: str, lease_token: str) -> bool:
         self.acknowledged = True
-        return True
+        return self.acknowledge_ok
 
     def fail(
         self, job_id: str, worker_id: str, lease_token: str, *,
@@ -128,7 +131,7 @@ def test_distributed_worker_cancels_execution_when_lease_is_lost() -> None:
     assert result.status == "lease_lost"
     assert cancelled.is_set()
     assert not queue.acknowledged
-    assert queue.failed is None
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
 
 
 def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() -> None:
@@ -158,7 +161,7 @@ def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() 
     assert result.error_code == "lease_fenced"
     assert cancelled.is_set()
     assert not queue.acknowledged
-    assert queue.failed is None
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
 
 
 def test_distributed_worker_validates_heartbeat_and_lease_configuration() -> None:
@@ -343,7 +346,7 @@ def test_distributed_worker_lease_loss_takes_precedence_over_execution_timeout()
     assert result.status == "lease_lost"
     assert result.error_code == "lease_fenced"
     assert cancelled.is_set()
-    assert queue.failed is None
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
     assert not queue.acknowledged
 
 
@@ -358,3 +361,71 @@ def test_distributed_worker_rejects_nan_execution_deadline() -> None:
         assert "execution_timeout_seconds" in str(exc)
     else:
         raise AssertionError("NaN execution deadline should be rejected")
+
+
+
+def test_distributed_worker_fails_stop_if_executor_ignores_lease_loss_cancellation() -> None:
+    import pytest
+    from agentproof.distributed_worker import ExecutorCancellationTimeout
+
+    queue = FakeQueue(heartbeat_ok=False)
+    worker = LeasedBrowserWorker(
+        queue, worker_id="worker-a", lease_seconds=3,
+        heartbeat_interval_seconds=0.01,
+    )
+    release = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # Simulate a broken executor that suppresses cancellation.
+            await release.wait()
+
+    with pytest.raises(ExecutorCancellationTimeout, match="terminate worker process"):
+        asyncio.run(worker.run_once(execute))
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
+    assert not queue.acknowledged
+
+
+
+def test_distributed_worker_dead_letters_when_final_ack_is_fenced() -> None:
+    queue = FakeQueue(acknowledge_ok=False)
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+
+    async def execute(_job: BrowserJob) -> None:
+        return None
+
+    result = asyncio.run(worker.run_once(execute))
+    assert result.status == "lease_lost"
+    assert result.error_code == "lease_fenced"
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
+
+
+
+def test_distributed_worker_fails_stop_if_external_cancellation_leaves_executor_alive() -> None:
+    import pytest
+    from agentproof.distributed_worker import ExecutorCancellationTimeout
+
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    release = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # Simulate an executor that suppresses cancellation during shutdown.
+            await release.wait()
+
+    async def scenario() -> None:
+        task = asyncio.create_task(worker.run_once(execute))
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(
+            ExecutorCancellationTimeout,
+            match="ignored worker shutdown cancellation",
+        ):
+            await task
+
+    asyncio.run(scenario())

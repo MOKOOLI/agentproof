@@ -38,6 +38,7 @@ The hosted platform implementation additionally contains:
 - Versioned Agent manifests, safe ZIP inspection, immutable artifact digests, and tenant installation consent.
 - Authenticated Marketplace and Browser Run API routers, a generic OIDC verifier, PostgreSQL tenant memberships, separate API-only/worker-only process factories, and a signal-aware worker entry point (a production IdP is not configured).
 - SQLite/PostgreSQL run and approval stores, a PostgreSQL Marketplace registry, PostgreSQL queue/outbox primitives, tenant-scoped RLS migrations, and lease-fenced worker consumers.
+- Durable cross-process worker pause with monotonic epoch fencing on claim/heartbeat/ack/fail, bounded active-executor cancellation, and a private platform-admin control router (deployment remains operator-owned).
 - Read-only Playwright browser primitives with per-action policy evaluation and bounded run budgets.
 - Durable approval checkpoints, one-time resume scheduling records, and a dedicated trusted resume executor with per-instruction re-authorization.
 - A non-root Chromium image base, a signal-aware agentproof-worker entry point, and an egress-gateway design contract.

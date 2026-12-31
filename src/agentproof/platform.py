@@ -31,6 +31,7 @@ from agentproof.postgres_memberships import PostgresMembershipStore
 from agentproof.postgres_registry import PostgresAgentRegistry
 from agentproof.trusted_browser_executor import RuntimeContextFactory, TrustedBrowserExecutor
 from agentproof.trusted_browser_resume_executor import TrustedBrowserResumeExecutor
+from agentproof.worker_control import PostgresWorkerControlStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,8 +159,13 @@ def create_platform(
         )
     )
 
-    queue = PostgresBrowserJobQueue(
+    worker_control_store = PostgresWorkerControlStore(
         worker_state_dsn, connect_timeout=connect_timeout
+    )
+    queue = PostgresBrowserJobQueue(
+        worker_state_dsn, connect_timeout=connect_timeout,
+        enforce_worker_control=True,
+        requeue_expired_leases=False,
     )
     dispatcher = PostgresBrowserOutboxDispatcher(
         worker_state_dsn, connect_timeout=connect_timeout
@@ -191,6 +197,7 @@ def create_platform(
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
         admission_gate=worker_admission_gate,
+        control_store=worker_control_store,
     )
 
     try:
@@ -478,7 +485,13 @@ def create_worker_platform(
     registry = PostgresAgentRegistry(
         marketplace_worker_dsn or dsn, connect_timeout=connect_timeout
     )
-    queue = PostgresBrowserJobQueue(dsn, connect_timeout=connect_timeout)
+    worker_control_store = PostgresWorkerControlStore(
+        dsn, connect_timeout=connect_timeout
+    )
+    queue = PostgresBrowserJobQueue(
+        dsn, connect_timeout=connect_timeout, enforce_worker_control=True,
+        requeue_expired_leases=False,
+    )
     dispatcher = PostgresBrowserOutboxDispatcher(
         dsn, connect_timeout=connect_timeout
     )
@@ -507,6 +520,7 @@ def create_worker_platform(
         dispatcher,
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
+        control_store=worker_control_store,
     )
     return WorkerComponents(
         run_store=run_store,

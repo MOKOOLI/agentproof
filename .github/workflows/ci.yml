@@ -50,13 +50,42 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev,postgres,signing]"
       - name: Run tests
-        run: pytest --cov=agentproof --cov-report=term-missing
+        run: pytest --cov=agentproof --cov-report=term-missing --cov-fail-under=80
       - name: Lint
         if: matrix.python-version == '3.12'
         run: ruff check .
       - name: Type check
         if: matrix.python-version == '3.12'
         run: mypy src
+
+
+
+  package:
+    name: Build and validate Python distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build frontend
+        run: python -m pip install --upgrade build
+      - name: Build source and wheel distributions
+        run: python -m build
+      - name: Install and import built wheel
+        run: |
+          python -m pip install --target "$RUNNER_TEMP/agentproof-wheel" dist/*.whl
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$RUNNER_TEMP/agentproof-wheel" python -c "import agentproof; print(agentproof.__file__)"
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentproof-python-distributions
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
 
 
   browser-sandbox-image:

@@ -7,6 +7,7 @@ human approval are durably paused and receive a new checkpoint-bound request.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -352,6 +353,24 @@ class TrustedBrowserResumeExecutor:
                     worker_id=self.worker_id, lease_token=token,
                     outcome="succeeded",
                 )
+        except asyncio.CancelledError:
+            current = self.run_store.get_run(tenant_id, run_id)
+            if current is not None and current.status in {
+                BrowserRunStatus.QUEUED, BrowserRunStatus.RUNNING
+            }:
+                outcome = "cancelled" if current.cancel_requested else "failed"
+                try:
+                    self.resume_store.finish_attempt(
+                        tenant_id, attempt_id, job_id=job.job_id,
+                        worker_id=self.worker_id, lease_token=token,
+                        outcome=outcome,
+                        error_code=None if outcome == "cancelled" else "worker_interrupted",
+                    )
+                except Exception:
+                    # A lost/expired lease prevents stale workers from mutating
+                    # authoritative run state. Queue reaping remains terminal.
+                    pass
+            raise
         except Exception as exc:
             current = self.run_store.get_run(tenant_id, run_id)
             if current is not None and current.status in {

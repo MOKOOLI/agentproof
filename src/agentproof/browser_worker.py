@@ -1,6 +1,7 @@
 """Single-process browser worker orchestration for the local prototype."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Protocol, Literal
 from urllib.parse import urlparse
@@ -165,6 +166,25 @@ class BrowserWorker:
                 else BrowserRunStatus.SUCCEEDED
             )
             return self.run_store.transition(self.tenant_id, self.run_id, target)
+        except asyncio.CancelledError:
+            current = self.run_store.get_run(self.tenant_id, self.run_id)
+            if current is not None and current.status in {
+                BrowserRunStatus.QUEUED, BrowserRunStatus.RUNNING
+            }:
+                target = (
+                    BrowserRunStatus.CANCELLED
+                    if current.cancel_requested
+                    else BrowserRunStatus.FAILED
+                )
+                self.run_store.append_event(
+                    self.tenant_id, self.run_id, "worker.execution_interrupted",
+                    {"reason": "lease_or_admission_lost"},
+                )
+                self.run_store.transition(
+                    self.tenant_id, self.run_id, target,
+                    error=None if target is BrowserRunStatus.CANCELLED else "worker_interrupted",
+                )
+            raise
         except Exception as exc:
             current = self.run_store.get_run(self.tenant_id, self.run_id)
             if current is None or current.status in {

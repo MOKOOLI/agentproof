@@ -105,3 +105,24 @@ firewall, DNS-rebinding defenses, secret vaulting, forced browser cleanup, or
 a production runtime context factory. Those controls still require
 implementation and deployment evidence. Keep public browser execution NO-GO
 until the production-readiness checklist is satisfied.
+
+
+## Optional private platform management service
+
+The durable worker-control router is not mounted by the public API factory.
+If a deployment needs remote pause/resume, build a separate private ASGI
+application and mount only the router returned by
+`create_worker_control_router`. Supply:
+
+- a PostgresWorkerControlStore using a dedicated control credential;
+- the existing trusted OIDC IdentityResolver, which returns a
+  MarketplaceIdentity with the platform_admin role and the reserved platform
+  tenant ID;
+- a PostgresBrowserRateLimiter using the shared rate-limit database/schema;
+- the reserved platform tenant ID from trusted deployment configuration.
+
+Do not reuse the worker's read-only credential for control mutations or the
+public API credential for platform control. Do not expose the management
+service on the public internet; use private ingress, TLS, administrator
+provisioning, and audited secret rotation. This deployment is not generated
+or enabled automatically by AgentProof.

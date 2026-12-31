@@ -59,6 +59,7 @@ No feature is complete until it has tests, documentation, and a clearly stated s
 - [x] Trusted browser executor and dedicated approval-resume executor with manifest/consent/plan binding and per-instruction authorization
 - [x] One-time approval consumption, immutable pause checkpoints, lease-fenced resume attempts, and continuation re-approval
 - [x] Non-root Chromium worker image base and disposable-sandbox deployment/security contract (not yet wired to per-job execution)
+- [x] Durable cross-process worker admission with monotonic epoch fencing on claim/heartbeat/ack/fail, active-executor cancellation, private platform-admin control API, and PostgreSQL least-privilege integration tests (deployment and incident-response timing remain unverified)
 - [x] Browser egress gateway policy primitives, pinned-IP TLS connector, signed short-lived capabilities, and durable PostgreSQL nonce-consumption primitive
 - [x] Secure outbound WSS remote bridge client prototype: HMAC-signed tenant/run-bound commands, expiry and replay checks, size limits, reconnect loop, and read-only relay dispatch
 - [ ] Durable shared replay store and hosted bridge server/device enrollment/key rotation

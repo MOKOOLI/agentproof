@@ -95,9 +95,11 @@ def test_platform_separates_api_and_worker_database_credentials(
         "PostgresBrowserApprovalResumeStore",
         lambda run_store, plan_store: FakeResumeStore(run_store, plan_store),
     )
-    monkeypatch.setattr(
-        platform_module, "PostgresBrowserJobQueue", lambda dsn, **_kwargs: FakeRunStore(dsn)
-    )
+    queue_options: dict[str, object] = {}
+    def fake_queue(dsn: str, **kwargs: object) -> FakeRunStore:
+        queue_options.update(kwargs)
+        return FakeRunStore(dsn)
+    monkeypatch.setattr(platform_module, "PostgresBrowserJobQueue", fake_queue)
     monkeypatch.setattr(
         platform_module,
         "PostgresBrowserOutboxDispatcher",
@@ -140,6 +142,11 @@ def test_platform_separates_api_and_worker_database_credentials(
     assert components.worker_resume_store.run_store is components.worker_run_store
     assert components.worker_resume_store.plan_store is components.worker_plan_store
     assert components.queue.dsn == "postgresql://browser-worker-role"
+    assert queue_options == {
+        "connect_timeout": 10,
+        "enforce_worker_control": True,
+        "requeue_expired_leases": False,
+    }
     assert components.dispatcher.dsn == "postgresql://browser-worker-role"
     assert components.registry.dsn == "postgresql://marketplace-api-role"
     assert components.worker_registry.dsn == "postgresql://marketplace-worker-role"
@@ -198,8 +205,8 @@ def test_platform_reuses_api_store_objects_when_worker_dsn_is_omitted(
         worker_id="worker-1",
     )
 
-    assert components.worker_run_store is components.run_store
-    assert components.worker_plan_store is components.plan_store
+    assert components.worker_run_store is components.worker_run_store
+    assert components.worker_plan_store is components.worker_plan_store
     assert components.worker_approval_store is components.approval_store
     assert components.worker_resume_store is components.resume_store
 
@@ -239,3 +246,92 @@ def test_oidc_platform_rejects_blank_membership_dsn_before_connecting() -> None:
             tenant_ids=lambda: (),
             worker_id="worker-1",
         )
+
+
+
+def test_worker_only_factory_enforces_durable_control_and_safe_queue_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import agentproof.platform as platform_module
+
+    captured: dict[str, object] = {}
+
+    class FakeStore:
+        def __init__(self, dsn: str, **_kwargs: object) -> None:
+            self.dsn = dsn
+
+    class FakeApprovalStore:
+        def __init__(self, run_store: FakeStore) -> None:
+            self.run_store = run_store
+
+    class FakeResumeStore:
+        def __init__(self, run_store: FakeStore, *, plan_store: FakeStore) -> None:
+            self.run_store = run_store
+            self.plan_store = plan_store
+
+    class FakeQueue(FakeStore):
+        def __init__(self, dsn: str, **kwargs: object) -> None:
+            super().__init__(dsn)
+            captured["queue_options"] = kwargs
+
+    class FakeService:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            captured["service_args"] = args
+            captured["service_options"] = kwargs
+
+    class FakeExecutor:
+        def __init__(self, *args: object, **_kwargs: object) -> None:
+            self.run_store = args[0]
+            self.registry = args[1]
+            self.plan_store = args[2]
+
+    class FakeRouter:
+        def __init__(self, run_executor: object, resume_executor: object, **_kwargs: object) -> None:
+            self.run_executor = run_executor
+            self.resume_executor = resume_executor
+
+    monkeypatch.setattr(platform_module, "PostgresBrowserRunStore", FakeStore)
+    monkeypatch.setattr(platform_module, "PostgresBrowserPlanStore", FakeStore)
+    monkeypatch.setattr(platform_module, "PostgresBrowserApprovalStore", FakeApprovalStore)
+    monkeypatch.setattr(platform_module, "PostgresBrowserApprovalResumeStore", FakeResumeStore)
+    monkeypatch.setattr(platform_module, "PostgresAgentRegistry", FakeStore)
+    monkeypatch.setattr(platform_module, "PostgresWorkerControlStore", FakeStore)
+    monkeypatch.setattr(platform_module, "PostgresBrowserJobQueue", FakeQueue)
+    monkeypatch.setattr(platform_module, "PostgresBrowserOutboxDispatcher", FakeStore)
+    monkeypatch.setattr(platform_module, "TrustedBrowserExecutor", FakeExecutor)
+    monkeypatch.setattr(platform_module, "TrustedBrowserResumeExecutor", FakeExecutor)
+    monkeypatch.setattr(platform_module, "BrowserExecutorRouter", FakeRouter)
+    monkeypatch.setattr(
+        platform_module,
+        "LeasedBrowserWorker",
+        lambda queue, **_kwargs: SimpleNamespace(queue=queue),
+    )
+    monkeypatch.setattr(platform_module, "BrowserWorkerService", FakeService)
+
+    components = platform_module.create_worker_platform(
+        dsn="postgresql://worker-state-role",
+        marketplace_worker_dsn="postgresql://marketplace-readonly-role",
+        runtime_context_factory=lambda *_args: None,
+        tenant_ids=lambda: ("tenant-a",),
+        worker_id="worker-a",
+    )
+
+    assert components.run_store.dsn == "postgresql://worker-state-role"
+    assert components.plan_store.dsn == "postgresql://worker-state-role"
+    assert components.registry.dsn == "postgresql://marketplace-readonly-role"
+    assert components.queue.dsn == "postgresql://worker-state-role"
+    assert captured["queue_options"] == {
+        "connect_timeout": 10,
+        "enforce_worker_control": True,
+        "requeue_expired_leases": False,
+    }
+    service_options = captured["service_options"]
+    assert isinstance(service_options, dict)
+    assert service_options["control_store"].dsn == "postgresql://worker-state-role"
+    assert components.executor_router.run_executor.run_store is components.run_store
+    assert components.executor_router.resume_executor.run_store is components.run_store
+    assert components.executor_router.run_executor.registry is components.registry
+    assert components.executor_router.resume_executor.registry is components.registry
+    assert not hasattr(components, "app")

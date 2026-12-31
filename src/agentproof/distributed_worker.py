@@ -49,6 +49,10 @@ Executor = Callable[[BrowserJob], Awaitable[None]]
 RetryClassifier = Callable[[Exception], bool]
 
 
+class ExecutorCancellationTimeout(RuntimeError):
+    """Raised when a browser executor ignores cancellation; process must stop."""
+
+
 class LeasedBrowserWorker:
     """Consume one job while maintaining a fenced PostgreSQL lease.
 
@@ -128,6 +132,25 @@ class LeasedBrowserWorker:
                 if not valid:
                     return True
 
+    async def _mark_fenced_job_terminal(
+        self, job: BrowserJob, token: str
+    ) -> None:
+        """Best-effort terminalize a fenced lease; never retry unknown effects."""
+        try:
+            await asyncio.to_thread(
+                self.queue.fail,
+                job.job_id,
+                self.worker_id,
+                token,
+                error="worker_lease_fenced",
+                retryable=False,
+                retry_delay_seconds=self.retry_delay_seconds,
+            )
+        except Exception:
+            # If PostgreSQL is unavailable, production reaping must dead-letter
+            # expired leases rather than replaying potentially side-effectful work.
+            return
+
     async def run_once(self, executor: Executor) -> WorkerOutcome:
         """Claim and execute at most one job; never trust queue data as a plan."""
         if not callable(executor):
@@ -170,12 +193,17 @@ class LeasedBrowserWorker:
                 # A deadline is a terminal execution failure by default: browser
                 # side effects may already have occurred, so never retry blindly.
                 execution_task.cancel()
-                # Cancellation is cooperative; bound cleanup waiting so a
-                # stuck executor cannot pin this worker indefinitely.
-                await asyncio.wait({execution_task}, timeout=1.0)
+                # Never let this worker claim another job while a previous
+                # browser coroutine is still alive after cancellation.
+                stopped, _ = await asyncio.wait({execution_task}, timeout=1.0)
                 stop.set()
                 lease_lost = await heartbeat_task
                 if lease_lost:
+                    await self._mark_fenced_job_terminal(job, token)
+                    if not stopped:
+                        raise ExecutorCancellationTimeout(
+                            "browser executor ignored lease-loss cancellation; terminate worker process"
+                        )
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 accepted = await asyncio.to_thread(
                     self.queue.fail,
@@ -187,12 +215,24 @@ class LeasedBrowserWorker:
                     retry_delay_seconds=self.retry_delay_seconds,
                 )
                 if not accepted:
+                    if not stopped:
+                        raise ExecutorCancellationTimeout(
+                            "browser executor ignored timeout cancellation; terminate worker process"
+                        )
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
+                if not stopped:
+                    raise ExecutorCancellationTimeout(
+                        "browser executor ignored timeout cancellation; terminate worker process"
+                    )
                 return WorkerOutcome("timed_out", job, "ExecutionTimeout")
             if heartbeat_task in done and heartbeat_task.result():
                 execution_task.cancel()
-                # Do not let a non-cooperative executor hold the worker forever.
-                await asyncio.wait({execution_task}, timeout=1.0)
+                stopped, _ = await asyncio.wait({execution_task}, timeout=1.0)
+                await self._mark_fenced_job_terminal(job, token)
+                if not stopped:
+                    raise ExecutorCancellationTimeout(
+                        "browser executor ignored lease-loss cancellation; terminate worker process"
+                    )
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
 
             try:
@@ -203,6 +243,7 @@ class LeasedBrowserWorker:
                 stop.set()
                 lease_lost = await heartbeat_task
                 if lease_lost:
+                    await self._mark_fenced_job_terminal(job, token)
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 retryable = bool(self.retry_classifier(exc))
                 accepted = await asyncio.to_thread(
@@ -225,15 +266,23 @@ class LeasedBrowserWorker:
             stop.set()
             lease_lost = await heartbeat_task
             if lease_lost:
+                await self._mark_fenced_job_terminal(job, token)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
             acknowledged = await asyncio.to_thread(
                 self.queue.acknowledge, job.job_id, self.worker_id, token
             )
             if not acknowledged:
+                await self._mark_fenced_job_terminal(job, token)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
             return WorkerOutcome("succeeded", job)
         finally:
             stop.set()
+            forget_epoch = getattr(self.queue, "forget_claim_epoch", None)
+            if callable(forget_epoch):
+                try:
+                    await asyncio.to_thread(forget_epoch, job.job_id)
+                except Exception:
+                    pass
             if not heartbeat_task.done():
                 heartbeat_task.cancel()
                 try:
@@ -242,7 +291,15 @@ class LeasedBrowserWorker:
                     pass
             if not execution_task.done():
                 execution_task.cancel()
-                await asyncio.wait({execution_task}, timeout=1.0)
+                stopped, _ = await asyncio.wait({execution_task}, timeout=1.0)
+                if not stopped:
+                    # External task cancellation and unexpected exits must obey
+                    # the same fail-stop rule as lease loss and execution timeout.
+                    # A coroutine that survives cancellation may still control a
+                    # live browser context or perform side effects.
+                    raise ExecutorCancellationTimeout(
+                        "browser executor ignored worker shutdown cancellation; terminate worker process"
+                    )
 
 
     async def run_forever(

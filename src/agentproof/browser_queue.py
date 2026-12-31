@@ -42,6 +42,8 @@ class PostgresBrowserJobQueue:
         *,
         connect_timeout: int = 10,
         table_name: str = "agentproof_browser_jobs",
+        enforce_worker_control: bool = False,
+        requeue_expired_leases: bool = True,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("dsn must be a non-empty PostgreSQL connection string")
@@ -61,7 +63,14 @@ class PostgresBrowserJobQueue:
             ) from exc
         self.dsn = dsn
         self.connect_timeout = connect_timeout
+        if not isinstance(enforce_worker_control, bool):
+            raise ValueError("enforce_worker_control must be a boolean")
+        if not isinstance(requeue_expired_leases, bool):
+            raise ValueError("requeue_expired_leases must be a boolean")
         self.table_name = table_name
+        self.requeue_expired_leases = requeue_expired_leases
+        self.enforce_worker_control = enforce_worker_control
+        self._claimed_control_epochs: dict[str, int] = {}
         self._connect: Any = psycopg.connect
         # Runtime roles must not need CREATE/ALTER privileges. The queue schema
         # and indexes are migration-managed; fail early if migrations are missing.
@@ -267,6 +276,19 @@ class PostgresBrowserJobQueue:
         )
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.enforce_worker_control:
+                    cursor.execute(
+                        """SELECT enabled, epoch FROM agentproof_worker_control
+                        WHERE control_id = 1 FOR SHARE"""
+                    )
+                    control = cursor.fetchone()
+                    if control is None:
+                        raise RuntimeError("durable worker control state is missing")
+                    enabled, control_epoch = control
+                    if not enabled:
+                        return None
+                else:
+                    control_epoch = None
                 cursor.execute(
                     f"""
                     WITH candidate AS (
@@ -295,6 +317,8 @@ class PostgresBrowserJobQueue:
                     parameters,
                 )
                 row = cursor.fetchone()
+        if row and control_epoch is not None:
+            self._claimed_control_epochs[row[0]] = int(control_epoch)
         return self._from_row(row) if row else None
 
     def heartbeat(
@@ -309,6 +333,19 @@ class PostgresBrowserJobQueue:
         self._positive_int("lease_seconds", lease_seconds, 3600)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.enforce_worker_control:
+                    cursor.execute(
+                        """SELECT enabled, epoch FROM agentproof_worker_control
+                        WHERE control_id = 1 FOR SHARE"""
+                    )
+                    control = cursor.fetchone()
+                    claimed_epoch = self._claimed_control_epochs.get(job_id)
+                    if (
+                        control is None or not control[0] or claimed_epoch is None
+                        or int(control[1]) != claimed_epoch
+                    ):
+                        self._claimed_control_epochs.pop(job_id, None)
+                        return False
                 cursor.execute(
                     f"""
                     UPDATE {self.table_name}
@@ -320,12 +357,28 @@ class PostgresBrowserJobQueue:
                     """,
                     (lease_seconds, job_id, worker_id, lease_token),
                 )
-                return int(cursor.rowcount) == 1
+                valid = int(cursor.rowcount) == 1
+                if not valid:
+                    self._claimed_control_epochs.pop(job_id, None)
+                return valid
 
     def acknowledge(self, job_id: str, worker_id: str, lease_token: str) -> bool:
         self._validate_lease_identity(job_id, worker_id, lease_token)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.enforce_worker_control:
+                    cursor.execute(
+                        """SELECT enabled, epoch FROM agentproof_worker_control
+                        WHERE control_id = 1 FOR SHARE"""
+                    )
+                    control = cursor.fetchone()
+                    claimed_epoch = self._claimed_control_epochs.get(job_id)
+                    if (
+                        control is None or not control[0] or claimed_epoch is None
+                        or int(control[1]) != claimed_epoch
+                    ):
+                        self._claimed_control_epochs.pop(job_id, None)
+                        return False
                 cursor.execute(
                     f"""
                     UPDATE {self.table_name}
@@ -337,7 +390,9 @@ class PostgresBrowserJobQueue:
                     """,
                     (job_id, worker_id, lease_token),
                 )
-                return int(cursor.rowcount) == 1
+                accepted = int(cursor.rowcount) == 1
+                self._claimed_control_epochs.pop(job_id, None)
+                return accepted
 
     def fail(
         self,
@@ -357,6 +412,20 @@ class PostgresBrowserJobQueue:
         self._positive_int("retry_delay_seconds", retry_delay_seconds, 86_400)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.enforce_worker_control:
+                    cursor.execute(
+                        """SELECT enabled, epoch FROM agentproof_worker_control
+                        WHERE control_id = 1 FOR SHARE"""
+                    )
+                    control = cursor.fetchone()
+                    claimed_epoch = self._claimed_control_epochs.get(job_id)
+                    if (
+                        control is None or not control[0] or claimed_epoch is None
+                        or int(control[1]) != claimed_epoch
+                    ):
+                        # A stale worker may record a terminal failure, but may
+                        # never schedule another attempt after a pause/epoch bump.
+                        retryable = False
                 cursor.execute(
                     f"""
                     UPDATE {self.table_name}
@@ -380,7 +449,13 @@ class PostgresBrowserJobQueue:
                         job_id, worker_id, lease_token,
                     ),
                 )
-                return int(cursor.rowcount) == 1
+                accepted = int(cursor.rowcount) == 1
+                self._claimed_control_epochs.pop(job_id, None)
+                return accepted
+
+    def forget_claim_epoch(self, job_id: str) -> None:
+        """Discard process-local epoch metadata without changing the DB lease."""
+        self._claimed_control_epochs.pop(job_id, None)
 
     def reap_expired(self, *, batch_size: int = 100) -> int:
         """Recover at most one bounded batch of expired leases.
@@ -404,19 +479,23 @@ class PostgresBrowserJobQueue:
                     )
                     UPDATE {self.table_name} AS jobs
                     SET status = CASE
-                            WHEN jobs.attempts < jobs.max_attempts THEN 'pending'
+                            WHEN %s AND jobs.attempts < jobs.max_attempts THEN 'pending'
                             ELSE 'dead'
                         END,
                         available_at = NOW(),
                         lease_owner = NULL, lease_token = NULL,
                         lease_expires_at = NULL,
-                        last_error = COALESCE(jobs.last_error, 'worker_lease_expired'),
+                        last_error = COALESCE(
+                            jobs.last_error,
+                            CASE WHEN %s THEN 'worker_lease_expired'
+                                 ELSE 'worker_lease_expired_no_retry' END
+                        ),
                         updated_at = NOW()
                     FROM expired
                     WHERE jobs.job_id = expired.job_id
                     RETURNING jobs.job_id
                     """,
-                    (batch_size,),
+                    (batch_size, self.requeue_expired_leases, self.requeue_expired_leases),
                 )
                 return len(cursor.fetchall())
 

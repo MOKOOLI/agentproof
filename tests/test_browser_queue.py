@@ -13,10 +13,12 @@ DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="PostgreSQL integration DSN not configured")
 
 
-def make_queue() -> tuple[PostgresBrowserJobQueue, str]:
-    assert DSN is not None
+def make_queue(
+    dsn: str | None = DSN, *, enforce_worker_control: bool = False
+) -> tuple[PostgresBrowserJobQueue, str]:
+    assert dsn is not None
     table = f"agentproof_jobs_{uuid4().hex[:16]}"
-    with psycopg.connect(DSN) as connection:
+    with psycopg.connect(dsn) as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -74,7 +76,9 @@ def make_queue() -> tuple[PostgresBrowserJobQueue, str]:
                 f"CREATE INDEX {table}_lease_idx ON {table} (lease_expires_at) "
                 "WHERE status = 'leased'"
             )
-    return PostgresBrowserJobQueue(DSN, table_name=table), table
+    return PostgresBrowserJobQueue(
+        dsn, table_name=table, enforce_worker_control=enforce_worker_control
+    ), table
 
 
 def test_queue_constructor_requires_migration_managed_table_without_creating_it() -> None:
@@ -357,3 +361,178 @@ def test_postgres_queue_concurrent_worker_pools_claim_only_their_job_kind() -> N
         assert sum(job.job_kind == "resume" for job in claimed) == 5
     finally:
         drop_table(table)
+
+
+
+def test_controlled_queue_fences_claims_and_heartbeats_by_epoch() -> None:
+    from psycopg.conninfo import make_conninfo
+
+    assert DSN is not None
+    schema = f"agentproof_queue_control_{uuid4().hex[:12]}"
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+    scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
+    try:
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """CREATE TABLE agentproof_worker_control (
+                        control_id SMALLINT PRIMARY KEY CHECK (control_id = 1),
+                        enabled BOOLEAN NOT NULL,
+                        epoch BIGINT NOT NULL
+                    )"""
+                )
+                cursor.execute(
+                    "INSERT INTO agentproof_worker_control VALUES (1, TRUE, 1)"
+                )
+        queue, _table = make_queue(scoped_dsn, enforce_worker_control=True)
+        first = queue.enqueue("tenant-a", "run-before-pause")
+        queue.enqueue("tenant-a", "run-after-resume")
+        claimed = queue.claim("worker-a", lease_seconds=30)
+        assert claimed is not None and claimed.job_id == first.job_id
+        assert claimed.lease_token is not None
+
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE agentproof_worker_control SET enabled = FALSE, epoch = 2 WHERE control_id = 1"
+                )
+        # A completed executor cannot commit success after the pause.
+        assert not queue.acknowledge(
+            claimed.job_id, "worker-a", claimed.lease_token
+        )
+        assert not queue.heartbeat(
+            claimed.job_id, "worker-a", claimed.lease_token, lease_seconds=30
+        )
+        # Even an accidentally retryable failure from this stale lease is terminal.
+        assert queue.fail(
+            claimed.job_id, "worker-a", claimed.lease_token,
+            error="stale_worker_failure", retryable=True,
+        )
+        fenced = queue.get("tenant-a", "run-before-pause")
+        assert fenced is not None and fenced.status == "dead"
+        assert queue.claim("worker-b", lease_seconds=30) is None
+
+        # A pause/resume transition still invalidates a lease from the old epoch.
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE agentproof_worker_control SET enabled = TRUE, epoch = 3 WHERE control_id = 1"
+                )
+        next_job = queue.claim("worker-b", lease_seconds=30)
+        assert next_job is not None and next_job.run_id == "run-after-resume"
+        assert next_job.lease_token is not None
+        assert queue.heartbeat(
+            next_job.job_id, "worker-b", next_job.lease_token, lease_seconds=30
+        )
+        assert not queue.heartbeat(
+            claimed.job_id, "worker-a", claimed.lease_token, lease_seconds=30
+        )
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+
+def test_postgres_queue_dead_letters_expired_leases_when_requeue_is_disabled() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    safe_queue = PostgresBrowserJobQueue(
+        DSN, table_name=table, requeue_expired_leases=False
+    )
+    try:
+        queued = safe_queue.enqueue("tenant-a", "run-no-blind-retry", max_attempts=5)
+        leased = safe_queue.claim("worker-crashed", lease_seconds=60)
+        assert leased is not None and leased.job_id == queued.job_id
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET lease_expires_at = NOW() - INTERVAL '1 second' "
+                    "WHERE job_id = %s",
+                    (leased.job_id,),
+                )
+        assert safe_queue.reap_expired(batch_size=1) == 1
+        recovered = safe_queue.get("tenant-a", "run-no-blind-retry")
+        assert recovered is not None
+        assert recovered.status == "dead"
+        assert recovered.last_error == "worker_lease_expired_no_retry"
+        assert recovered.attempts == 1
+        assert safe_queue.claim("worker-restarted") is None
+    finally:
+        drop_table(table)
+
+
+
+def test_durable_pause_cancels_active_executor_at_heartbeat_boundary() -> None:
+    import asyncio
+
+    from psycopg.conninfo import make_conninfo
+
+    from agentproof.distributed_worker import LeasedBrowserWorker
+
+    assert DSN is not None
+    schema = f"agentproof_active_pause_{uuid4().hex[:12]}"
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+    scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
+    try:
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """CREATE TABLE agentproof_worker_control (
+                        control_id SMALLINT PRIMARY KEY CHECK (control_id = 1),
+                        enabled BOOLEAN NOT NULL,
+                        epoch BIGINT NOT NULL
+                    )"""
+                )
+                cursor.execute(
+                    "INSERT INTO agentproof_worker_control VALUES (1, TRUE, 1)"
+                )
+        queue, _table = make_queue(scoped_dsn, enforce_worker_control=True)
+        queue.enqueue("tenant-a", "active-run")
+        worker = LeasedBrowserWorker(
+            queue,
+            worker_id="worker-active",
+            lease_seconds=30,
+            heartbeat_interval_seconds=0.02,
+        )
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def executor(_job):
+            started.set()
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        async def scenario():
+            task = asyncio.create_task(worker.run_once(executor))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await asyncio.to_thread(pause_control_sync)
+            return await asyncio.wait_for(task, timeout=3)
+
+        def pause_control_sync() -> None:
+            with psycopg.connect(scoped_dsn) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agentproof_worker_control "
+                        "SET enabled = FALSE, epoch = 2 WHERE control_id = 1"
+                    )
+
+        outcome = asyncio.run(scenario())
+
+        assert outcome.status == "lease_lost"
+        assert cancelled.is_set()
+        final = queue.get("tenant-a", "active-run")
+        assert final is not None and final.status == "dead"
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'
+                )

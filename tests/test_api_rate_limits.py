@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from agentproof.api_rate_limits import SQLiteBrowserRateLimiter
+from agentproof.api_rate_limits import DEFAULT_RATE_LIMITS, SQLiteBrowserRateLimiter
 
 
 def test_sqlite_rate_limiter_enforces_fixed_window_and_scope(tmp_path) -> None:
@@ -49,3 +49,7 @@ def test_sqlite_rate_limiter_rejects_unknown_bucket_and_naive_clock(tmp_path) ->
     )
     with pytest.raises(ValueError, match="offset-aware"):
         naive_clock.check("tenant-a", "user-a", "browser.run.create")
+
+
+def test_platform_worker_control_has_a_default_rate_limit() -> None:
+    assert DEFAULT_RATE_LIMITS["worker.control"] == (10, 60)
