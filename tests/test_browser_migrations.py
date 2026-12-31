@@ -815,6 +815,13 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                         """,
                         ("tenant-a", "attacker", "browser.run.create"),
                     )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'SET LOCAL ROLE "{rls_role}"')
+                cursor.execute(
+                    "SELECT set_config('agentproof.tenant_id', %s, true)",
+                    ("tenant-b",),
+                )
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     cursor.execute(
                         """
