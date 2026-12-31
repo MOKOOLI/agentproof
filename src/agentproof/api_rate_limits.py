@@ -22,6 +22,7 @@ DEFAULT_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "browser.approval.request": (20, 60),
     "browser.approval.decide": (30, 60),
     "browser.run.resume": (10, 60),
+    "worker.control": (10, 60),
 }
 
 

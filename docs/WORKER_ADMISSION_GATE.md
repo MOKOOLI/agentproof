@@ -20,3 +20,24 @@ This mechanism fences new claims after the durable pause is committed, active jo
 Hosted worker factories set `requeue_expired_leases=False`. An expired browser job is dead-lettered instead of automatically replayed because a worker may have completed an external side effect immediately before crashing or losing database connectivity. Operators must inspect the run/evidence and explicitly create a new authorized attempt after determining whether replay is safe. Generic queue users may opt into requeueing only when their workload is idempotent or has an independently enforced idempotency key.
 
 When an active worker detects a lost lease or a changed control epoch, it cancels the executor and best-effort marks the job non-retryable. If the database is unavailable, the production reaper's no-blind-retry policy remains the final protection.
+
+## Restricted platform-control HTTP surface
+
+`create_worker_control_router` exposes a minimal GET/POST API for operators,
+but it is deliberately not mounted by the public `create_api_platform` or
+`create_platform` factories. Deploy it only in a separate private management
+service after authenticating administrators through a trusted resolver that
+returns the server-derived `platform_admin` role and tenant membership.
+
+The router requires the shared PostgreSQL rate limiter's `worker.control`
+bucket (10 requests per 60 seconds by default), fails closed if rate limiting
+or the control store is unavailable, rejects oversized/ambiguous JSON bodies,
+and derives the audit actor from the authenticated identity. The POST body
+contains only `enabled` and a mandatory human-readable `reason`; callers cannot
+supply or override the actor ID.
+
+The management service must use a dedicated control-store credential with the
+minimum mutation privileges required by migration 0016. Never reuse the
+public API or worker credential for this router. Network privacy, TLS,
+administrator provisioning, credential rotation, and deployment isolation
+remain responsibilities of the operator; the code does not provision them.

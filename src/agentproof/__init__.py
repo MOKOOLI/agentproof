@@ -22,6 +22,8 @@ from agentproof.postgres_memberships import (
 from agentproof.package import PackageInspection, inspect_agent_package
 from agentproof.marketplace_api import MarketplaceIdentity, create_marketplace_router
 from agentproof.oidc_auth import OIDCAuthenticator, AuthenticationError
+from agentproof.worker_control import PostgresWorkerControlStore, WorkerControlState
+from agentproof.worker_control_api import create_worker_control_router
 from agentproof.platform import (
     ApiComponents,
     PlatformComponents,
@@ -91,6 +93,9 @@ __all__ = [
     "LeasedBrowserWorker",
     "WorkerOutcome",
     "BrowserWorkerService",
+    "PostgresWorkerControlStore",
+    "WorkerControlState",
+    "create_worker_control_router",
     "BrowserExecutorRouter",
     "TrustedBrowserExecutor",
     "TrustedBrowserResumeExecutor",
