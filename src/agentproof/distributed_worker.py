@@ -215,6 +215,10 @@ class LeasedBrowserWorker:
                     retry_delay_seconds=self.retry_delay_seconds,
                 )
                 if not accepted:
+                    if not stopped:
+                        raise ExecutorCancellationTimeout(
+                            "browser executor ignored timeout cancellation; terminate worker process"
+                        )
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 if not stopped:
                     raise ExecutorCancellationTimeout(
@@ -268,6 +272,7 @@ class LeasedBrowserWorker:
                 self.queue.acknowledge, job.job_id, self.worker_id, token
             )
             if not acknowledged:
+                await self._mark_fenced_job_terminal(job, token)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
             return WorkerOutcome("succeeded", job)
         finally:
