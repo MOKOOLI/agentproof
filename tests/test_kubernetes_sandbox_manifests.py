@@ -211,3 +211,42 @@ def test_gateway_egress_policy_blocks_metadata_and_special_use_ranges() -> None:
     assert "fc00::/7" in ipv6["except"]
     assert "fe80::/10" in ipv6["except"]
     assert "ff00::/8" in ipv6["except"]
+
+
+def test_namespaces_enforce_restricted_pod_security_and_network_labels() -> None:
+    documents = _documents("namespaces.yaml")
+    assert len(documents) == 2
+    namespaces = {item["metadata"]["name"]: item for item in documents}
+    sandbox = namespaces["agentproof-sandboxes"]["metadata"]["labels"]
+    gateway = namespaces["agentproof-egress"]["metadata"]["labels"]
+    assert sandbox["agentproof.io/network-zone"] == "browser-sandboxes"
+    assert gateway["agentproof.io/network-zone"] == "egress"
+    for labels in (sandbox, gateway):
+        assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
+        assert labels["pod-security.kubernetes.io/audit"] == "restricted"
+        assert labels["pod-security.kubernetes.io/warn"] == "restricted"
+
+
+def test_sandbox_resource_quota_and_limit_range_are_bounded() -> None:
+    documents = _documents("browser-sandbox-quota.yaml")
+    assert len(documents) == 2
+    quota, limit_range = documents
+    assert quota["kind"] == "ResourceQuota"
+    assert quota["metadata"]["namespace"] == "agentproof-sandboxes"
+    assert quota["spec"]["hard"] == {
+        "pods": "50",
+        "requests.cpu": "25",
+        "requests.memory": "25Gi",
+        "requests.ephemeral-storage": "12Gi",
+        "limits.cpu": "50",
+        "limits.memory": "50Gi",
+        "limits.ephemeral-storage": "25Gi",
+    }
+    assert limit_range["kind"] == "LimitRange"
+    assert limit_range["metadata"]["namespace"] == "agentproof-sandboxes"
+    container_limit = limit_range["spec"]["limits"][0]
+    assert container_limit["type"] == "Container"
+    assert container_limit["min"]["cpu"] == "100m"
+    assert container_limit["max"]["cpu"] == "2"
+    assert container_limit["max"]["memory"] == "2Gi"
+    assert container_limit["max"]["ephemeral-storage"] == "1Gi"
