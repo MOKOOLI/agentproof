@@ -213,7 +213,7 @@ class LeasedBrowserWorker:
                 await asyncio.wait({execution_task}, timeout=1.0)
                 stop.set()
                 lease_lost = await heartbeat_task
-                if disabled_event.is_set():
+                if disabled_event.is_set() or not await self._execution_allowed():
                     return await self._fail_disabled(job, token)
                 if lease_lost:
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
@@ -245,6 +245,8 @@ class LeasedBrowserWorker:
             except Exception as exc:
                 stop.set()
                 lease_lost = await heartbeat_task
+                if disabled_event.is_set() or not await self._execution_allowed():
+                    return await self._fail_disabled(job, token)
                 if lease_lost:
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 retryable = bool(self.retry_classifier(exc))
