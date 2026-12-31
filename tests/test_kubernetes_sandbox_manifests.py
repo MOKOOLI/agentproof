@@ -250,3 +250,22 @@ def test_sandbox_resource_quota_and_limit_range_are_bounded() -> None:
     assert container_limit["max"]["cpu"] == "2"
     assert container_limit["max"]["memory"] == "2Gi"
     assert container_limit["max"]["ephemeral-storage"] == "1Gi"
+
+
+def test_kustomize_base_applies_only_deployment_owned_policy_resources() -> None:
+    manifest = yaml.safe_load(
+        (DEPLOY / "kustomization.yaml").read_text(encoding="utf-8")
+    )
+    assert isinstance(manifest, dict)
+    assert manifest["apiVersion"] == "kustomize.config.k8s.io/v1beta1"
+    resources = manifest["resources"]
+    assert resources == [
+        "namespaces.yaml",
+        "browser-sandbox-quota.yaml",
+        "browser-sandbox-network-policy.yaml",
+        "egress-gateway-network-policy.yaml",
+        "egress-gateway-egress-network-policy.yaml",
+    ]
+    # The Pod manifest is a template containing per-run placeholders and must
+    # never be applied as a shared, static Pod.
+    assert "browser-sandbox-pod.yaml" not in resources
