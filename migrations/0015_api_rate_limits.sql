@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS agentproof_api_rate_limits (
     PRIMARY KEY (tenant_id, user_id, bucket, window_started_at)
 );
 
-CREATE INDEX IF NOT EXISTS idx_agentproof_api_rate_limits_updated
-    ON agentproof_api_rate_limits(updated_at);
+CREATE INDEX IF NOT EXISTS idx_agentproof_api_rate_limits_tenant_updated
+    ON agentproof_api_rate_limits(tenant_id, updated_at);
 
 ALTER TABLE agentproof_api_rate_limits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE agentproof_api_rate_limits FORCE ROW LEVEL SECURITY;

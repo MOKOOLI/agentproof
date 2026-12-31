@@ -94,6 +94,10 @@ class SQLiteBrowserRateLimiter:
                     PRIMARY KEY (tenant_id, user_id, bucket, window_started_at)
                 )"""
             )
+            connection.execute(
+                """CREATE INDEX IF NOT EXISTS idx_agentproof_api_rate_limits_tenant_updated
+                ON agentproof_api_rate_limits(tenant_id, updated_at)"""
+            )
             connection.commit()
 
     def check(self, tenant_id: str, user_id: str, bucket: str) -> RateLimitDecision:
@@ -102,8 +106,9 @@ class SQLiteBrowserRateLimiter:
             raise ValueError("unknown rate-limit bucket")
         limit, window = self.limits[bucket]
         now = self.clock()
-        if now.tzinfo is None:
+        if not isinstance(now, datetime) or now.tzinfo is None:
             raise ValueError("rate-limit clock must return an offset-aware datetime")
+        now = now.astimezone(UTC)
         epoch = int(now.timestamp())
         window_epoch = epoch // window * window
         window_start = datetime.fromtimestamp(window_epoch, UTC)
@@ -172,8 +177,9 @@ class PostgresBrowserRateLimiter:
             raise ValueError("unknown rate-limit bucket")
         limit, window = self.limits[bucket]
         now = self.clock()
-        if now.tzinfo is None:
+        if not isinstance(now, datetime) or now.tzinfo is None:
             raise ValueError("rate-limit clock must return an offset-aware datetime")
+        now = now.astimezone(UTC)
         epoch = int(now.timestamp())
         window_start = datetime.fromtimestamp(epoch // window * window, UTC)
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:

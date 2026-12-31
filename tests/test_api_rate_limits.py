@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from agentproof.api_rate_limits import SQLiteBrowserRateLimiter
 
 
@@ -37,9 +39,13 @@ def test_sqlite_rate_limiter_rejects_unknown_bucket_and_naive_clock(tmp_path) ->
         tmp_path / "rate-limits.sqlite",
         limits={"browser.run.create": (1, 60)},
     )
-    try:
+    with pytest.raises(ValueError, match="unknown rate-limit bucket"):
         limiter.check("tenant-a", "user-a", "unknown.bucket")
-    except ValueError as exc:
-        assert "unknown rate-limit bucket" in str(exc)
-    else:
-        raise AssertionError("unknown rate-limit bucket was accepted")
+
+    naive_clock = SQLiteBrowserRateLimiter(
+        tmp_path / "naive-clock.sqlite",
+        limits={"browser.run.create": (1, 60)},
+        clock=lambda: datetime(2026, 12, 31, 10, 0, 0),
+    )
+    with pytest.raises(ValueError, match="offset-aware"):
+        naive_clock.check("tenant-a", "user-a", "browser.run.create")
