@@ -299,6 +299,17 @@ def test_postgres_execution_kill_switch_is_audited_and_fails_closed(
         (True, False, "ops-operator", "Emergency stop drill"),
     ]
 
+    with psycopg.connect(run_store.dsn) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM agentproof_control_plane_flags "
+                "WHERE flag_key='browser_execution_enabled'"
+            )
+    assert gate.is_enabled() is False
+    with pytest.raises(RuntimeError, match="flag is missing"):
+        gate.set_enabled(True, actor_id="ops-operator", reason="Must fail closed")
+
+
 
 def test_postgres_rate_limiter_is_tenant_user_scoped_and_fixed_window(
     postgres_browser_api,

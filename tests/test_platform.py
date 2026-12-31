@@ -133,6 +133,9 @@ def test_platform_separates_api_and_worker_database_credentials(
     assert components.run_store.dsn == "postgresql://api-control-plane-role"
     assert components.rate_limiter is not None
     assert components.rate_limiter.dsn == "postgresql://api-control-plane-role"
+    assert components.execution_gate is not None
+    assert components.worker_execution_gate is not None
+    assert components.worker.heartbeat_interval_seconds <= 5.0
     assert components.plan_store.dsn == "postgresql://api-control-plane-role"
     assert components.worker_run_store.dsn == "postgresql://browser-worker-role"
     assert components.worker_plan_store.dsn == "postgresql://browser-worker-role"

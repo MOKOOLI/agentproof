@@ -12,7 +12,7 @@ When the switch is disabled:
   with HTTP 503.
 - The worker stops reaping/dispatching browser outbox rows and does not claim
   new queue jobs.
-- A worker that already owns a job checks the flag on each lease heartbeat.
+- A worker that already owns a job checks the flag on each lease heartbeat (5-second default in hosted platform factories).
   If disabled, it cooperatively cancels the executor and marks the leased job
   terminal/non-retryable rather than automatically retrying it.
 - Approval decisions and run cancellation remain available so operators can
