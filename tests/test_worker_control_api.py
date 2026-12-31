@@ -122,6 +122,22 @@ def test_missing_identity_and_non_admin_are_rejected() -> None:
     assert limiter.calls == []
 
 
+
+def test_platform_admin_role_from_an_ordinary_tenant_is_rejected() -> None:
+    identity = MarketplaceIdentity(
+        user_id="tenant-admin",
+        tenant_id="tenant-a",
+        roles=("platform_admin",),
+    )
+    client, _, limiter = make_client(identity)
+    response = client.post(
+        "/v1/platform/worker-control",
+        json={"enabled": False, "reason": "tenant-level admin is not global admin"},
+    )
+    assert response.status_code == 403
+    assert limiter.calls == []
+
+
 def test_rate_limit_and_limiter_outage_fail_closed() -> None:
     identity = MarketplaceIdentity(
         user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
@@ -145,7 +161,7 @@ def test_rate_limit_and_limiter_outage_fail_closed() -> None:
 )
 def test_control_body_is_strict(body: dict[str, object]) -> None:
     identity = MarketplaceIdentity(
-        user_id="admin-1", tenant_id="tenant-a", roles=("platform_admin",)
+        user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
     )
     client, store, _ = make_client(identity)
     response = client.post("/v1/platform/worker-control", json=body)
