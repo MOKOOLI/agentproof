@@ -462,3 +462,85 @@ def test_postgres_queue_dead_letters_expired_leases_when_requeue_is_disabled() -
         assert safe_queue.claim("worker-restarted") is None
     finally:
         drop_table(table)
+
+
+
+def test_durable_pause_cancels_active_executor_at_heartbeat_boundary() -> None:
+    import asyncio
+
+    from psycopg.conninfo import make_conninfo
+
+    from agentproof.distributed_worker import LeasedBrowserWorker
+
+    assert DSN is not None
+    schema = f"agentproof_active_pause_{uuid4().hex[:12]}"
+    with psycopg.connect(DSN, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(f'CREATE SCHEMA "{schema}"')
+    scoped_dsn = make_conninfo(DSN, options=f"-csearch_path={schema}")
+    try:
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """CREATE TABLE agentproof_worker_control (
+                        control_id SMALLINT PRIMARY KEY CHECK (control_id = 1),
+                        enabled BOOLEAN NOT NULL,
+                        epoch BIGINT NOT NULL
+                    )"""
+                )
+                cursor.execute(
+                    "INSERT INTO agentproof_worker_control VALUES (1, TRUE, 1)"
+                )
+        queue, _table = make_queue(scoped_dsn, enforce_worker_control=True)
+        queue.enqueue("tenant-a", "active-run")
+        worker = LeasedBrowserWorker(
+            queue,
+            worker_id="worker-active",
+            lease_seconds=30,
+            heartbeat_interval_seconds=0.02,
+        )
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def executor(_job):
+            started.set()
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        async def pause_control() -> None:
+            with psycopg.connect(scoped_dsn) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agentproof_worker_control "
+                        "SET enabled = FALSE, epoch = 2 WHERE control_id = 1"
+                    )
+
+        async def scenario():
+            task = asyncio.create_task(worker.run_once(executor))
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await asyncio.to_thread(pause_control_sync)
+            return await asyncio.wait_for(task, timeout=3)
+
+        def pause_control_sync() -> None:
+            with psycopg.connect(scoped_dsn) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agentproof_worker_control "
+                        "SET enabled = FALSE, epoch = 2 WHERE control_id = 1"
+                    )
+
+        outcome = asyncio.run(scenario())
+
+        assert outcome.status == "lease_lost"
+        assert cancelled.is_set()
+        final = queue.get("tenant-a", "active-run")
+        assert final is not None and final.status == "dead"
+    finally:
+        with psycopg.connect(DSN, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'
+                )
