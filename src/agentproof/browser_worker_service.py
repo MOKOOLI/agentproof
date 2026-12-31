@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from typing import Protocol
 
@@ -28,6 +29,33 @@ class OutboxDispatcher(Protocol):
 
 
 TenantProvider = Callable[[], Iterable[str]]
+
+
+class WorkerAdmissionGate:
+    """Thread-safe process-local switch stopping new browser-job admission.
+
+    Disabling prevents dispatch and new lease claims. It does not terminate
+    an already executing job; each worker process must be controlled itself.
+    """
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        self._enabled = enabled
+        self._lock = threading.Lock()
+
+    def enable(self) -> None:
+        with self._lock:
+            self._enabled = True
+
+    def disable(self) -> None:
+        with self._lock:
+            self._enabled = False
+
+    @property
+    def is_enabled(self) -> bool:
+        with self._lock:
+            return self._enabled
 
 
 class BrowserWorkerService:
@@ -50,6 +78,7 @@ class BrowserWorkerService:
         idle_sleep_seconds: float = 1.0,
         reap_batch_size: int = 100,
         max_jobs_per_cycle: int = 10,
+        admission_gate: WorkerAdmissionGate | None = None,
         execution_enabled: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
@@ -60,8 +89,6 @@ class BrowserWorkerService:
             raise ValueError("dispatcher must provide dispatch_pending")
         if not callable(tenant_ids):
             raise ValueError("tenant_ids must be a trusted callable")
-        if execution_enabled is not None and not callable(execution_enabled):
-            raise ValueError("execution_enabled must be a trusted callable")
         for name, value, maximum in (
             ("dispatch_limit", dispatch_limit, 500),
             ("max_attempts", max_attempts, 100),
@@ -89,15 +116,20 @@ class BrowserWorkerService:
         self.idle_sleep_seconds = float(idle_sleep_seconds)
         self.reap_batch_size = reap_batch_size
         self.max_jobs_per_cycle = max_jobs_per_cycle
+        if admission_gate is not None and not isinstance(admission_gate, WorkerAdmissionGate):
+            raise ValueError("admission_gate must be a WorkerAdmissionGate")
+        self.admission_gate = admission_gate or WorkerAdmissionGate()
+        if execution_enabled is not None and not callable(execution_enabled):
+            raise ValueError("execution_enabled must be a trusted callable")
         self.execution_enabled = execution_enabled
 
-    async def _execution_allowed(self) -> bool:
+    async def _global_execution_allowed(self) -> bool:
         if self.execution_enabled is None:
             return True
         try:
             return bool(await asyncio.to_thread(self.execution_enabled))
         except Exception:
-            # The global control-plane authority is fail-closed.
+            # The global database authority is fail-closed.
             return False
 
     def _trusted_tenants(self) -> tuple[str, ...]:
@@ -138,9 +170,17 @@ class BrowserWorkerService:
         return recovered
 
     async def dispatch_once(self) -> int:
-        """Dispatch pending outbox rows for the configured trusted tenants."""
+        """Dispatch pending outbox rows unless admission is disabled."""
+        if not self.admission_gate.is_enabled:
+            return 0
+        if not await self._global_execution_allowed():
+            return 0
         total = 0
         for tenant_id in self._trusted_tenants():
+            if not self.admission_gate.is_enabled:
+                break
+            if not await self._global_execution_allowed():
+                break
             dispatched = await asyncio.to_thread(
                 self.dispatcher.dispatch_pending,
                 tenant_id,
@@ -157,11 +197,17 @@ class BrowserWorkerService:
         return total
 
     async def run_once(self) -> WorkerOutcome:
-        """Dispatch outbox rows, then consume at most one leased queue job."""
-        if not await self._execution_allowed():
-            return WorkerOutcome("disabled", None, "browser_execution_disabled")
+        """Reap expired leases, then dispatch/consume only while admission is enabled."""
         await self.reap_expired_once()
+        if not self.admission_gate.is_enabled:
+            return WorkerOutcome("paused", None)
+        if not await self._global_execution_allowed():
+            return WorkerOutcome("disabled", None, "browser_execution_disabled")
         await self.dispatch_once()
+        if not self.admission_gate.is_enabled:
+            return WorkerOutcome("paused", None)
+        if not await self._global_execution_allowed():
+            return WorkerOutcome("disabled", None, "browser_execution_disabled")
         return await self.worker.run_once(self.executor)
 
     async def run_batch(
@@ -176,13 +222,19 @@ class BrowserWorkerService:
             raise ValueError("max_jobs must be an integer between 1 and 500")
         if stop_event is not None and not isinstance(stop_event, asyncio.Event):
             raise ValueError("stop_event must be an asyncio.Event")
-        if not await self._execution_allowed():
-            return ()
         await self.reap_expired_once()
+        if not self.admission_gate.is_enabled:
+            return ()
+        if not await self._global_execution_allowed():
+            return ()
         await self.dispatch_once()
         outcomes: list[WorkerOutcome] = []
         for _ in range(limit):
             if stop_event is not None and stop_event.is_set():
+                break
+            if not self.admission_gate.is_enabled:
+                break
+            if not await self._global_execution_allowed():
                 break
             outcome = await self.worker.run_once(self.executor)
             if outcome.job is None:

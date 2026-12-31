@@ -8,7 +8,7 @@ import pytest
 from agentproof.browser_executor_router import BrowserExecutorRouter
 from agentproof.browser_queue import BrowserJob
 from agentproof.distributed_worker import LeasedBrowserWorker
-from agentproof.browser_worker_service import BrowserWorkerService
+from agentproof.browser_worker_service import BrowserWorkerService, WorkerAdmissionGate
 
 
 class _Queue:
@@ -76,30 +76,6 @@ def test_service_dispatches_each_trusted_tenant_before_claiming():
         ("tenant-a", 12, 4),
         ("tenant-b", 12, 4),
     ]
-
-
-
-def test_service_does_not_reap_dispatch_or_claim_when_kill_switch_is_off():
-    queue = _Queue()
-    worker = LeasedBrowserWorker(
-        queue, worker_id="worker-a", execution_enabled=lambda: False
-    )
-    dispatcher = _Dispatcher()
-    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
-    service = BrowserWorkerService(
-        worker,
-        router,
-        dispatcher,
-        tenant_ids=lambda: ("tenant-a",),
-        execution_enabled=lambda: False,
-    )
-
-    outcome = asyncio.run(service.run_once())
-
-    assert outcome.status == "disabled"
-    assert outcome.job is None
-    assert queue.reaped == 0
-    assert dispatcher.calls == []
 
 
 def test_service_rejects_string_as_tenant_collection():
@@ -285,3 +261,85 @@ def test_service_validates_max_jobs_per_cycle():
                 worker, router, dispatcher, tenant_ids=lambda: (),
                 max_jobs_per_cycle=invalid,
             )
+
+
+
+def test_admission_gate_stops_dispatch_and_new_claims_until_reenabled():
+    service, dispatcher = _service()
+    gate = service.admission_gate
+    gate.disable()
+
+    paused = asyncio.run(service.run_once())
+
+    assert paused.status == "paused"
+    assert paused.job is None
+    assert service.worker.queue.reaped == 1
+    assert dispatcher.calls == []
+
+    gate.enable()
+    resumed = asyncio.run(service.run_once())
+
+    assert resumed.status == "empty"
+    assert service.worker.queue.reaped == 2
+    assert dispatcher.calls == [("tenant-a", 12, 4), ("tenant-b", 12, 4)]
+
+
+def test_admission_gate_stops_a_batch_between_jobs():
+    class MultiQueue(_Queue):
+        def __init__(self):
+            super().__init__()
+            self.claims = 0
+
+        def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
+            self.claims += 1
+            return BrowserJob(
+                job_id=f"job-{self.claims}", tenant_id="tenant-a",
+                run_id=f"run-{self.claims}", status="leased", attempts=1,
+                max_attempts=3, available_at=datetime.now(UTC),
+                lease_owner=worker_id, lease_token=f"token-{self.claims}",
+                lease_expires_at=datetime.now(UTC), last_error=None,
+            )
+
+    queue = MultiQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    dispatcher = _Dispatcher()
+    gate = WorkerAdmissionGate()
+    observed = []
+
+    async def execute(job):
+        observed.append(job.run_id)
+        gate.disable()
+
+    router = BrowserExecutorRouter(execute, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker, router, dispatcher, tenant_ids=lambda: (),
+        max_jobs_per_cycle=5, admission_gate=gate,
+    )
+    outcomes = asyncio.run(service.run_batch())
+
+    assert len(outcomes) == 1
+    assert observed == ["run-1"]
+    assert queue.claims == 1
+
+
+def test_service_stops_dispatch_and_claim_when_global_kill_switch_is_off():
+    queue = _Queue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a")
+    dispatcher = _Dispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker,
+        router,
+        dispatcher,
+        tenant_ids=lambda: ("tenant-a",),
+        execution_enabled=lambda: False,
+    )
+
+    outcome = asyncio.run(service.run_once())
+
+    assert outcome.status == "disabled"
+    assert outcome.job is None
+    assert queue.reaped == 1
+    assert dispatcher.calls == []
+    assert getattr(queue, "claimed_kind", None) is None
+
