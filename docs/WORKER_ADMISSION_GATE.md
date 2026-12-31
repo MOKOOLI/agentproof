@@ -73,3 +73,46 @@ contract, and its control-store connection needs the minimal privileges for
 migration 0016. A separate management service should expose only this router
 behind private network controls and TLS. This code does not create or deploy
 that service, provision a platform administrator, or establish a firewall.
+
+
+### Example least-privilege PostgreSQL grants
+
+Apply role grants as the migration owner after migrations 0015 and 0016.
+Replace the example role names and schema with deployment-owned values.
+All three roles must be non-owner, NOSUPERUSER, and NOBYPASSRLS. The worker
+role is read-only on the control row; only the dedicated management role can
+change it. The limiter role is separate and receives only the operations
+required by the tenant-scoped rate limiter.
+
+```sql
+ALTER ROLE agentproof_worker NOSUPERUSER NOBYPASSRLS;
+ALTER ROLE agentproof_platform_control NOSUPERUSER NOBYPASSRLS;
+ALTER ROLE agentproof_platform_limiter NOSUPERUSER NOBYPASSRLS;
+
+GRANT USAGE ON SCHEMA public
+    TO agentproof_worker, agentproof_platform_control, agentproof_platform_limiter;
+
+GRANT SELECT ON TABLE public.agentproof_worker_control
+    TO agentproof_worker;
+GRANT SELECT ON TABLE public.agentproof_worker_control
+    TO agentproof_platform_control;
+GRANT UPDATE (enabled, epoch, reason, updated_by, updated_at)
+    ON TABLE public.agentproof_worker_control
+    TO agentproof_platform_control;
+
+GRANT INSERT (control_id, epoch, enabled, reason, actor_id)
+    ON TABLE public.agentproof_worker_control_events
+    TO agentproof_platform_control;
+GRANT USAGE, SELECT ON SEQUENCE
+    public.agentproof_worker_control_events_event_id_seq
+    TO agentproof_platform_control;
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON TABLE public.agentproof_api_rate_limits
+    TO agentproof_platform_limiter;
+```
+
+Do not grant table ownership, schema CREATE, migration privileges, BYPASSRLS,
+or superuser access to any runtime role. Verify grants against the actual
+database owner and PostgreSQL version before production use; this illustrative
+SQL does not provision roles or alter a live database.
