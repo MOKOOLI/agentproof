@@ -398,9 +398,20 @@ def test_controlled_queue_fences_claims_and_heartbeats_by_epoch() -> None:
                 cursor.execute(
                     "UPDATE agentproof_worker_control SET enabled = FALSE, epoch = 2 WHERE control_id = 1"
                 )
+        # A completed executor cannot commit success after the pause.
+        assert not queue.acknowledge(
+            claimed.job_id, "worker-a", claimed.lease_token
+        )
         assert not queue.heartbeat(
             claimed.job_id, "worker-a", claimed.lease_token, lease_seconds=30
         )
+        # Even an accidentally retryable failure from this stale lease is terminal.
+        assert queue.fail(
+            claimed.job_id, "worker-a", claimed.lease_token,
+            error="stale_worker_failure", retryable=True,
+        )
+        fenced = queue.get("tenant-a", "run-before-pause")
+        assert fenced is not None and fenced.status == "dead"
         assert queue.claim("worker-b", lease_seconds=30) is None
 
         # A pause/resume transition still invalidates a lease from the old epoch.
