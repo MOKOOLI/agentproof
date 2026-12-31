@@ -50,6 +50,7 @@ class BrowserWorkerService:
         idle_sleep_seconds: float = 1.0,
         reap_batch_size: int = 100,
         max_jobs_per_cycle: int = 10,
+        execution_enabled: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
             raise ValueError("worker must be a LeasedBrowserWorker")
@@ -59,6 +60,8 @@ class BrowserWorkerService:
             raise ValueError("dispatcher must provide dispatch_pending")
         if not callable(tenant_ids):
             raise ValueError("tenant_ids must be a trusted callable")
+        if execution_enabled is not None and not callable(execution_enabled):
+            raise ValueError("execution_enabled must be a trusted callable")
         for name, value, maximum in (
             ("dispatch_limit", dispatch_limit, 500),
             ("max_attempts", max_attempts, 100),
@@ -86,6 +89,16 @@ class BrowserWorkerService:
         self.idle_sleep_seconds = float(idle_sleep_seconds)
         self.reap_batch_size = reap_batch_size
         self.max_jobs_per_cycle = max_jobs_per_cycle
+        self.execution_enabled = execution_enabled
+
+    async def _execution_allowed(self) -> bool:
+        if self.execution_enabled is None:
+            return True
+        try:
+            return bool(await asyncio.to_thread(self.execution_enabled))
+        except Exception:
+            # The global control-plane authority is fail-closed.
+            return False
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
@@ -145,6 +158,8 @@ class BrowserWorkerService:
 
     async def run_once(self) -> WorkerOutcome:
         """Dispatch outbox rows, then consume at most one leased queue job."""
+        if not await self._execution_allowed():
+            return WorkerOutcome("disabled", None, "browser_execution_disabled")
         await self.reap_expired_once()
         await self.dispatch_once()
         return await self.worker.run_once(self.executor)
@@ -161,6 +176,8 @@ class BrowserWorkerService:
             raise ValueError("max_jobs must be an integer between 1 and 500")
         if stop_event is not None and not isinstance(stop_event, asyncio.Event):
             raise ValueError("stop_event must be an asyncio.Event")
+        if not await self._execution_allowed():
+            return ()
         await self.reap_expired_once()
         await self.dispatch_once()
         outcomes: list[WorkerOutcome] = []
