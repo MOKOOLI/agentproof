@@ -84,3 +84,28 @@ external kill supervision, and passing adversarial tests. If the RuntimeClass,
 NetworkPolicy enforcement, gateway, or supervisor is unavailable, refuse to
 start the browser job. Keep the public service NO-GO until the production
 readiness gates are independently evidenced.
+
+
+## Namespace and selector contract
+
+Create the two namespaces as deployment-owned resources before applying these
+policies. The sandbox namespace must be labelled
+`agentproof.io/network-zone=browser-sandboxes`; the gateway namespace must be
+labelled `agentproof.io/network-zone=egress`. The sandbox Pod template carries
+`agentproof.io/run-sandbox=true`; gateway Pods must carry
+`agentproof.io/role=egress-gateway`. These labels are security selectors, not
+decorative metadata: a typo or missing label can leave a policy unmatched.
+Restrict who can create, mutate, or remove these namespaces and labels with
+Kubernetes RBAC and admission policy. Do not let tenant identities or job
+payloads set them.
+
+The gateway egress NetworkPolicy is intentionally limited to the designated
+cluster DNS pods and TCP/80,443 destinations outside the listed IPv4/IPv6
+special-use ranges. It is only a coarse network-layer backstop: the list is
+not a substitute for a maintained IANA special-purpose address registry, and
+NetworkPolicy behavior for IPBlocks, service translation, and IPv6 varies by
+CNI. The gateway must independently deny all non-global-unicast destinations
+using a maintained IP classification library, resolve and pin destinations
+itself, and repeat validation after redirects and before each new connection.
+Test the effective policy from the actual cluster; never infer enforcement
+from these YAML files alone.
