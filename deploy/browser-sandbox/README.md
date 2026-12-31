@@ -100,3 +100,8 @@ Before enabling hosted execution, add and pass deployment-level tests proving:
 
 Until those tests and the per-job launcher exist, hosted browser execution
 must remain disabled.
+
+
+## Kubernetes deployment template
+
+A Kubernetes per-job Pod and default-deny NetworkPolicy starting point is available in [`deploy/kubernetes/`](../kubernetes/README.md). It requires a deployment-owned launcher, an audited RuntimeClass, enforced CNI policy, a verified egress gateway, and external kill supervision. These manifests are not a complete sandbox and do not change the public-execution NO-GO decision.
