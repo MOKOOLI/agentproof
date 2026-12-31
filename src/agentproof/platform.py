@@ -14,7 +14,11 @@ from agentproof.browser_api import create_browser_router
 from agentproof.browser_executor_router import BrowserExecutorRouter
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.browser_queue import PostgresBrowserJobQueue
-from agentproof.browser_worker_service import BrowserWorkerService, TenantProvider
+from agentproof.browser_worker_service import (
+    BrowserWorkerService,
+    TenantProvider,
+    WorkerAdmissionGate,
+)
 from agentproof.api_rate_limits import PostgresBrowserRateLimiter
 from agentproof.distributed_worker import LeasedBrowserWorker
 from agentproof.marketplace_api import IdentityResolver, create_marketplace_router
@@ -50,6 +54,7 @@ class PlatformComponents:
     worker: LeasedBrowserWorker
     executor_router: BrowserExecutorRouter
     worker_service: BrowserWorkerService
+    worker_admission_gate: WorkerAdmissionGate
     oidc_authenticator: OIDCAuthenticator | None = None
     membership_store: Any | None = None
     rate_limiter: PostgresBrowserRateLimiter | None = None
@@ -185,6 +190,7 @@ def create_platform(
     worker = LeasedBrowserWorker(
         queue, worker_id=worker_id, lease_seconds=lease_seconds
     )
+    worker_admission_gate = WorkerAdmissionGate()
     worker_service = BrowserWorkerService(
         worker,
         executor_router,
@@ -192,6 +198,7 @@ def create_platform(
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
         worker_control_store=worker_control_store,
+        admission_gate=worker_admission_gate,
     )
 
     try:
@@ -232,6 +239,7 @@ def create_platform(
         worker=worker,
         executor_router=executor_router,
         worker_service=worker_service,
+        worker_admission_gate=worker_admission_gate,
         rate_limiter=rate_limiter,
         worker_control_store=worker_control_store,
     )
@@ -334,6 +342,7 @@ class WorkerComponents:
     worker: LeasedBrowserWorker
     executor_router: BrowserExecutorRouter
     worker_service: BrowserWorkerService
+    worker_admission_gate: WorkerAdmissionGate
     worker_control_store: PostgresWorkerControlStore | None = None
 
 
@@ -510,6 +519,7 @@ def create_worker_platform(
     worker = LeasedBrowserWorker(
         queue, worker_id=worker_id, lease_seconds=lease_seconds
     )
+    worker_admission_gate = WorkerAdmissionGate()
     worker_service = BrowserWorkerService(
         worker,
         executor_router,
@@ -517,6 +527,7 @@ def create_worker_platform(
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
         worker_control_store=worker_control_store,
+        admission_gate=worker_admission_gate,
     )
     return WorkerComponents(
         run_store=run_store,
@@ -529,5 +540,6 @@ def create_worker_platform(
         worker=worker,
         executor_router=executor_router,
         worker_service=worker_service,
+        worker_admission_gate=worker_admission_gate,
         worker_control_store=worker_control_store,
     )

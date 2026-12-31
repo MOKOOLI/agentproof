@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from typing import Protocol
 
@@ -34,6 +35,29 @@ class WorkerControlReader(Protocol):
     def read_state(self) -> Any: ...
 
 
+class WorkerAdmissionGate:
+    """Thread-safe process-local switch stopping new browser-job admission."""
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        self._enabled = enabled
+        self._lock = threading.Lock()
+
+    def enable(self) -> None:
+        with self._lock:
+            self._enabled = True
+
+    def disable(self) -> None:
+        with self._lock:
+            self._enabled = False
+
+    @property
+    def is_enabled(self) -> bool:
+        with self._lock:
+            return self._enabled
+
+
 class BrowserWorkerService:
     """Dispatch trusted outbox rows and consume jobs with one configured worker.
 
@@ -55,6 +79,7 @@ class BrowserWorkerService:
         reap_batch_size: int = 100,
         max_jobs_per_cycle: int = 10,
         worker_control_store: WorkerControlReader | None = None,
+        admission_gate: WorkerAdmissionGate | None = None,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
             raise ValueError("worker must be a LeasedBrowserWorker")
@@ -92,12 +117,17 @@ class BrowserWorkerService:
         self.reap_batch_size = reap_batch_size
         self.max_jobs_per_cycle = max_jobs_per_cycle
         self.worker_control_store = worker_control_store
+        if admission_gate is not None and not isinstance(admission_gate, WorkerAdmissionGate):
+            raise ValueError("admission_gate must be a WorkerAdmissionGate")
+        self.admission_gate = admission_gate or WorkerAdmissionGate()
 
     async def _admission_enabled(self) -> bool:
+        if not self.admission_gate.is_enabled:
+            return False
         if self.worker_control_store is None:
-            return True
+            return self.admission_gate.is_enabled
         state = await asyncio.to_thread(self.worker_control_store.read_state)
-        return bool(state.enabled)
+        return bool(state.enabled) and self.admission_gate.is_enabled
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
