@@ -310,11 +310,10 @@ def test_worker_cancellation_marks_run_interrupted_and_propagates(tmp_path) -> N
         await asyncio.Event().wait()
 
     worker.runtime.navigate = blocked_navigate  # type: ignore[method-assign]
-    task = asyncio.create_task(
-        worker.execute((BrowserStep("navigate", "https://www.example.com/"),))
-    )
-
     async def cancel_after_start():
+        task = asyncio.create_task(
+            worker.execute((BrowserStep("navigate", "https://www.example.com/"),))
+        )
         await started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
