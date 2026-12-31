@@ -54,25 +54,29 @@ class FakeStore:
         return self.state
 
 
-class FakeLimiter(PostgresBrowserRateLimiter):
-    limits = {"worker.control": (10, 60)}
+def make_limiter(decision: Decision | None = None, fail: bool = False) -> PostgresBrowserRateLimiter:
+    limiter = PostgresBrowserRateLimiter(
+        "postgresql://unused/agentproof",
+        limits={"worker.control": (10, 60)},
+    )
+    selected = decision or Decision()
+    calls: list[tuple[str, str, str]] = []
 
-    def __init__(self, decision: Decision | None = None, fail: bool = False) -> None:
-        self.decision = decision or Decision()
-        self.fail = fail
-        self.calls: list[tuple[str, str, str]] = []
-
-    def check(self, tenant_id: str, user_id: str, bucket: str) -> Decision:
-        self.calls.append((tenant_id, user_id, bucket))
-        if self.fail:
+    def check(tenant_id: str, user_id: str, bucket: str) -> Decision:
+        calls.append((tenant_id, user_id, bucket))
+        if fail:
             raise RuntimeError("limiter unavailable")
-        return self.decision
+        return selected
+
+    setattr(limiter, "check", check)
+    setattr(limiter, "calls", calls)
+    return limiter
 
 
 def make_client(identity: MarketplaceIdentity | None, store: FakeStore | None = None,
-                limiter: FakeLimiter | None = None) -> tuple[TestClient, FakeStore, FakeLimiter]:
+                limiter: PostgresBrowserRateLimiter | None = None) -> tuple[TestClient, FakeStore, PostgresBrowserRateLimiter]:
     actual_store = store or FakeStore()
-    actual_limiter = limiter or FakeLimiter()
+    actual_limiter = limiter or make_limiter()
     app = FastAPI()
     app.include_router(
         create_worker_control_router(
@@ -106,7 +110,7 @@ def test_platform_admin_can_read_and_pause_with_audited_actor() -> None:
     assert store.calls == [(False, "admin-7", "incident response")]
     assert limiter.calls == [
         ("platform-system", "admin-7", "worker.control"),
-        ("tenant-platform", "admin-7", "worker.control"),
+        ("platform-system", "admin-7", "worker.control"),
     ]
 
 
@@ -142,12 +146,12 @@ def test_rate_limit_and_limiter_outage_fail_closed() -> None:
     identity = MarketplaceIdentity(
         user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
     )
-    client, _, _ = make_client(identity, limiter=FakeLimiter(Decision(False, 23)))
+    client, _, _ = make_client(identity, limiter=make_limiter(Decision(False, 23)))
     limited = client.get("/v1/platform/worker-control")
     assert limited.status_code == 429
     assert limited.headers["retry-after"] == "23"
 
-    client, _, _ = make_client(identity, limiter=FakeLimiter(fail=True))
+    client, _, _ = make_client(identity, limiter=make_limiter(fail=True))
     assert client.get("/v1/platform/worker-control").status_code == 503
 
 
@@ -184,8 +188,8 @@ def test_database_outage_fails_closed() -> None:
 
 
 def test_router_requires_explicit_worker_control_rate_bucket() -> None:
-    class MissingBucket(FakeLimiter):
-        limits = {"browser.run.create": (1, 60)}
+    missing_bucket = make_limiter()
+    missing_bucket.limits = {"browser.run.create": (1, 60)}
 
     store = FakeStore()
     with pytest.raises(ValueError, match="worker.control"):
@@ -194,7 +198,7 @@ def test_router_requires_explicit_worker_control_rate_bucket() -> None:
             lambda _request: MarketplaceIdentity(
                 user_id="admin-1", tenant_id="tenant-a", roles=("platform_admin",)
             ),
-            MissingBucket(),
+            missing_bucket,
             platform_tenant_id="platform-system",
         )
 

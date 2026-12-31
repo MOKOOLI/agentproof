@@ -149,7 +149,7 @@ def create_worker_control_router(
         raise ValueError("identity_resolver must be callable")
     if not isinstance(platform_tenant_id, str) or not platform_tenant_id.strip():
         raise ValueError("platform_tenant_id must be a non-empty trusted identifier")
-    if not isinstance(rate_limiter, PostgresBrowserRateLimiter):
+    if type(rate_limiter) is not PostgresBrowserRateLimiter:
         raise ValueError("rate_limiter must be a shared PostgresBrowserRateLimiter")
     limits = getattr(rate_limiter, "limits", None)
     if not isinstance(limits, Mapping) or CONTROL_RATE_LIMIT_BUCKET not in limits:
