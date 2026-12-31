@@ -116,3 +116,19 @@ Do not grant table ownership, schema CREATE, migration privileges, BYPASSRLS,
 or superuser access to any runtime role. Verify grants against the actual
 database owner and PostgreSQL version before production use; this illustrative
 SQL does not provision roles or alter a live database.
+
+
+## Durable pause semantics and limits
+
+The PostgreSQL control row is read before dispatch, between tenant dispatches,
+and again immediately before a new queue claim. A failed read or malformed
+state fails closed. This is an admission pause, not an in-flight execution
+kill switch: a job that has already been claimed may continue until its
+executor reaches its normal completion, cancellation, lease, or timeout
+boundary. A pause must therefore be combined with the deployment supervisor's
+ability to terminate worker processes and disposable per-job sandboxes during
+an incident. The current control epoch is validated as a positive integer;
+it is not a substitute for queue lease fencing and does not itself terminate
+or revoke an already-running browser process. Do not advertise this feature
+as an immediate global stop until a separately tested in-flight cancellation
+and sandbox termination path exists.

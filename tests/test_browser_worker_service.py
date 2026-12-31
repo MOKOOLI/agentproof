@@ -347,3 +347,112 @@ def test_durable_worker_control_fails_closed_and_recovers_after_database_outage(
     resumed = asyncio.run(service.run_once())
     assert resumed.status == "empty"
     assert service.worker.queue.reaped == 1
+
+
+
+@pytest.mark.parametrize(
+    ("enabled", "epoch"),
+    [
+        ("true", 1),
+        (True, True),
+        (True, 0),
+        (True, -1),
+        (None, 1),
+    ],
+)
+def test_durable_worker_control_rejects_malformed_state_fail_closed(enabled, epoch):
+    from types import SimpleNamespace
+
+    class ControlStore:
+        def read_state(self):
+            return SimpleNamespace(enabled=enabled, epoch=epoch)
+
+    service, dispatcher = _service(tenant_ids=lambda: ())
+    service.control_store = ControlStore()
+
+    outcome = asyncio.run(service.run_once())
+
+    assert outcome.status == "paused"
+    assert outcome.job is None
+    assert service.worker.queue.reaped == 0
+    assert dispatcher.calls == []
+
+
+def test_durable_pause_during_dispatch_stops_before_next_tenant():
+    from types import SimpleNamespace
+
+    class ControlStore:
+        enabled = True
+
+        def read_state(self):
+            return SimpleNamespace(enabled=self.enabled, epoch=1)
+
+    control = ControlStore()
+
+    class PausingDispatcher(_Dispatcher):
+        def dispatch_pending(self, tenant_id, *, limit=50, max_attempts=3):
+            result = super().dispatch_pending(
+                tenant_id, limit=limit, max_attempts=max_attempts
+            )
+            control.enabled = False
+            return result
+
+    worker = LeasedBrowserWorker(_Queue(), worker_id="worker-a")
+    dispatcher = PausingDispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker, router, dispatcher,
+        tenant_ids=lambda: ("tenant-a", "tenant-b"),
+        control_store=control,
+    )
+
+    outcome = asyncio.run(service.run_once())
+
+    assert outcome.status == "paused"
+    assert dispatcher.calls == [("tenant-a", 50, 3)]
+    assert worker.queue.reaped == 1
+
+
+def test_durable_pause_after_dispatch_prevents_the_next_job_claim():
+    from types import SimpleNamespace
+
+    class ControlStore:
+        enabled = True
+
+        def read_state(self):
+            return SimpleNamespace(enabled=self.enabled, epoch=1)
+
+    control = ControlStore()
+
+    class PausingDispatcher(_Dispatcher):
+        def dispatch_pending(self, tenant_id, *, limit=50, max_attempts=3):
+            result = super().dispatch_pending(
+                tenant_id, limit=limit, max_attempts=max_attempts
+            )
+            control.enabled = False
+            return result
+
+    class ClaimTrackingQueue(_Queue):
+        def __init__(self):
+            super().__init__()
+            self.claims = 0
+
+        def claim(self, worker_id, *, lease_seconds=60, job_kind=None):
+            self.claims += 1
+            return None
+
+    queue = ClaimTrackingQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a")
+    dispatcher = PausingDispatcher()
+    router = BrowserExecutorRouter(_noop, _ResumeNoop(), worker_id="worker-a")
+    service = BrowserWorkerService(
+        worker, router, dispatcher,
+        tenant_ids=lambda: ("tenant-a",),
+        control_store=control,
+    )
+
+    outcome = asyncio.run(service.run_once())
+
+    assert outcome.status == "paused"
+    assert dispatcher.calls == [("tenant-a", 50, 3)]
+    assert queue.claims == 0
