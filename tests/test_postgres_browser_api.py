@@ -272,15 +272,22 @@ def test_postgres_rate_limiter_is_tenant_user_scoped_and_fixed_window(
         run_store.dsn,
         limits={"browser.run.create": (2, 60)},
     )
-    first = limiter.check("tenant-a", "user-a", "browser.run.create")
-    second = limiter.check("tenant-a", "user-a", "browser.run.create")
-    blocked = limiter.check("tenant-a", "user-a", "browser.run.create")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        concurrent = list(
+            pool.map(
+                lambda _index: limiter.check(
+                    "tenant-a", "user-a", "browser.run.create"
+                ),
+                range(6),
+            )
+        )
     other_user = limiter.check("tenant-a", "user-b", "browser.run.create")
     other_tenant = limiter.check("tenant-b", "user-a", "browser.run.create")
 
-    assert first.allowed and second.allowed
-    assert not blocked.allowed
-    assert 1 <= blocked.retry_after_seconds <= 60
+    assert sum(item.allowed for item in concurrent) == 2
+    blocked = [item for item in concurrent if not item.allowed]
+    assert len(blocked) == 4
+    assert all(1 <= item.retry_after_seconds <= 60 for item in blocked)
     assert other_user.allowed
     assert other_tenant.allowed
 
