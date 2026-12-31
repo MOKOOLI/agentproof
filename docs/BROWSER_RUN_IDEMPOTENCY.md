@@ -1,6 +1,6 @@
 # Browser run idempotency contract
 
-**Status: runtime implementation is in the open follow-up PR and is not yet merged.** Migration 0014 supplies the ledger; the follow-up wires optional `Idempotency-Key` support into the Browser API and SQLite/PostgreSQL run stores. Do not advertise the feature as available until that implementation passes CI and is merged.
+**Status: runtime implementation merged in PR #26.** The optional `Idempotency-Key` contract is available when migration 0014 has been applied and the API database role has the documented SELECT/INSERT grant. This does not lift the separate NO-GO gate for hosted browser execution; per-job OS isolation and enforced network egress are still required.
 
 ## Required request behavior
 
@@ -32,7 +32,7 @@ The SQLite adapter must implement the same observable semantics using a transact
 - Same key across distinct users/tenants does not collide.
 - Parallel requests across separate database connections create exactly one run.
 - A forced failure during the final ledger insert rolls back the run, plan, events, outbox, and ledger as one transaction (PostgreSQL and SQLite).
-- Invalid manifest/consent/plan does not consume the key.
+- Invalid manifest, missing tenant consent, or invalid plan does not consume the key.
 - RLS denies cross-tenant lookup and mutation using a non-owner role without BYPASSRLS.
 - SQLite tests verify same-key replay and changed-body conflict.
 

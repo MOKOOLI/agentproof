@@ -256,6 +256,37 @@ def test_postgres_idempotency_replay_conflict_and_parallel_requests(
 
 
 
+
+def test_invalid_plan_does_not_consume_postgres_idempotency_key(
+    postgres_browser_api,
+) -> None:
+    client, _run_store, _plan_store, _registry, _published = postgres_browser_api
+    headers = {"Idempotency-Key": "invalid-plan-retry-001"}
+    invalid = {
+        "agent_slug": "web-research",
+        "agent_version": "1.0.0",
+        "steps": [
+            {"action": "navigate", "url": "http://docs.example.com/guide"},
+            {"action": "read_page"},
+        ],
+    }
+    rejected = client.post("/v1/browser/runs", json=invalid, headers=headers)
+    assert rejected.status_code == 422
+
+    valid = {
+        **invalid,
+        "steps": [
+            {"action": "navigate", "url": "https://docs.example.com/guide"},
+            {"action": "read_page"},
+        ],
+    }
+    created = client.post("/v1/browser/runs", json=valid, headers=headers)
+    replay = client.post("/v1/browser/runs", json=valid, headers=headers)
+    assert created.status_code == 201
+    assert replay.status_code == 200
+    assert replay.json()["run_id"] == created.json()["run_id"]
+
+
 def test_postgres_idempotency_ledger_failure_rolls_back_run_plan_events_and_outbox(
     postgres_browser_api,
 ) -> None:
