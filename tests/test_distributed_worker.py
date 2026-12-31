@@ -400,3 +400,32 @@ def test_distributed_worker_dead_letters_when_final_ack_is_fenced() -> None:
     assert result.status == "lease_lost"
     assert result.error_code == "lease_fenced"
     assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
+
+
+
+def test_distributed_worker_fails_stop_if_external_cancellation_leaves_executor_alive() -> None:
+    import pytest
+    from agentproof.distributed_worker import ExecutorCancellationTimeout
+
+    queue = FakeQueue()
+    worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
+    release = asyncio.Event()
+
+    async def execute(_job: BrowserJob) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # Simulate an executor that suppresses cancellation during shutdown.
+            await release.wait()
+
+    async def scenario() -> None:
+        task = asyncio.create_task(worker.run_once(execute))
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(
+            ExecutorCancellationTimeout,
+            match="ignored worker shutdown cancellation",
+        ):
+            await task
+
+    asyncio.run(scenario())

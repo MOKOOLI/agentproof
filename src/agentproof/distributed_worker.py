@@ -291,7 +291,15 @@ class LeasedBrowserWorker:
                     pass
             if not execution_task.done():
                 execution_task.cancel()
-                await asyncio.wait({execution_task}, timeout=1.0)
+                stopped, _ = await asyncio.wait({execution_task}, timeout=1.0)
+                if not stopped:
+                    # External task cancellation and unexpected exits must obey
+                    # the same fail-stop rule as lease loss and execution timeout.
+                    # A coroutine that survives cancellation may still control a
+                    # live browser context or perform side effects.
+                    raise ExecutorCancellationTimeout(
+                        "browser executor ignored worker shutdown cancellation; terminate worker process"
+                    )
 
 
     async def run_forever(
