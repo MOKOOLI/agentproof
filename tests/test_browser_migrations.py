@@ -769,6 +769,9 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                 cursor.execute(
                     f'GRANT SELECT, INSERT, UPDATE, DELETE ON "{schema}".agentproof_api_rate_limits TO "{rls_role}"'
                 )
+                cursor.execute(
+                    f'GRANT SELECT ON "{schema}".agentproof_control_plane_flags TO "{rls_role}"'
+                )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'SET LOCAL ROLE "{rls_role}"')
@@ -840,6 +843,19 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                         VALUES (%s, %s, %s, %s, %s, NOW() + INTERVAL '1 day')
                         """,
                         ("tenant-a", "attacker", "c" * 64, "d" * 64, other_run.run_id),
+                    )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'SET LOCAL ROLE "{rls_role}"')
+                cursor.execute(
+                    "SELECT enabled FROM agentproof_control_plane_flags "
+                    "WHERE flag_key='browser_execution_enabled'"
+                )
+                assert cursor.fetchone() == (False,)
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute(
+                        "UPDATE agentproof_control_plane_flags SET enabled=TRUE "
+                        "WHERE flag_key='browser_execution_enabled'"
                     )
     finally:
         with psycopg.connect(DSN, autocommit=True) as connection:
