@@ -136,11 +136,11 @@ def test_platform_separates_api_and_worker_database_credentials(
     assert components.rate_limiter is not None
     assert components.rate_limiter.dsn == "postgresql://api-control-plane-role"
     assert components.plan_store.dsn == "postgresql://api-control-plane-role"
-    assert components.worker_run_store.dsn == "postgresql://browser-worker-role"
-    assert components.worker_plan_store.dsn == "postgresql://browser-worker-role"
-    assert components.worker_approval_store.run_store is components.worker_run_store
-    assert components.worker_resume_store.run_store is components.worker_run_store
-    assert components.worker_resume_store.plan_store is components.worker_plan_store
+    assert components.run_store.dsn == "postgresql://browser-worker-role"
+    assert components.plan_store.dsn == "postgresql://browser-worker-role"
+    assert components.worker_approval_store.run_store is components.run_store
+    assert components.worker_resume_store.run_store is components.run_store
+    assert components.worker_resume_store.plan_store is components.plan_store
     assert components.queue.dsn == "postgresql://browser-worker-role"
     assert queue_options == {
         "connect_timeout": 10,
@@ -150,9 +150,9 @@ def test_platform_separates_api_and_worker_database_credentials(
     assert components.dispatcher.dsn == "postgresql://browser-worker-role"
     assert components.registry.dsn == "postgresql://marketplace-api-role"
     assert components.worker_registry.dsn == "postgresql://marketplace-worker-role"
-    assert components.executor_router.run_executor.run_store is components.worker_run_store
+    assert components.executor_router.run_executor.run_store is components.run_store
     assert components.executor_router.run_executor.registry is components.worker_registry
-    assert components.executor_router.resume_executor.run_store is components.worker_run_store
+    assert components.executor_router.resume_executor.run_store is components.run_store
     assert components.executor_router.resume_executor.registry is components.worker_registry
 
 
@@ -205,8 +205,8 @@ def test_platform_reuses_api_store_objects_when_worker_dsn_is_omitted(
         worker_id="worker-1",
     )
 
-    assert components.worker_run_store is components.run_store
-    assert components.worker_plan_store is components.plan_store
+    assert components.run_store is components.run_store
+    assert components.plan_store is components.plan_store
     assert components.worker_approval_store is components.approval_store
     assert components.worker_resume_store is components.resume_store
 
@@ -318,8 +318,8 @@ def test_worker_only_factory_enforces_durable_control_and_safe_queue_defaults(
         worker_id="worker-a",
     )
 
-    assert components.worker_run_store.dsn == "postgresql://worker-state-role"
-    assert components.worker_plan_store.dsn == "postgresql://worker-state-role"
+    assert components.run_store.dsn == "postgresql://worker-state-role"
+    assert components.plan_store.dsn == "postgresql://worker-state-role"
     assert components.registry.dsn == "postgresql://marketplace-readonly-role"
     assert components.queue.dsn == "postgresql://worker-state-role"
     assert captured["queue_options"] == {
@@ -330,8 +330,8 @@ def test_worker_only_factory_enforces_durable_control_and_safe_queue_defaults(
     service_options = captured["service_options"]
     assert isinstance(service_options, dict)
     assert service_options["control_store"].dsn == "postgresql://worker-state-role"
-    assert components.executor_router.run_executor.run_store is components.worker_run_store
-    assert components.executor_router.resume_executor.run_store is components.worker_run_store
+    assert components.executor_router.run_executor.run_store is components.run_store
+    assert components.executor_router.resume_executor.run_store is components.run_store
     assert components.executor_router.run_executor.registry is components.registry
     assert components.executor_router.resume_executor.registry is components.registry
     assert not hasattr(components, "app")
