@@ -737,6 +737,7 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
 
         run_store = PostgresBrowserRunStore(scoped_dsn)
         run = run_store.create_run("tenant-a", "user-a", "research", "1.0.0")
+        other_run = run_store.create_run("tenant-a", "user-a", "research", "1.0.0")
         key_digest = "a" * 64
         request_digest = "b" * 64
         with psycopg.connect(scoped_dsn) as connection:
@@ -777,7 +778,7 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                             (tenant_id, user_id, key_digest, request_digest, run_id, expires_at)
                         VALUES (%s, %s, %s, %s, %s, NOW() + INTERVAL '1 day')
                         """,
-                        ("tenant-a", "attacker", "c" * 64, "d" * 64, run.run_id),
+                        ("tenant-a", "attacker", "c" * 64, "d" * 64, other_run.run_id),
                     )
     finally:
         with psycopg.connect(DSN, autocommit=True) as connection:
