@@ -198,6 +198,25 @@ def test_worker_control_least_privilege_roles_enforce_database_boundary() -> Non
                     "(control_id, epoch, enabled, reason, actor_id) "
                     "VALUES (1, 2, FALSE, 'controlled pause', 'platform-admin')"
                 )
+                cursor.execute(
+                    "SAVEPOINT denied_control_event_update"
+                )
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute(
+                        "UPDATE agentproof_worker_control_events "
+                        "SET reason = 'rewritten' WHERE epoch = 1"
+                    )
+                cursor.execute("ROLLBACK TO SAVEPOINT denied_control_event_update")
+                cursor.execute("SAVEPOINT denied_control_state_delete")
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute(
+                        "DELETE FROM agentproof_worker_control WHERE control_id = 1"
+                    )
+                cursor.execute("ROLLBACK TO SAVEPOINT denied_control_state_delete")
+                cursor.execute("SAVEPOINT denied_control_schema_ddl")
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute("CREATE TABLE forbidden_runtime_ddl (id INTEGER)")
+                cursor.execute("ROLLBACK TO SAVEPOINT denied_control_schema_ddl")
 
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
