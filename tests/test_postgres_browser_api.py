@@ -264,11 +264,8 @@ def test_postgres_idempotency_ledger_failure_rolls_back_run_plan_events_and_outb
         with connection.cursor() as cursor:
             cursor.execute(
                 """CREATE FUNCTION agentproof_fail_idempotency_insert()
-                RETURNS trigger LANGUAGE plpgsql AS $
-                BEGIN
-                    RAISE EXCEPTION 'forced idempotency ledger failure';
-                END;
-                $"""
+                RETURNS trigger LANGUAGE plpgsql AS
+                'BEGIN RAISE EXCEPTION ''forced idempotency ledger failure''; END;'"""
             )
             cursor.execute(
                 """CREATE TRIGGER fail_browser_idempotency_insert
