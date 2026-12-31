@@ -126,3 +126,20 @@ points, not capacity guarantees; tune them with measured browser workloads.
 The LimitRange caps per-container resources even if a future launcher submits
 a malformed Pod. Tenant-specific concurrency and usage quotas still belong
 in the trusted control plane and must be enforced before Pod creation.
+
+
+## Applying the static policy base
+
+The Kustomize base includes namespace security labels, aggregate resource
+bounds, and the sandbox/gateway NetworkPolicies:
+
+```sh
+kubectl apply -k deploy/kubernetes/
+```
+
+This deliberately does **not** apply `browser-sandbox-pod.yaml`: it contains
+a placeholder image digest and a per-run Secret name and is input to the
+future trusted launcher only. The Kustomize base also does not deploy an
+egress proxy or launcher. Verify that the gateway is deployed and healthy
+before admitting any browser jobs; a missing gateway must cause execution to
+fail closed, not trigger a direct-network fallback.
