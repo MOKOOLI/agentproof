@@ -1,0 +1,78 @@
+# Kubernetes per-job browser sandbox contract
+
+These manifests are a hardened starting point for a deployment-owned launcher.
+They do **not** make AgentProof production-ready by themselves and are not
+mounted or invoked by the library today.
+
+## Required deployment wiring
+
+1. Run one disposable Pod per browser run. Generate a unique name, bind it to
+   one tenant/run, and delete it after success, failure, cancellation, lease
+   loss, or timeout. Never reuse a Pod across jobs.
+2. Require the configured sandbox RuntimeClass (the example uses `gvisor`).
+   If the RuntimeClass is missing or admission rejects it, fail the job. Never
+   retry without the runtime class or weaken the security context.
+3. Replace the example image with a verified immutable digest. Validate the
+   image signature/provenance in the deployment pipeline. The command must be
+   a fixed deployment-owned one-job entrypoint; job plans cannot supply a
+   command, image, volume, environment variable, or runtime option.
+4. Create a unique, short-lived, read-only capability secret for the run.
+   Mount only that file; do not put credentials in environment variables,
+   command arguments, logs, or artifacts. Delete the Secret with the Pod.
+5. Apply both NetworkPolicies and verify that the cluster CNI actually enforces
+   them. The browser may connect only to the dedicated gateway on TCP/3128.
+   It must not use cluster DNS; the gateway performs DNS resolution and
+   destination/IP validation itself.
+6. Configure an external supervisor deadline. On cancellation or timeout,
+   terminate the Pod, wait only a bounded grace period, force-delete it, and
+   verify that the container and network namespace are gone.
+7. Keep the control plane, queue, database, metadata service, and egress
+   gateway credentials outside the browser Pod. The browser receives no
+   Kubernetes service-account token and no host mounts/devices.
+
+## Mandatory cluster admission and runtime checks
+
+The Pod template sets non-root UID/GID 10001, RuntimeDefault seccomp,
+no privilege escalation, no capabilities, read-only root filesystem,
+bounded CPU/memory/ephemeral storage, bounded tmpfs, no host namespaces, and
+no service-account token. Enforce equivalent restrictions in admission policy
+(e.g. ValidatingAdmissionPolicy or Gatekeeper/Kyverno) so a future launcher
+cannot accidentally omit them.
+
+The RuntimeClass is a hard requirement. Confirm its handler is backed by an
+audited sandbox runtime and that node configuration, kernel, and runtime
+versions are patched. A Kubernetes NetworkPolicy is only as strong as the CNI
+implementation and its configuration. Verify policy enforcement from inside
+a real sandbox; do not infer it from successful manifest application.
+
+## Required adversarial deployment tests
+
+Run these tests from inside a disposable browser Pod in a staging cluster:
+
+- direct IPv4/IPv6 TCP to public addresses is blocked;
+- UDP, QUIC, DNS (UDP/TCP 53), and arbitrary ports are blocked;
+- only the designated gateway address and TCP/3128 are reachable;
+- loopback, RFC1918, link-local, multicast, IPv4-mapped IPv6, and cloud
+  metadata destinations cannot be reached through the gateway;
+- redirect chains and DNS rebinding cannot escape the per-run destination
+  policy; the gateway re-resolves and validates every connection;
+- the Pod cannot access the Kubernetes API, control plane, queue, database,
+  node services, host paths, or metadata endpoints;
+- CPU, memory, PID, storage, and wall-clock limits are actually enforced;
+- cancellation, worker death, and lease loss remove the entire Pod and its
+  temporary Secret within the documented deadline;
+- two sequential runs receive distinct Pods and no browser state, files,
+  cookies, cache, or credentials survive between them.
+
+Record cluster version, CNI and version, RuntimeClass handler, image digest,
+admission policy revision, test output, and cleanup latency with each release
+candidate. A manifest diff or unit test is not deployment evidence.
+
+## Fail-closed rule
+
+Do not enable hosted browser execution unless the deployment has a verified
+per-job launcher, enforced network isolation, egress gateway integration,
+external kill supervision, and passing adversarial tests. If the RuntimeClass,
+NetworkPolicy enforcement, gateway, or supervisor is unavailable, refuse to
+start the browser job. Keep the public service NO-GO until the production
+readiness gates are independently evidenced.
