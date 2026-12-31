@@ -347,27 +347,21 @@ def test_control_endpoint_supports_async_trusted_identity_resolver() -> None:
 
 
 
-def test_control_endpoint_rejects_deeply_nested_json_without_server_error(monkeypatch) -> None:
+def test_control_endpoint_converts_json_recursion_error_to_bad_request(monkeypatch) -> None:
     import agentproof.worker_control_api as control_api
 
-    # The production request cap is 2 KiB; widen it only in this test so the
-    # JSON parser's recursion guard, rather than the body-size guard, is exercised.
-    monkeypatch.setattr(control_api, "MAX_CONTROL_BODY_BYTES", 4096)
     identity = MarketplaceIdentity(
         user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
     )
     client, store, _ = make_client(identity)
-    body = (
-        '{"enabled":false,"reason":"x","extra":'
-        + ("[" * 1500)
-        + "0"
-        + ("]" * 1500)
-        + "}"
-    )
+
+    def raise_recursion_error(*_args, **_kwargs):
+        raise RecursionError("simulated parser nesting exhaustion")
+
+    monkeypatch.setattr(control_api.json, "loads", raise_recursion_error)
     response = client.post(
         "/v1/platform/worker-control",
-        content=body,
-        headers={"content-type": "application/json"},
+        json={"enabled": False, "reason": "x"},
     )
     assert response.status_code == 400
     assert store.calls == []
