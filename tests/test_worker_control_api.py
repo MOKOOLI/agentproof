@@ -347,7 +347,12 @@ def test_control_endpoint_supports_async_trusted_identity_resolver() -> None:
 
 
 
-def test_control_endpoint_rejects_deeply_nested_json_without_server_error() -> None:
+def test_control_endpoint_rejects_deeply_nested_json_without_server_error(monkeypatch) -> None:
+    import agentproof.worker_control_api as control_api
+
+    # The production request cap is 2 KiB; widen it only in this test so the
+    # JSON parser's recursion guard, rather than the body-size guard, is exercised.
+    monkeypatch.setattr(control_api, "MAX_CONTROL_BODY_BYTES", 4096)
     identity = MarketplaceIdentity(
         user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
     )
