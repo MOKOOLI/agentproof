@@ -510,14 +510,6 @@ def test_durable_pause_cancels_active_executor_at_heartbeat_boundary() -> None:
                 cancelled.set()
                 raise
 
-        async def pause_control() -> None:
-            with psycopg.connect(scoped_dsn) as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        "UPDATE agentproof_worker_control "
-                        "SET enabled = FALSE, epoch = 2 WHERE control_id = 1"
-                    )
-
         async def scenario():
             task = asyncio.create_task(worker.run_once(executor))
             await asyncio.wait_for(started.wait(), timeout=2)
