@@ -147,7 +147,11 @@ def create_worker_control_router(
         raise ValueError("control_store must provide read_state and set_enabled")
     if not callable(identity_resolver):
         raise ValueError("identity_resolver must be callable")
-    if (\n        not isinstance(platform_tenant_id, str)\n        or not platform_tenant_id.strip()\n        or len(platform_tenant_id) > 256\n    ):
+    if (
+        not isinstance(platform_tenant_id, str)
+        or not platform_tenant_id.strip()
+        or len(platform_tenant_id) > 256
+    ):
         raise ValueError("platform_tenant_id must be a non-empty trusted identifier")
     if type(rate_limiter) is not PostgresBrowserRateLimiter:
         raise ValueError("rate_limiter must be a shared PostgresBrowserRateLimiter")
