@@ -35,6 +35,7 @@ def create_browser_router(
     approval_store: Any | None = None,
     resume_store: Any | None = None,
     plan_store: Any | None = None,
+    rate_limiter: Any | None = None,
 ) -> Any:
     """Create an authenticated browser-run API router.
 
@@ -61,6 +62,8 @@ def create_browser_router(
         approvals = approval_store
     if approvals.run_store is not run_store:
         raise ValueError("approval_store must use the same run_store")
+    if rate_limiter is not None and not callable(getattr(rate_limiter, "check", None)):
+        raise ValueError("rate_limiter must provide check(tenant_id, user_id, bucket)")
 
     async def resolve_identity(request: Any) -> tuple[MarketplaceIdentity, str]:
         try:
@@ -90,6 +93,23 @@ def create_browser_router(
             "created_at": event.created_at,
         }
 
+    def enforce_rate_limit(
+        identity: MarketplaceIdentity, tenant_id: str, bucket: str
+    ) -> None:
+        if rate_limiter is None:
+            return
+        decision = rate_limiter.check(tenant_id, identity.user_id, bucket)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="API rate limit exceeded",
+                headers={
+                    "Retry-After": str(decision.retry_after_seconds),
+                    "X-RateLimit-Limit": str(decision.limit),
+                    "X-RateLimit-Remaining": "0",
+                },
+            )
+
     def can_access_run(identity: MarketplaceIdentity, run: Any) -> bool:
         return run.created_by == identity.user_id or bool(
             {"tenant_admin", "admin"}.intersection(identity.roles)
@@ -108,6 +128,7 @@ def create_browser_router(
         request: Request, payload: dict[str, Any]
     ) -> Any:
         identity, tenant_id = await resolve_identity(request)
+        enforce_rate_limit(identity, tenant_id, "browser.run.create")
         replayed = False
         idempotency_key = request.headers.get("idempotency-key")
         if idempotency_key is not None and not re.fullmatch(
@@ -507,6 +528,7 @@ def create_browser_router(
     @router.post("/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
+        enforce_rate_limit(identity, tenant_id, "browser.run.cancel")
         authorized_run(identity, tenant_id, run_id)
         try:
             run = run_store.request_cancel(tenant_id, run_id)
@@ -522,6 +544,7 @@ def create_browser_router(
         run_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
+        enforce_rate_limit(identity, tenant_id, "browser.approval.request")
         allowed = {"step_index", "action", "resource"}
         if set(payload) != allowed:
             raise HTTPException(
@@ -556,6 +579,7 @@ def create_browser_router(
         approval_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
+        enforce_rate_limit(identity, tenant_id, "browser.run.resume")
         if not {"tenant_admin", "admin"}.intersection(identity.roles):
             raise HTTPException(
                 status_code=403,
@@ -591,6 +615,7 @@ def create_browser_router(
         approval_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
+        enforce_rate_limit(identity, tenant_id, "browser.approval.decide")
         if not {"tenant_admin", "admin"}.intersection(identity.roles):
             raise HTTPException(status_code=403, detail="Tenant administrator approval role required")
         allowed = {"decision", "request_digest", "reason"}

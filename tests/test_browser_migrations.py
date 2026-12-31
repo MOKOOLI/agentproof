@@ -734,11 +734,16 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
         idempotency = (
             root / "migrations" / "0014_browser_run_idempotency.sql"
         ).read_text(encoding="utf-8")
+        rate_limits = (
+            root / "migrations" / "0015_api_rate_limits.sql"
+        ).read_text(encoding="utf-8")
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(control_plane)
                 cursor.execute(idempotency)
                 cursor.execute(idempotency)
+                cursor.execute(rate_limits)
+                cursor.execute(rate_limits)
 
         run_store = PostgresBrowserRunStore(scoped_dsn)
         run = run_store.create_run("tenant-a", "user-a", "research", "1.0.0")
@@ -750,6 +755,9 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                 cursor.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{rls_role}"')
                 cursor.execute(
                     f'GRANT SELECT, INSERT ON "{schema}".agentproof_browser_idempotency TO "{rls_role}"'
+                )
+                cursor.execute(
+                    f'GRANT SELECT, INSERT, UPDATE, DELETE ON "{schema}".agentproof_api_rate_limits TO "{rls_role}"'
                 )
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
@@ -773,6 +781,18 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                 assert cursor.fetchone() == (
                     "user-a", key_digest, request_digest, run.run_id
                 )
+                cursor.execute(
+                    """
+                    INSERT INTO agentproof_api_rate_limits
+                        (tenant_id, user_id, bucket, window_started_at, request_count)
+                    VALUES (%s, %s, %s, NOW(), 1)
+                    """,
+                    ("tenant-a", "user-a", "browser.run.create"),
+                )
+                cursor.execute(
+                    "SELECT user_id, bucket, request_count FROM agentproof_api_rate_limits"
+                )
+                assert cursor.fetchone() == ("user-a", "browser.run.create", 1)
 
         # FORCE ROW LEVEL SECURITY must hide the record when the tenant context changes.
         with psycopg.connect(scoped_dsn) as connection:
@@ -784,6 +804,24 @@ def test_browser_idempotency_migration_is_repeatable_and_tenant_isolated() -> No
                 )
                 cursor.execute("SELECT COUNT(*) FROM agentproof_browser_idempotency")
                 assert cursor.fetchone()[0] == 0
+                cursor.execute("SELECT COUNT(*) FROM agentproof_api_rate_limits")
+                assert cursor.fetchone()[0] == 0
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cursor.execute(
+                        """
+                        INSERT INTO agentproof_api_rate_limits
+                            (tenant_id, user_id, bucket, window_started_at, request_count)
+                        VALUES (%s, %s, %s, NOW(), 1)
+                        """,
+                        ("tenant-a", "attacker", "browser.run.create"),
+                    )
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(f'SET LOCAL ROLE "{rls_role}"')
+                cursor.execute(
+                    "SELECT set_config('agentproof.tenant_id', %s, true)",
+                    ("tenant-b",),
+                )
                 with pytest.raises(psycopg.errors.InsufficientPrivilege):
                     cursor.execute(
                         """

@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agentproof.browser_api import create_browser_router
+from agentproof.api_rate_limits import SQLiteBrowserRateLimiter
 from agentproof.browser_runs import BrowserRunStatus, SQLiteBrowserRunStore
 from agentproof.manifest import AgentManifest
 from agentproof.marketplace_api import MarketplaceIdentity
@@ -174,6 +175,38 @@ def test_idempotency_replays_conflicts_and_is_user_scoped(browser_api) -> None:
     assert (run_count, ledger_count, event_count) == (3, 3, 3)
 
 
+
+
+
+def test_browser_api_rate_limit_returns_429_and_retry_after(browser_api) -> None:
+    _client, run_store, registry, _published = browser_api
+    limiter = SQLiteBrowserRateLimiter(
+        run_store.database,
+        limits={"browser.run.create": (1, 60)},
+    )
+    identity = MarketplaceIdentity(
+        user_id="user-a",
+        publisher_id="publisher-one",
+        tenant_id="tenant-a",
+        roles=("publisher",),
+    )
+    app = FastAPI()
+    app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda _request: identity,
+            rate_limiter=limiter,
+        )
+    )
+    client = TestClient(app)
+    body = {"agent_slug": "web-research", "agent_version": "1.0.0"}
+
+    first = client.post("/v1/browser/runs", json=body)
+    limited = client.post("/v1/browser/runs", json=body)
+    assert first.status_code == 201
+    assert limited.status_code == 429
+    assert 1 <= int(limited.headers["Retry-After"]) <= 60
 
 
 def test_invalid_manifest_and_missing_consent_do_not_consume_idempotency_key(
