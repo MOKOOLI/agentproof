@@ -364,6 +364,7 @@ def create_api_platform(
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
     rate_limiter = PostgresBrowserRateLimiter(dsn, connect_timeout=connect_timeout)
+    execution_gate = PostgresBrowserExecutionGate(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -390,6 +391,7 @@ def create_api_platform(
             resume_store,
             plan_store=plan_store,
             rate_limiter=rate_limiter,
+            execution_enabled=execution_gate.is_enabled,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))
@@ -480,6 +482,7 @@ def create_worker_platform(
         raise ValueError("worker_id must be a non-empty string")
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    execution_gate = PostgresBrowserExecutionGate(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
