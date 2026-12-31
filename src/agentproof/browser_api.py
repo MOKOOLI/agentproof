@@ -42,8 +42,8 @@ def create_browser_router(
     manifest digest. Identity and tenant values are never accepted from JSON.
     """
     try:
-        from fastapi import APIRouter, HTTPException, Request, Response
-        from fastapi.responses import StreamingResponse
+        from fastapi import APIRouter, HTTPException, Request
+        from fastapi.responses import JSONResponse, StreamingResponse
     except ImportError as exc:
         raise RuntimeError(
             "Browser API support requires FastAPI. Install agentproof[marketplace-api]."
@@ -105,9 +105,10 @@ def create_browser_router(
 
     @router.post("/runs", status_code=201)
     async def create_run(
-        request: Request, payload: dict[str, Any], response: Response
-    ) -> dict[str, Any]:
+        request: Request, payload: dict[str, Any]
+    ) -> Any:
         identity, tenant_id = await resolve_identity(request)
+        replayed = False
         idempotency_key = request.headers.get("idempotency-key")
         if idempotency_key is not None and not re.fullmatch(
             r"[A-Za-z0-9._~:-]{1,128}", idempotency_key, flags=re.ASCII
@@ -253,7 +254,7 @@ def create_browser_router(
                         **budgets,
                     )
                     if replayed:
-                        response.status_code = 200
+                        replayed = True
                 else:
                     run, plan = create_with_plan(
                         tenant_id,
@@ -271,7 +272,7 @@ def create_browser_router(
                     "manifest_digest": plan.manifest_digest,
                     "step_count": len(plan.steps),
                 }
-                return body
+                return JSONResponse(status_code=200, content=body) if replayed else body
             if idempotency_key is not None:
                 key_digest = hashlib.sha256(idempotency_key.encode("ascii")).hexdigest()
                 canonical_request = {
@@ -309,7 +310,7 @@ def create_browser_router(
                     **budgets,
                 )
                 if replayed:
-                    response.status_code = 200
+                    replayed = True
             else:
                 run = run_store.create_run(
                     tenant_id,
@@ -326,7 +327,8 @@ def create_browser_router(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return asdict(run)
+        body = asdict(run)
+        return JSONResponse(status_code=200, content=body) if replayed else body
 
     @router.get("/runs")
     async def list_runs(
