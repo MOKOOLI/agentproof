@@ -226,7 +226,8 @@ def test_management_http_api_mutates_postgres_and_records_authenticated_actor() 
                 )
                 cursor.execute(migration)
         store = PostgresWorkerControlStore(scoped_dsn)
-        fixed_clock = lambda: datetime(2026, 12, 31, tzinfo=UTC)
+        def fixed_clock() -> datetime:
+            return datetime(2026, 12, 31, tzinfo=UTC)
         limiter = PostgresBrowserRateLimiter(
             scoped_dsn, limits={"worker.control": (10, 60)}, clock=fixed_clock
         )
