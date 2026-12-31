@@ -38,7 +38,7 @@ not provide a production runtime context factory or sandbox launcher.
   browser isolation guarantee;
 - provision or supervise the API/worker infrastructure.
 
-Apply migrations 0001 through 0013 in numeric order before startup. Migration
+Apply all ordered migrations 0001 through 0016 in numeric order before startup. Migration
 0001 creates the shared queue table; the queue adapter checks for the table
 and does not create or alter schema at runtime. Restrict membership-table
 access to the dedicated authentication service role. Do not give membership
