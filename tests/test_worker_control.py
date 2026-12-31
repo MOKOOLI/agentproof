@@ -63,6 +63,10 @@ def test_worker_control_state_is_durable_audited_and_epoch_fenced() -> None:
                     (2, False, "platform-admin-1"),
                     (3, True, "platform-admin-1"),
                 ]
+                with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+                    cursor.execute(
+                        "UPDATE agentproof_worker_control_events SET reason='tampered' WHERE epoch=2"
+                    )
 
         # Concurrent state changes serialize on the singleton row; each
         # accepted transition receives a unique, monotonic epoch.

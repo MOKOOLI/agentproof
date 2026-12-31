@@ -27,3 +27,19 @@ CREATE TABLE IF NOT EXISTS agentproof_worker_control_events (
 
 CREATE INDEX IF NOT EXISTS idx_agentproof_worker_control_events_created
     ON agentproof_worker_control_events(created_at DESC);
+
+-- Prevent ordinary application roles from rewriting or deleting audit history.
+CREATE OR REPLACE FUNCTION agentproof_reject_worker_control_event_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'worker control audit events are immutable';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS agentproof_worker_control_events_immutable
+    ON agentproof_worker_control_events;
+CREATE TRIGGER agentproof_worker_control_events_immutable
+    BEFORE UPDATE OR DELETE ON agentproof_worker_control_events
+    FOR EACH ROW EXECUTE FUNCTION agentproof_reject_worker_control_event_mutation();
