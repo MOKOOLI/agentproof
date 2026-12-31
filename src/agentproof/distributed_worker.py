@@ -195,6 +195,7 @@ class LeasedBrowserWorker:
                 stop.set()
                 lease_lost = await heartbeat_task
                 if lease_lost:
+                    await self._mark_fenced_job_terminal(job, token)
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 accepted = await asyncio.to_thread(
                     self.queue.fail,
@@ -223,6 +224,7 @@ class LeasedBrowserWorker:
                 stop.set()
                 lease_lost = await heartbeat_task
                 if lease_lost:
+                    await self._mark_fenced_job_terminal(job, token)
                     return WorkerOutcome("lease_lost", job, "lease_fenced")
                 retryable = bool(self.retry_classifier(exc))
                 accepted = await asyncio.to_thread(
@@ -245,6 +247,7 @@ class LeasedBrowserWorker:
             stop.set()
             lease_lost = await heartbeat_task
             if lease_lost:
+                await self._mark_fenced_job_terminal(job, token)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
             acknowledged = await asyncio.to_thread(
                 self.queue.acknowledge, job.job_id, self.worker_id, token
