@@ -24,6 +24,7 @@ from agentproof.postgres_browser_plans import PostgresBrowserPlanStore
 from agentproof.postgres_browser_resume import PostgresBrowserApprovalResumeStore
 from agentproof.postgres_browser_runs import PostgresBrowserRunStore
 from agentproof.postgres_memberships import PostgresMembershipStore
+from agentproof.postgres_worker_control import PostgresWorkerControlStore
 from agentproof.postgres_registry import PostgresAgentRegistry
 from agentproof.trusted_browser_executor import RuntimeContextFactory, TrustedBrowserExecutor
 from agentproof.trusted_browser_resume_executor import TrustedBrowserResumeExecutor
@@ -52,6 +53,7 @@ class PlatformComponents:
     oidc_authenticator: OIDCAuthenticator | None = None
     membership_store: Any | None = None
     rate_limiter: PostgresBrowserRateLimiter | None = None
+    worker_control_store: PostgresWorkerControlStore | None = None
 
 
 def _optional_dsn(name: str, value: str | None) -> str | None:
@@ -153,8 +155,13 @@ def create_platform(
         )
     )
 
-    queue = PostgresBrowserJobQueue(
+    worker_control_store = PostgresWorkerControlStore(
         worker_state_dsn, connect_timeout=connect_timeout
+    )
+    queue = PostgresBrowserJobQueue(
+        worker_state_dsn,
+        connect_timeout=connect_timeout,
+        worker_control_table="agentproof_worker_control",
     )
     dispatcher = PostgresBrowserOutboxDispatcher(
         worker_state_dsn, connect_timeout=connect_timeout
@@ -184,6 +191,7 @@ def create_platform(
         dispatcher,
         tenant_ids=tenant_ids,
         idle_sleep_seconds=idle_sleep_seconds,
+        worker_control_store=worker_control_store,
     )
 
     try:
@@ -225,6 +233,7 @@ def create_platform(
         executor_router=executor_router,
         worker_service=worker_service,
         rate_limiter=rate_limiter,
+        worker_control_store=worker_control_store,
     )
 
 

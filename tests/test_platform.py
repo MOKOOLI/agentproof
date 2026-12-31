@@ -99,6 +99,10 @@ def test_platform_separates_api_and_worker_database_credentials(
         platform_module, "PostgresBrowserJobQueue", lambda dsn, **_kwargs: FakeRunStore(dsn)
     )
     monkeypatch.setattr(
+        platform_module, "PostgresWorkerControlStore",
+        lambda dsn, **_kwargs: FakeRunStore(dsn),
+    )
+    monkeypatch.setattr(
         platform_module,
         "PostgresBrowserOutboxDispatcher",
         lambda dsn, **_kwargs: FakeRunStore(dsn),

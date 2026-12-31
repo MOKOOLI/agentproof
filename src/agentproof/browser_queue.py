@@ -42,6 +42,7 @@ class PostgresBrowserJobQueue:
         *,
         connect_timeout: int = 10,
         table_name: str = "agentproof_browser_jobs",
+        worker_control_table: str | None = None,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("dsn must be a non-empty PostgreSQL connection string")
@@ -61,7 +62,13 @@ class PostgresBrowserJobQueue:
             ) from exc
         self.dsn = dsn
         self.connect_timeout = connect_timeout
+        if worker_control_table is not None and (
+            not isinstance(worker_control_table, str)
+            or not re.fullmatch(r"agentproof_[a-z0-9_]{1,40}", worker_control_table)
+        ):
+            raise ValueError("worker_control_table must be a valid agentproof_ SQL identifier")
         self.table_name = table_name
+        self.worker_control_table = worker_control_table
         self._connect: Any = psycopg.connect
         # Runtime roles must not need CREATE/ALTER privileges. The queue schema
         # and indexes are migration-managed; fail early if migrations are missing.
@@ -74,6 +81,13 @@ class PostgresBrowserJobQueue:
                         f"PostgreSQL queue table {table_name} is missing; "
                         "apply the ordered AgentProof migrations first"
                     )
+                if worker_control_table is not None:
+                    cursor.execute("SELECT to_regclass(%s)", (worker_control_table,))
+                    control_relation = cursor.fetchone()
+                    if control_relation is None or control_relation[0] is None:
+                        raise RuntimeError(
+                            "worker control table is missing; apply migration 0016 first"
+                        )
 
     @staticmethod
     def _positive_int(name: str, value: int, maximum: int) -> None:
@@ -267,6 +281,19 @@ class PostgresBrowserJobQueue:
         )
         with self._connect(self.dsn, connect_timeout=self.connect_timeout) as connection:
             with connection.cursor() as cursor:
+                if self.worker_control_table is not None:
+                    # Lock the singleton control row in the same transaction
+                    # as claim. A concurrent disable either wins first (and
+                    # blocks this claim) or waits, then fences this new lease.
+                    cursor.execute(
+                        f"SELECT enabled FROM {self.worker_control_table} "
+                        "WHERE control_id = 1 FOR SHARE"
+                    )
+                    control = cursor.fetchone()
+                    if control is None:
+                        raise RuntimeError("worker control singleton row is missing")
+                    if not bool(control[0]):
+                        return None
                 cursor.execute(
                     f"""
                     WITH candidate AS (

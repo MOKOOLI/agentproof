@@ -30,6 +30,10 @@ class OutboxDispatcher(Protocol):
 TenantProvider = Callable[[], Iterable[str]]
 
 
+class WorkerControlReader(Protocol):
+    def read_state(self) -> Any: ...
+
+
 class BrowserWorkerService:
     """Dispatch trusted outbox rows and consume jobs with one configured worker.
 
@@ -50,6 +54,7 @@ class BrowserWorkerService:
         idle_sleep_seconds: float = 1.0,
         reap_batch_size: int = 100,
         max_jobs_per_cycle: int = 10,
+        worker_control_store: WorkerControlReader | None = None,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
             raise ValueError("worker must be a LeasedBrowserWorker")
@@ -86,6 +91,13 @@ class BrowserWorkerService:
         self.idle_sleep_seconds = float(idle_sleep_seconds)
         self.reap_batch_size = reap_batch_size
         self.max_jobs_per_cycle = max_jobs_per_cycle
+        self.worker_control_store = worker_control_store
+
+    async def _admission_enabled(self) -> bool:
+        if self.worker_control_store is None:
+            return True
+        state = await asyncio.to_thread(self.worker_control_store.read_state)
+        return bool(state.enabled)
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
@@ -125,7 +137,9 @@ class BrowserWorkerService:
         return recovered
 
     async def dispatch_once(self) -> int:
-        """Dispatch pending outbox rows for the configured trusted tenants."""
+        """Dispatch pending outbox rows only while durable admission is enabled."""
+        if not await self._admission_enabled():
+            return 0
         total = 0
         for tenant_id in self._trusted_tenants():
             dispatched = await asyncio.to_thread(
@@ -146,7 +160,11 @@ class BrowserWorkerService:
     async def run_once(self) -> WorkerOutcome:
         """Dispatch outbox rows, then consume at most one leased queue job."""
         await self.reap_expired_once()
+        if not await self._admission_enabled():
+            return WorkerOutcome("paused", None)
         await self.dispatch_once()
+        if not await self._admission_enabled():
+            return WorkerOutcome("paused", None)
         return await self.worker.run_once(self.executor)
 
     async def run_batch(
@@ -162,10 +180,14 @@ class BrowserWorkerService:
         if stop_event is not None and not isinstance(stop_event, asyncio.Event):
             raise ValueError("stop_event must be an asyncio.Event")
         await self.reap_expired_once()
+        if not await self._admission_enabled():
+            return ()
         await self.dispatch_once()
         outcomes: list[WorkerOutcome] = []
         for _ in range(limit):
             if stop_event is not None and stop_event.is_set():
+                break
+            if not await self._admission_enabled():
                 break
             outcome = await self.worker.run_once(self.executor)
             if outcome.job is None:
