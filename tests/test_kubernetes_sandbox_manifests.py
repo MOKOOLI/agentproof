@@ -81,3 +81,26 @@ def test_browser_network_policy_is_default_deny_with_gateway_exception() -> None
     assert peer["podSelector"]["matchLabels"] == {
         "agentproof.io/role": "egress-gateway"
     }
+
+
+def test_egress_gateway_accepts_only_sandbox_ingress_on_proxy_port() -> None:
+    documents = _documents("egress-gateway-network-policy.yaml")
+    assert len(documents) == 1
+    policy = documents[0]
+    spec = policy["spec"]
+    assert isinstance(spec, dict)
+    assert spec["policyTypes"] == ["Ingress"]
+    assert spec["podSelector"]["matchLabels"] == {
+        "agentproof.io/role": "egress-gateway"
+    }
+    rules = spec["ingress"]
+    assert isinstance(rules, list) and len(rules) == 1
+    rule = rules[0]
+    assert rule["ports"] == [{"protocol": "TCP", "port": 3128}]
+    peer = rule["from"][0]
+    assert peer["namespaceSelector"]["matchLabels"] == {
+        "agentproof.io/network-zone": "browser-sandboxes"
+    }
+    assert peer["podSelector"]["matchLabels"] == {
+        "agentproof.io/run-sandbox": "true"
+    }
