@@ -161,6 +161,8 @@ class BrowserWorkerService:
             return 0
         total = 0
         for tenant_id in self._trusted_tenants():
+            if not self.admission_gate.is_enabled:
+                break
             dispatched = await asyncio.to_thread(
                 self.dispatcher.dispatch_pending,
                 tenant_id,

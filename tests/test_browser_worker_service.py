@@ -8,7 +8,7 @@ import pytest
 from agentproof.browser_executor_router import BrowserExecutorRouter
 from agentproof.browser_queue import BrowserJob
 from agentproof.distributed_worker import LeasedBrowserWorker
-from agentproof.browser_worker_service import BrowserWorkerService
+from agentproof.browser_worker_service import BrowserWorkerService, WorkerAdmissionGate
 
 
 class _Queue:
@@ -303,7 +303,6 @@ def test_admission_gate_stops_a_batch_between_jobs():
     queue = MultiQueue()
     worker = LeasedBrowserWorker(queue, worker_id="worker-a", lease_seconds=3)
     dispatcher = _Dispatcher()
-    from agentproof.browser_worker_service import WorkerAdmissionGate
     gate = WorkerAdmissionGate()
     observed = []
 
