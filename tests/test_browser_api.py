@@ -136,6 +136,31 @@ def test_idempotency_replays_conflicts_and_is_user_scoped(browser_api) -> None:
     assert other.status_code == 201
     assert other.json()["run_id"] != first.json()["run_id"]
 
+    registry.grant_installation_consent(
+        "tenant-b",
+        "web-research",
+        "1.0.0",
+        authenticated_user_id="user-a",
+        expected_manifest_digest=_published.manifest_digest,
+    )
+    tenant_app = FastAPI()
+    tenant_app.include_router(
+        create_browser_router(
+            run_store,
+            registry,
+            lambda _request: MarketplaceIdentity(
+                user_id="user-a", tenant_id="tenant-b", roles=("member",)
+            ),
+        )
+    )
+    other_tenant = TestClient(tenant_app).post(
+        "/v1/browser/runs", json=body, headers=headers
+    )
+    assert other_tenant.status_code == 201
+    assert other_tenant.json()["run_id"] not in {
+        first.json()["run_id"], other.json()["run_id"]
+    }
+
     with sqlite3.connect(run_store.database) as connection:
         run_count = connection.execute(
             "SELECT COUNT(*) FROM agentproof_browser_runs"
@@ -146,8 +171,62 @@ def test_idempotency_replays_conflicts_and_is_user_scoped(browser_api) -> None:
         event_count = connection.execute(
             "SELECT COUNT(*) FROM agentproof_browser_run_events"
         ).fetchone()[0]
-    assert (run_count, ledger_count, event_count) == (2, 2, 2)
+    assert (run_count, ledger_count, event_count) == (3, 3, 3)
 
+
+
+
+def test_invalid_manifest_and_missing_consent_do_not_consume_idempotency_key(
+    tmp_path,
+) -> None:
+    registry = SQLiteAgentRegistry(tmp_path / "marketplace.sqlite")
+    manifest = make_manifest()
+    published = registry.publish(
+        manifest,
+        make_package(manifest),
+        authenticated_publisher_id="publisher-one",
+    )
+    run_store = SQLiteBrowserRunStore(tmp_path / "runs.sqlite")
+    identity = MarketplaceIdentity(
+        user_id="user-a",
+        publisher_id="publisher-one",
+        tenant_id="tenant-a",
+        roles=("member",),
+    )
+    app = FastAPI()
+    app.include_router(create_browser_router(run_store, registry, lambda _request: identity))
+    client = TestClient(app)
+    headers = {"Idempotency-Key": "consent-retry-001"}
+    body = {"agent_slug": "web-research", "agent_version": "1.0.0"}
+
+    missing_manifest = client.post(
+        "/v1/browser/runs",
+        json={**body, "agent_version": "9.9.9"},
+        headers=headers,
+    )
+    assert missing_manifest.status_code == 404
+
+    missing_consent = client.post("/v1/browser/runs", json=body, headers=headers)
+    assert missing_consent.status_code == 403
+
+    registry.grant_installation_consent(
+        "tenant-a",
+        manifest.slug,
+        manifest.version,
+        authenticated_user_id="user-a",
+        expected_manifest_digest=published.manifest_digest,
+    )
+    created = client.post("/v1/browser/runs", json=body, headers=headers)
+    replay = client.post("/v1/browser/runs", json=body, headers=headers)
+    assert created.status_code == 201
+    assert replay.status_code == 200
+    assert replay.json()["run_id"] == created.json()["run_id"]
+
+    with sqlite3.connect(run_store.database) as connection:
+        ledger_count = connection.execute(
+            "SELECT COUNT(*) FROM agentproof_browser_idempotency"
+        ).fetchone()[0]
+    assert ledger_count == 1
 
 
 def test_sqlite_idempotency_ledger_failure_rolls_back_run_and_event(browser_api) -> None:
