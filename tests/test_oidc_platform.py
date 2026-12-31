@@ -112,6 +112,11 @@ def patch_platform_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(
         platform_module,
+        "PostgresWorkerControlStore",
+        lambda dsn, **_kwargs: FakeStore(dsn),
+    )
+    monkeypatch.setattr(
+        platform_module,
         "PostgresBrowserOutboxDispatcher",
         lambda dsn, **_kwargs: FakeStore(dsn),
     )
