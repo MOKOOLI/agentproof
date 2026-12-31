@@ -128,14 +128,14 @@ def create_worker_control_router(
     try:
         from fastapi import APIRouter, HTTPException, Request
         from fastapi.responses import JSONResponse
-
-    # FastAPI resolves postponed endpoint annotations against module globals.
-    globals()["Request"] = Request
-    globals()["JSONResponse"] = JSONResponse
     except ImportError as exc:
         raise RuntimeError(
             "Worker control HTTP support requires FastAPI; install agentproof[marketplace-api]"
         ) from exc
+
+    # FastAPI resolves postponed endpoint annotations against module globals.
+    globals()["Request"] = Request
+    globals()["JSONResponse"] = JSONResponse
 
     if not callable(getattr(control_store, "read_state", None)) or not callable(
         getattr(control_store, "set_enabled", None)
