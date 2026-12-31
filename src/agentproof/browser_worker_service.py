@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from typing import Protocol
@@ -29,6 +30,11 @@ class OutboxDispatcher(Protocol):
 
 
 TenantProvider = Callable[[], Iterable[str]]
+logger = logging.getLogger(__name__)
+
+
+class WorkerControlReader(Protocol):
+    def read_state(self) -> object: ...
 
 
 class WorkerAdmissionGate:
@@ -79,6 +85,7 @@ class BrowserWorkerService:
         reap_batch_size: int = 100,
         max_jobs_per_cycle: int = 10,
         admission_gate: WorkerAdmissionGate | None = None,
+        control_store: WorkerControlReader | None = None,
     ) -> None:
         if not isinstance(worker, LeasedBrowserWorker):
             raise ValueError("worker must be a LeasedBrowserWorker")
@@ -118,6 +125,26 @@ class BrowserWorkerService:
         if admission_gate is not None and not isinstance(admission_gate, WorkerAdmissionGate):
             raise ValueError("admission_gate must be a WorkerAdmissionGate")
         self.admission_gate = admission_gate or WorkerAdmissionGate()
+        if control_store is not None and not callable(getattr(control_store, "read_state", None)):
+            raise ValueError("control_store must provide read_state")
+        self.control_store = control_store
+
+    async def _durable_admission_enabled(self) -> bool:
+        """Refresh shared control state; any read/validation error fails closed."""
+        if not self.admission_gate.is_enabled:
+            return False
+        if self.control_store is None:
+            return True
+        try:
+            state = await asyncio.to_thread(self.control_store.read_state)
+            enabled = getattr(state, "enabled", None)
+            epoch = getattr(state, "epoch", None)
+            if not isinstance(enabled, bool) or isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1:
+                raise RuntimeError("durable worker control state is invalid")
+            return enabled
+        except Exception:
+            logger.exception("durable worker control unavailable; admission remains closed")
+            return False
 
     def _trusted_tenants(self) -> tuple[str, ...]:
         values = self.tenant_ids()
@@ -158,11 +185,11 @@ class BrowserWorkerService:
 
     async def dispatch_once(self) -> int:
         """Dispatch pending outbox rows unless admission is disabled."""
-        if not self.admission_gate.is_enabled:
+        if not await self._durable_admission_enabled():
             return 0
         total = 0
         for tenant_id in self._trusted_tenants():
-            if not self.admission_gate.is_enabled:
+            if not await self._durable_admission_enabled():
                 break
             dispatched = await asyncio.to_thread(
                 self.dispatcher.dispatch_pending,
@@ -181,11 +208,13 @@ class BrowserWorkerService:
 
     async def run_once(self) -> WorkerOutcome:
         """Reap expired leases, then dispatch/consume only while admission is enabled."""
+        if not await self._durable_admission_enabled():
+            return WorkerOutcome("paused", None)
         await self.reap_expired_once()
-        if not self.admission_gate.is_enabled:
+        if not await self._durable_admission_enabled():
             return WorkerOutcome("paused", None)
         await self.dispatch_once()
-        if not self.admission_gate.is_enabled:
+        if not await self._durable_admission_enabled():
             return WorkerOutcome("paused", None)
         return await self.worker.run_once(self.executor)
 
@@ -201,15 +230,17 @@ class BrowserWorkerService:
             raise ValueError("max_jobs must be an integer between 1 and 500")
         if stop_event is not None and not isinstance(stop_event, asyncio.Event):
             raise ValueError("stop_event must be an asyncio.Event")
+        if not await self._durable_admission_enabled():
+            return ()
         await self.reap_expired_once()
-        if not self.admission_gate.is_enabled:
+        if not await self._durable_admission_enabled():
             return ()
         await self.dispatch_once()
         outcomes: list[WorkerOutcome] = []
         for _ in range(limit):
             if stop_event is not None and stop_event.is_set():
                 break
-            if not self.admission_gate.is_enabled:
+            if not await self._durable_admission_enabled():
                 break
             outcome = await self.worker.run_once(self.executor)
             if outcome.job is None:

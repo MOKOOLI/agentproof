@@ -320,3 +320,30 @@ def test_admission_gate_stops_a_batch_between_jobs():
     assert len(outcomes) == 1
     assert observed == ["run-1"]
     assert queue.claims == 1
+
+
+def test_durable_worker_control_fails_closed_and_recovers_after_database_outage():
+    from types import SimpleNamespace
+
+    class ControlStore:
+        enabled = True
+        unavailable = False
+
+        def read_state(self):
+            if self.unavailable:
+                raise ConnectionError("database unavailable")
+            return SimpleNamespace(enabled=self.enabled, epoch=1)
+
+    service, dispatcher = _service(tenant_ids=lambda: ())
+    control = ControlStore()
+    service.control_store = control
+    control.unavailable = True
+    paused = asyncio.run(service.run_once())
+    assert paused.status == "paused"
+    assert service.worker.queue.reaped == 0
+    assert dispatcher.calls == []
+
+    control.unavailable = False
+    resumed = asyncio.run(service.run_once())
+    assert resumed.status == "empty"
+    assert service.worker.queue.reaped == 1
