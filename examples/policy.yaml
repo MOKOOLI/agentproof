@@ -1,0 +1,24 @@
+# Example only. Review every wildcard before using a policy in a real system.
+rules:
+  - id: allow-customer-read
+    effect: allow
+    action: customer.read
+    resource: "customer:*"
+    agents: [support-agent]
+    principals: ["support-user-*"]
+    roles: [support]
+    description: Support agents may read customer records.
+  - id: require-approval-for-email
+    effect: require_approval
+    action: email.send
+    resource: "*"
+    agents: [support-agent]
+    principals: ["*"]
+    description: Sending email must be approved by a human.
+  - id: deny-bulk-export
+    effect: deny
+    action: customer.export
+    resource: "*"
+    agents: ["*"]
+    principals: ["*"]
+    description: Bulk export is blocked in this example policy.
