@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 import os
 import zipfile
 from pathlib import Path
@@ -73,6 +74,11 @@ def postgres_browser_api(tmp_path):
                 )
                 cursor.execute(
                     (ROOT / "migrations/0003_browser_plans.sql").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                cursor.execute(
+                    (ROOT / "migrations/0014_browser_run_idempotency.sql").read_text(
                         encoding="utf-8"
                     )
                 )
@@ -172,6 +178,81 @@ def test_run_and_plan_are_created_atomically_before_queue_outbox(
             outbox_count = cursor.fetchone()[0]
     assert events == ["run.created", "run.plan_saved"]
     assert outbox_count == 1
+
+
+
+def test_postgres_idempotency_replay_conflict_and_parallel_requests(
+    postgres_browser_api,
+) -> None:
+    client, run_store, _plan_store, _registry, published = postgres_browser_api
+    body = {
+        "agent_slug": "web-research",
+        "agent_version": "1.0.0",
+        "steps": [
+            {"action": "navigate", "url": "https://docs.example.com/guide"},
+            {"action": "read_page"},
+        ],
+    }
+    headers = {"Idempotency-Key": "pg-parallel-request-001"}
+
+    def submit():
+        return client.post("/v1/browser/runs", json=body, headers=headers)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        responses = list(pool.map(lambda _index: submit(), range(6)))
+
+    assert sum(response.status_code == 201 for response in responses) == 1
+    assert sum(response.status_code == 200 for response in responses) == 5
+    run_ids = {response.json()["run_id"] for response in responses}
+    assert len(run_ids) == 1
+    run_id = next(iter(run_ids))
+    assert all(
+        response.json()["plan"]["manifest_digest"] == published.manifest_digest
+        for response in responses
+    )
+
+    changed = {
+        **body,
+        "steps": [
+            {"action": "navigate", "url": "https://docs.example.com/other"},
+            {"action": "read_page"},
+        ],
+    }
+    conflict = client.post("/v1/browser/runs", json=changed, headers=headers)
+    assert conflict.status_code == 409
+
+    with psycopg.connect(run_store.dsn) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config('agentproof.tenant_id', %s, true)",
+                ("tenant-a",),
+            )
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_runs WHERE tenant_id=%s",
+                ("tenant-a",),
+            )
+            run_count = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_idempotency WHERE tenant_id=%s",
+                ("tenant-a",),
+            )
+            ledger_count = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_run_events WHERE tenant_id=%s AND run_id=%s",
+                ("tenant-a", run_id),
+            )
+            event_count = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_plans WHERE tenant_id=%s AND run_id=%s",
+                ("tenant-a", run_id),
+            )
+            plan_count = cursor.fetchone()[0]
+            cursor.execute(
+                "SELECT COUNT(*) FROM agentproof_browser_outbox WHERE tenant_id=%s AND run_id=%s",
+                ("tenant-a", run_id),
+            )
+            outbox_count = cursor.fetchone()[0]
+    assert (run_count, ledger_count, event_count, plan_count, outbox_count) == (1, 1, 2, 1, 1)
 
 
 def test_invalid_plan_rolls_back_run_and_outbox(postgres_browser_api) -> None:

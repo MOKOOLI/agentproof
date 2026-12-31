@@ -236,7 +236,7 @@ class PostgresBrowserRunStore:
     def _lock_idempotency_key(
         cursor: Any, tenant_id: str, user_id: str, key_digest: str
     ) -> None:
-        lock_identity = f"{tenant_id}\\x1f{user_id}\\x1f{key_digest}"
+        lock_identity = chr(31).join((tenant_id, user_id, key_digest))
         cursor.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (lock_identity,),
