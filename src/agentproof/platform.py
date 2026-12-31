@@ -15,6 +15,7 @@ from agentproof.browser_executor_router import BrowserExecutorRouter
 from agentproof.browser_outbox import PostgresBrowserOutboxDispatcher
 from agentproof.browser_queue import PostgresBrowserJobQueue
 from agentproof.browser_worker_service import BrowserWorkerService, TenantProvider
+from agentproof.api_rate_limits import PostgresBrowserRateLimiter
 from agentproof.distributed_worker import LeasedBrowserWorker
 from agentproof.marketplace_api import IdentityResolver, create_marketplace_router
 from agentproof.oidc_auth import OIDCAuthenticator
@@ -50,6 +51,7 @@ class PlatformComponents:
     worker_service: BrowserWorkerService
     oidc_authenticator: OIDCAuthenticator | None = None
     membership_store: Any | None = None
+    rate_limiter: PostgresBrowserRateLimiter | None = None
 
 
 def _optional_dsn(name: str, value: str | None) -> str | None:
@@ -108,6 +110,7 @@ def create_platform(
         raise ValueError("worker_id must be a non-empty string")
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    rate_limiter = PostgresBrowserRateLimiter(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -199,6 +202,7 @@ def create_platform(
             approval_store,
             resume_store,
             plan_store=plan_store,
+            rate_limiter=rate_limiter,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))
@@ -220,6 +224,7 @@ def create_platform(
         worker=worker,
         executor_router=executor_router,
         worker_service=worker_service,
+        rate_limiter=rate_limiter,
     )
 
 
@@ -303,6 +308,7 @@ class ApiComponents:
     resume_store: PostgresBrowserApprovalResumeStore
     oidc_authenticator: OIDCAuthenticator | None = None
     membership_store: Any | None = None
+    rate_limiter: PostgresBrowserRateLimiter | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,6 +346,7 @@ def create_api_platform(
         raise ValueError("identity_resolver must be a trusted callable")
 
     run_store = PostgresBrowserRunStore(dsn, connect_timeout=connect_timeout)
+    rate_limiter = PostgresBrowserRateLimiter(dsn, connect_timeout=connect_timeout)
     plan_store = PostgresBrowserPlanStore(dsn, connect_timeout=connect_timeout)
     approval_store = PostgresBrowserApprovalStore(run_store)
     resume_store = PostgresBrowserApprovalResumeStore(
@@ -365,6 +372,7 @@ def create_api_platform(
             approval_store,
             resume_store,
             plan_store=plan_store,
+            rate_limiter=rate_limiter,
         )
     )
     app.include_router(create_marketplace_router(registry, identity_resolver))
@@ -375,6 +383,7 @@ def create_api_platform(
         plan_store=plan_store,
         approval_store=approval_store,
         resume_store=resume_store,
+        rate_limiter=rate_limiter,
     )
 
 
