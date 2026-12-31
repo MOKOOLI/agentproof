@@ -183,11 +183,11 @@ class BrowserWorkerService:
 
     async def dispatch_once(self) -> int:
         """Dispatch pending outbox rows unless admission is disabled."""
-        if not await self._durable_admission_enabled():
+        if not self.admission_gate.is_enabled or not await self._durable_admission_enabled():
             return 0
         total = 0
         for tenant_id in self._trusted_tenants():
-            if not await self._durable_admission_enabled():
+            if not self.admission_gate.is_enabled or not await self._durable_admission_enabled():
                 break
             dispatched = await asyncio.to_thread(
                 self.dispatcher.dispatch_pending,
