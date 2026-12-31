@@ -171,8 +171,10 @@ def create_worker_control_router(
             not isinstance(identity, MarketplaceIdentity)
             or not isinstance(identity.user_id, str)
             or not identity.user_id.strip()
+            or len(identity.user_id) > 256
             or not isinstance(identity.tenant_id, str)
             or not identity.tenant_id.strip()
+            or len(identity.tenant_id) > 256
             or not isinstance(identity.roles, tuple)
             or any(not isinstance(role, str) or not role.strip() for role in identity.roles)
         ):
