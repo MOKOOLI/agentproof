@@ -108,7 +108,7 @@ def test_platform_admin_can_read_and_pause_with_audited_actor() -> None:
     assert paused.json()["enabled"] is False
     assert paused.json()["updated_by"] == "admin-7"
     assert store.calls == [(False, "admin-7", "incident response")]
-    assert limiter.calls == [
+    assert getattr(limiter, "calls") == [
         ("platform-system", "admin-7", "worker.control"),
         ("platform-system", "admin-7", "worker.control"),
     ]
@@ -123,7 +123,7 @@ def test_missing_identity_and_non_admin_are_rejected() -> None:
     )
     client, _, limiter = make_client(identity)
     assert client.get("/v1/platform/worker-control").status_code == 403
-    assert limiter.calls == []
+    assert getattr(limiter, "calls") == []
 
 
 
@@ -139,7 +139,7 @@ def test_platform_admin_role_from_an_ordinary_tenant_is_rejected() -> None:
         json={"enabled": False, "reason": "tenant-level admin is not global admin"},
     )
     assert response.status_code == 403
-    assert limiter.calls == []
+    assert getattr(limiter, "calls") == []
 
 
 def test_rate_limit_and_limiter_outage_fail_closed() -> None:
