@@ -596,13 +596,13 @@ def create_browser_router(
         approval_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
-        await require_execution_enabled()
-        enforce_rate_limit(identity, tenant_id, "browser.run.resume")
         if not {"tenant_admin", "admin"}.intersection(identity.roles):
             raise HTTPException(
                 status_code=403,
                 detail="Tenant administrator resume role required",
             )
+        await require_execution_enabled()
+        enforce_rate_limit(identity, tenant_id, "browser.run.resume")
         if resume_store is None:
             raise HTTPException(
                 status_code=503,
