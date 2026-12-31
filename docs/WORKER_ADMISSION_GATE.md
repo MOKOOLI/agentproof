@@ -13,3 +13,10 @@ The hosted worker platform uses a durable PostgreSQL control row shared by all w
 Apply migration `0016_worker_control_state.sql` before starting workers. Grant the worker role SELECT on `agentproof_worker_control`; grant only the separately authorized control-plane role the mutation permissions it needs. The migration intentionally does not grant runtime privileges.
 
 This mechanism fences new claims after the durable pause is committed and active jobs at their next heartbeat. It does not guarantee exactly-once external side effects, undo a side effect that already occurred, or replace OS-level browser sandboxing and network egress isolation. Active-job propagation is bounded by the worker heartbeat interval; configure it below the maximum acceptable incident-response latency.
+
+
+## Expired lease recovery and side-effect safety
+
+Hosted worker factories set `requeue_expired_leases=False`. An expired browser job is dead-lettered instead of automatically replayed because a worker may have completed an external side effect immediately before crashing or losing database connectivity. Operators must inspect the run/evidence and explicitly create a new authorized attempt after determining whether replay is safe. Generic queue users may opt into requeueing only when their workload is idempotent or has an independently enforced idempotency key.
+
+When an active worker detects a lost lease or a changed control epoch, it cancels the executor and best-effort marks the job non-retryable. If the database is unavailable, the production reaper's no-blind-retry policy remains the final protection.

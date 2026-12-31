@@ -95,9 +95,11 @@ def test_platform_separates_api_and_worker_database_credentials(
         "PostgresBrowserApprovalResumeStore",
         lambda run_store, plan_store: FakeResumeStore(run_store, plan_store),
     )
-    monkeypatch.setattr(
-        platform_module, "PostgresBrowserJobQueue", lambda dsn, **_kwargs: FakeRunStore(dsn)
-    )
+    queue_options: dict[str, object] = {}
+    def fake_queue(dsn: str, **kwargs: object) -> FakeRunStore:
+        queue_options.update(kwargs)
+        return FakeRunStore(dsn)
+    monkeypatch.setattr(platform_module, "PostgresBrowserJobQueue", fake_queue)
     monkeypatch.setattr(
         platform_module,
         "PostgresBrowserOutboxDispatcher",
@@ -140,6 +142,11 @@ def test_platform_separates_api_and_worker_database_credentials(
     assert components.worker_resume_store.run_store is components.worker_run_store
     assert components.worker_resume_store.plan_store is components.worker_plan_store
     assert components.queue.dsn == "postgresql://browser-worker-role"
+    assert queue_options == {
+        "connect_timeout": 10,
+        "enforce_worker_control": True,
+        "requeue_expired_leases": False,
+    }
     assert components.dispatcher.dsn == "postgresql://browser-worker-role"
     assert components.registry.dsn == "postgresql://marketplace-api-role"
     assert components.worker_registry.dsn == "postgresql://marketplace-worker-role"

@@ -128,7 +128,7 @@ def test_distributed_worker_cancels_execution_when_lease_is_lost() -> None:
     assert result.status == "lease_lost"
     assert cancelled.is_set()
     assert not queue.acknowledged
-    assert queue.failed is None
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
 
 
 def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() -> None:
@@ -158,7 +158,7 @@ def test_distributed_worker_cancels_execution_when_heartbeat_authority_errors() 
     assert result.error_code == "lease_fenced"
     assert cancelled.is_set()
     assert not queue.acknowledged
-    assert queue.failed is None
+    assert queue.failed == {"error": "worker_lease_fenced", "retryable": False}
 
 
 def test_distributed_worker_validates_heartbeat_and_lease_configuration() -> None:

@@ -128,6 +128,25 @@ class LeasedBrowserWorker:
                 if not valid:
                     return True
 
+    async def _mark_fenced_job_terminal(
+        self, job: BrowserJob, token: str
+    ) -> None:
+        """Best-effort terminalize a fenced lease; never retry unknown effects."""
+        try:
+            await asyncio.to_thread(
+                self.queue.fail,
+                job.job_id,
+                self.worker_id,
+                token,
+                error="worker_lease_fenced",
+                retryable=False,
+                retry_delay_seconds=self.retry_delay_seconds,
+            )
+        except Exception:
+            # If PostgreSQL is unavailable, production reaping must dead-letter
+            # expired leases rather than replaying potentially side-effectful work.
+            return
+
     async def run_once(self, executor: Executor) -> WorkerOutcome:
         """Claim and execute at most one job; never trust queue data as a plan."""
         if not callable(executor):
@@ -193,6 +212,7 @@ class LeasedBrowserWorker:
                 execution_task.cancel()
                 # Do not let a non-cooperative executor hold the worker forever.
                 await asyncio.wait({execution_task}, timeout=1.0)
+                await self._mark_fenced_job_terminal(job, token)
                 return WorkerOutcome("lease_lost", job, "lease_fenced")
 
             try:
@@ -234,6 +254,12 @@ class LeasedBrowserWorker:
             return WorkerOutcome("succeeded", job)
         finally:
             stop.set()
+            forget_epoch = getattr(self.queue, "forget_claim_epoch", None)
+            if callable(forget_epoch):
+                try:
+                    await asyncio.to_thread(forget_epoch, job.job_id)
+                except Exception:
+                    pass
             if not heartbeat_task.done():
                 heartbeat_task.cancel()
                 try:

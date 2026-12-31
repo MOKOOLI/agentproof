@@ -165,6 +165,7 @@ def create_platform(
     queue = PostgresBrowserJobQueue(
         worker_state_dsn, connect_timeout=connect_timeout,
         enforce_worker_control=True,
+        requeue_expired_leases=False,
     )
     dispatcher = PostgresBrowserOutboxDispatcher(
         worker_state_dsn, connect_timeout=connect_timeout
@@ -488,7 +489,8 @@ def create_worker_platform(
         dsn, connect_timeout=connect_timeout
     )
     queue = PostgresBrowserJobQueue(
-        dsn, connect_timeout=connect_timeout, enforce_worker_control=True
+        dsn, connect_timeout=connect_timeout, enforce_worker_control=True,
+        requeue_expired_leases=False,
     )
     dispatcher = PostgresBrowserOutboxDispatcher(
         dsn, connect_timeout=connect_timeout

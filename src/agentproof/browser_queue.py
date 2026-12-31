@@ -43,6 +43,7 @@ class PostgresBrowserJobQueue:
         connect_timeout: int = 10,
         table_name: str = "agentproof_browser_jobs",
         enforce_worker_control: bool = False,
+        requeue_expired_leases: bool = True,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("dsn must be a non-empty PostgreSQL connection string")
@@ -64,7 +65,10 @@ class PostgresBrowserJobQueue:
         self.connect_timeout = connect_timeout
         if not isinstance(enforce_worker_control, bool):
             raise ValueError("enforce_worker_control must be a boolean")
+        if not isinstance(requeue_expired_leases, bool):
+            raise ValueError("requeue_expired_leases must be a boolean")
         self.table_name = table_name
+        self.requeue_expired_leases = requeue_expired_leases
         self.enforce_worker_control = enforce_worker_control
         self._claimed_control_epochs: dict[str, int] = {}
         self._connect: Any = psycopg.connect
@@ -422,6 +426,10 @@ class PostgresBrowserJobQueue:
                 self._claimed_control_epochs.pop(job_id, None)
                 return accepted
 
+    def forget_claim_epoch(self, job_id: str) -> None:
+        """Discard process-local epoch metadata without changing the DB lease."""
+        self._claimed_control_epochs.pop(job_id, None)
+
     def reap_expired(self, *, batch_size: int = 100) -> int:
         """Recover at most one bounded batch of expired leases.
 
@@ -444,19 +452,23 @@ class PostgresBrowserJobQueue:
                     )
                     UPDATE {self.table_name} AS jobs
                     SET status = CASE
-                            WHEN jobs.attempts < jobs.max_attempts THEN 'pending'
+                            WHEN %s AND jobs.attempts < jobs.max_attempts THEN 'pending'
                             ELSE 'dead'
                         END,
                         available_at = NOW(),
                         lease_owner = NULL, lease_token = NULL,
                         lease_expires_at = NULL,
-                        last_error = COALESCE(jobs.last_error, 'worker_lease_expired'),
+                        last_error = COALESCE(
+                            jobs.last_error,
+                            CASE WHEN %s THEN 'worker_lease_expired'
+                                 ELSE 'worker_lease_expired_no_retry' END
+                        ),
                         updated_at = NOW()
                     FROM expired
                     WHERE jobs.job_id = expired.job_id
                     RETURNING jobs.job_id
                     """,
-                    (batch_size,),
+                    (self.requeue_expired_leases, self.requeue_expired_leases, batch_size),
                 )
                 return len(cursor.fetchall())
 

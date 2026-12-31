@@ -422,3 +422,32 @@ def test_controlled_queue_fences_claims_and_heartbeats_by_epoch() -> None:
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+
+def test_postgres_queue_dead_letters_expired_leases_when_requeue_is_disabled() -> None:
+    assert DSN is not None
+    queue, table = make_queue()
+    safe_queue = PostgresBrowserJobQueue(
+        DSN, table_name=table, requeue_expired_leases=False
+    )
+    try:
+        queued = safe_queue.enqueue("tenant-a", "run-no-blind-retry", max_attempts=5)
+        leased = safe_queue.claim("worker-crashed", lease_seconds=60)
+        assert leased is not None and leased.job_id == queued.job_id
+        with psycopg.connect(DSN) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"UPDATE {table} SET lease_expires_at = NOW() - INTERVAL '1 second' "
+                    "WHERE job_id = %s",
+                    (leased.job_id,),
+                )
+        assert safe_queue.reap_expired(batch_size=1) == 1
+        recovered = safe_queue.get("tenant-a", "run-no-blind-retry")
+        assert recovered is not None
+        assert recovered.status == "dead"
+        assert recovered.last_error == "worker_lease_expired_no_retry"
+        assert recovered.attempts == 1
+        assert safe_queue.claim("worker-restarted") is None
+    finally:
+        drop_table(table)
