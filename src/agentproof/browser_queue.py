@@ -468,7 +468,7 @@ class PostgresBrowserJobQueue:
                     WHERE jobs.job_id = expired.job_id
                     RETURNING jobs.job_id
                     """,
-                    (self.requeue_expired_leases, self.requeue_expired_leases, batch_size),
+                    (batch_size, self.requeue_expired_leases, self.requeue_expired_leases),
                 )
                 return len(cursor.fetchall())
 
