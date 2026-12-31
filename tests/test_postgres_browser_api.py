@@ -276,16 +276,16 @@ def test_postgres_execution_kill_switch_is_audited_and_fails_closed(
 ) -> None:
     _client, run_store, _plan_store, _registry, _published = postgres_browser_api
     gate = PostgresBrowserExecutionGate(run_store.dsn)
-    assert gate.is_enabled() is True
+    assert gate.is_enabled() is False
 
     assert gate.set_enabled(
-        False, actor_id="ops-operator", reason="Incident response drill"
-    ) is False
-    assert gate.is_enabled() is False
-    assert gate.set_enabled(
-        True, actor_id="ops-operator", reason="Incident resolved"
+        True, actor_id="ops-operator", reason="Isolation verification completed"
     ) is True
     assert gate.is_enabled() is True
+    assert gate.set_enabled(
+        False, actor_id="ops-operator", reason="Emergency stop drill"
+    ) is False
+    assert gate.is_enabled() is False
 
     with psycopg.connect(run_store.dsn) as connection:
         with connection.cursor() as cursor:
@@ -295,8 +295,8 @@ def test_postgres_execution_kill_switch_is_audited_and_fails_closed(
             )
             events = cursor.fetchall()
     assert events == [
-        (True, False, "ops-operator", "Incident response drill"),
-        (False, True, "ops-operator", "Incident resolved"),
+        (False, True, "ops-operator", "Isolation verification completed"),
+        (True, False, "ops-operator", "Emergency stop drill"),
     ]
 
 

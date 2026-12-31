@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS agentproof_control_plane_flag_events (
 INSERT INTO agentproof_control_plane_flags (
     flag_key, enabled, updated_by, reason
 ) VALUES (
-    'browser_execution_enabled', TRUE, 'migration:0016',
-    'Initial control-plane state; operator may disable execution at any time.'
+    'browser_execution_enabled', FALSE, 'migration:0016',
+    'Execution remains disabled until an operator verifies isolation and enables it.'
 )
 ON CONFLICT (flag_key) DO NOTHING;
