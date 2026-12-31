@@ -1,0 +1,83 @@
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPLOY = ROOT / "deploy" / "kubernetes"
+
+
+def _documents(name: str) -> list[dict[str, object]]:
+    parsed = list(yaml.safe_load_all((DEPLOY / name).read_text(encoding="utf-8")))
+    return [item for item in parsed if isinstance(item, dict)]
+
+
+def test_browser_pod_template_has_hard_security_defaults() -> None:
+    documents = _documents("browser-sandbox-pod.yaml")
+    assert len(documents) == 1
+    pod = documents[0]
+    spec = pod["spec"]
+    assert isinstance(spec, dict)
+    assert spec["runtimeClassName"] == "gvisor"
+    assert spec["automountServiceAccountToken"] is False
+    assert spec["hostNetwork"] is False
+    assert spec["hostPID"] is False
+    assert spec["hostIPC"] is False
+
+    security = spec["securityContext"]
+    assert isinstance(security, dict)
+    assert security["runAsNonRoot"] is True
+    assert security["runAsUser"] == 10001
+    assert security["runAsGroup"] == 10001
+    assert security["seccompProfile"] == {"type": "RuntimeDefault"}
+
+    containers = spec["containers"]
+    assert isinstance(containers, list) and len(containers) == 1
+    container = containers[0]
+    assert isinstance(container, dict)
+    container_security = container["securityContext"]
+    assert isinstance(container_security, dict)
+    assert container_security["allowPrivilegeEscalation"] is False
+    assert container_security["privileged"] is False
+    assert container_security["readOnlyRootFilesystem"] is True
+    assert container_security["capabilities"] == {"drop": ["ALL"]}
+
+    resources = container["resources"]
+    assert isinstance(resources, dict)
+    assert resources["limits"] == {
+        "cpu": "1",
+        "memory": "1Gi",
+        "ephemeral-storage": "512Mi",
+    }
+    assert "REPLACE_WITH_VERIFIED_64_HEX_DIGEST" in str(container["image"])
+
+
+def test_browser_network_policy_is_default_deny_with_gateway_exception() -> None:
+    documents = _documents("browser-sandbox-network-policy.yaml")
+    assert len(documents) == 2
+    default_deny, gateway_only = documents
+
+    deny_spec = default_deny["spec"]
+    assert isinstance(deny_spec, dict)
+    assert deny_spec["policyTypes"] == ["Ingress", "Egress"]
+    assert deny_spec["ingress"] == []
+    assert deny_spec["egress"] == []
+
+    allow_spec = gateway_only["spec"]
+    assert isinstance(allow_spec, dict)
+    assert allow_spec["policyTypes"] == ["Egress"]
+    rules = allow_spec["egress"]
+    assert isinstance(rules, list) and len(rules) == 1
+    rule = rules[0]
+    assert isinstance(rule, dict)
+    assert rule["ports"] == [{"protocol": "TCP", "port": 3128}]
+    peers = rule["to"]
+    assert isinstance(peers, list) and len(peers) == 1
+    peer = peers[0]
+    assert isinstance(peer, dict)
+    assert peer["namespaceSelector"]["matchLabels"] == {
+        "agentproof.io/network-zone": "egress"
+    }
+    assert peer["podSelector"]["matchLabels"] == {
+        "agentproof.io/role": "egress-gateway"
+    }
