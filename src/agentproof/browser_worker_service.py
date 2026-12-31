@@ -57,6 +57,7 @@ class WorkerAdmissionGate:
         with self._lock:
             return self._enabled
 
+
 class BrowserWorkerService:
     """Dispatch trusted outbox rows and consume jobs with one configured worker.
 
@@ -179,10 +180,10 @@ class BrowserWorkerService:
         return total
 
     async def run_once(self) -> WorkerOutcome:
-        """Dispatch and consume one job, or return paused without claiming."""
+        """Reap expired leases, then dispatch/consume only while admission is enabled."""
+        await self.reap_expired_once()
         if not self.admission_gate.is_enabled:
             return WorkerOutcome("paused", None)
-        await self.reap_expired_once()
         await self.dispatch_once()
         if not self.admission_gate.is_enabled:
             return WorkerOutcome("paused", None)

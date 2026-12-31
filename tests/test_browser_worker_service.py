@@ -273,7 +273,7 @@ def test_admission_gate_stops_dispatch_and_new_claims_until_reenabled():
 
     assert paused.status == "paused"
     assert paused.job is None
-    assert service.worker.queue.reaped == 0
+    assert service.worker.queue.reaped == 1
     assert dispatcher.calls == []
 
     gate.enable()
