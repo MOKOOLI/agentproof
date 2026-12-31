@@ -14,6 +14,7 @@ from agentproof.browser_worker_service import BrowserWorkerService
 class _Queue:
     def __init__(self):
         self.reaped = 0
+        self.claimed_kind = None
 
     def reap_expired(self, *, batch_size=100):
         self.reaped += 1
