@@ -93,12 +93,15 @@ def create_browser_router(
             "created_at": event.created_at,
         }
 
-    def enforce_rate_limit(
+    async def enforce_rate_limit(
         identity: MarketplaceIdentity, tenant_id: str, bucket: str
     ) -> None:
         if rate_limiter is None:
             return
-        decision = rate_limiter.check(tenant_id, identity.user_id, bucket)
+        # psycopg is synchronous; keep rate-limit I/O off the ASGI event loop.
+        decision = await asyncio.to_thread(
+            rate_limiter.check, tenant_id, identity.user_id, bucket
+        )
         if not decision.allowed:
             raise HTTPException(
                 status_code=429,
@@ -128,7 +131,7 @@ def create_browser_router(
         request: Request, payload: dict[str, Any]
     ) -> Any:
         identity, tenant_id = await resolve_identity(request)
-        enforce_rate_limit(identity, tenant_id, "browser.run.create")
+        await enforce_rate_limit(identity, tenant_id, "browser.run.create")
         replayed = False
         idempotency_key = request.headers.get("idempotency-key")
         if idempotency_key is not None and not re.fullmatch(
@@ -528,7 +531,7 @@ def create_browser_router(
     @router.post("/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
-        enforce_rate_limit(identity, tenant_id, "browser.run.cancel")
+        await enforce_rate_limit(identity, tenant_id, "browser.run.cancel")
         authorized_run(identity, tenant_id, run_id)
         try:
             run = run_store.request_cancel(tenant_id, run_id)
@@ -544,7 +547,7 @@ def create_browser_router(
         run_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
-        enforce_rate_limit(identity, tenant_id, "browser.approval.request")
+        await enforce_rate_limit(identity, tenant_id, "browser.approval.request")
         allowed = {"step_index", "action", "resource"}
         if set(payload) != allowed:
             raise HTTPException(
@@ -579,7 +582,7 @@ def create_browser_router(
         approval_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
-        enforce_rate_limit(identity, tenant_id, "browser.run.resume")
+        await enforce_rate_limit(identity, tenant_id, "browser.run.resume")
         if not {"tenant_admin", "admin"}.intersection(identity.roles):
             raise HTTPException(
                 status_code=403,
@@ -615,7 +618,7 @@ def create_browser_router(
         approval_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
-        enforce_rate_limit(identity, tenant_id, "browser.approval.decide")
+        await enforce_rate_limit(identity, tenant_id, "browser.approval.decide")
         if not {"tenant_admin", "admin"}.intersection(identity.roles):
             raise HTTPException(status_code=403, detail="Tenant administrator approval role required")
         allowed = {"decision", "request_digest", "reason"}
