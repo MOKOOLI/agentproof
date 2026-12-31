@@ -1,0 +1,41 @@
+# Browser run idempotency contract
+
+**Status: schema foundation only.** Migration 0014 creates the durable tenant/user-scoped ledger. It does not, by itself, make the Browser API idempotent. Do not advertise the feature as available until the API and run-store integration described below is merged and tested.
+
+## Required request behavior
+
+- Accept an Idempotency-Key header on browser run creation. Bound its length and character set; reject missing/invalid keys when the endpoint is configured to require idempotency.
+- Scope a key by the authenticated tenant and authenticated user. Never accept either identity from request JSON.
+- Hash the key with SHA-256 before persistence. Never persist the raw key.
+- Canonicalize the validated request after schema validation and manifest/consent resolution. Hash the canonical representation with SHA-256. Do not hash raw JSON bytes, since key ordering and insignificant whitespace must not change the identity of a request.
+- Same scope + same key + same request digest: return the original run and plan, without creating another event or outbox item.
+- Same scope + same key + different request digest: return HTTP 409 without disclosing the original request.
+- Different users or tenants may use the same client key without collision.
+
+## Transaction and concurrency requirements
+
+The idempotency ledger row, run, immutable plan, initial audit events, and outbox notification must be committed in one PostgreSQL transaction. A failed validation or failed insert must leave none of these records behind.
+
+Concurrent requests for the same scoped key must serialize in PostgreSQL (for example, a transaction-scoped advisory lock derived from the full scope and key digest, followed by a ledger lookup). A process-local mutex is insufficient for multi-host API deployments. A unique primary key remains the final race-condition defense.
+
+The ledger's run_id references the created run. Expired rows may be purged only after the documented retention window; expiry must not cause a second execution while the original run is active. The retention and cleanup policy must be finalized before enabling expiry-based key reuse.
+
+## SQLite compatibility
+
+The SQLite adapter must implement the same observable semantics using a transaction and a unique (tenant_id, user_id, key_digest) constraint. It must not claim cross-host concurrency guarantees. PostgreSQL is the required adapter for multi-host API deployments.
+
+## Acceptance tests required before feature completion
+
+- Repeated request with same key and same canonical body returns the same run ID and plan digest.
+- Repeated request creates no additional run, event, plan, or outbox row.
+- Same key with changed body returns 409.
+- Same key across distinct users/tenants does not collide.
+- Parallel requests across separate database connections create exactly one run.
+- A forced failure after reservation rolls back the entire operation.
+- Invalid manifest/consent/plan does not consume the key.
+- RLS denies cross-tenant lookup and mutation using a non-owner role without BYPASSRLS.
+- SQLite tests verify same-key replay and changed-body conflict.
+
+## Security boundary
+
+An idempotency key is not authentication, authorization, or an approval. Every replay must authenticate the caller and re-check current tenant membership and run visibility before returning the original result. Idempotency must never bypass current policy DENY or tenant revocation.
