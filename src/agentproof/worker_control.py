@@ -1,8 +1,8 @@
 """Durable, platform-wide worker admission state.
 
-The database is the authority shared by API and worker processes. This module
-intentionally exposes no HTTP endpoint; authorization and audited admin
-routing must be added before any mutation is reachable from a network.
+The database is the authority shared by API and worker processes. Mutations
+are exposed only through the separately mounted, platform-tenant-scoped
+worker_control_api router with a trusted identity resolver and shared limiter.
 """
 from __future__ import annotations
 

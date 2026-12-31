@@ -11,6 +11,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from agentproof.api_rate_limits import PostgresBrowserRateLimiter
 from agentproof.marketplace_api import IdentityResolver, MarketplaceIdentity
 
 MAX_CONTROL_BODY_BYTES = 2_048
@@ -118,7 +119,9 @@ async def _read_control_body(request: Any) -> dict[str, Any]:
 def create_worker_control_router(
     control_store: Any,
     identity_resolver: IdentityResolver,
-    rate_limiter: Any,
+    rate_limiter: PostgresBrowserRateLimiter,
+    *,
+    platform_tenant_id: str,
 ) -> Any:
     """Create a platform-admin-only router with mandatory shared rate limiting.
 
@@ -144,8 +147,10 @@ def create_worker_control_router(
         raise ValueError("control_store must provide read_state and set_enabled")
     if not callable(identity_resolver):
         raise ValueError("identity_resolver must be callable")
-    if not callable(getattr(rate_limiter, "check", None)):
-        raise ValueError("rate_limiter must provide check")
+    if not isinstance(platform_tenant_id, str) or not platform_tenant_id.strip():
+        raise ValueError("platform_tenant_id must be a non-empty trusted identifier")
+    if not isinstance(rate_limiter, PostgresBrowserRateLimiter):
+        raise ValueError("rate_limiter must be a shared PostgresBrowserRateLimiter")
     limits = getattr(rate_limiter, "limits", None)
     if not isinstance(limits, Mapping) or CONTROL_RATE_LIMIT_BUCKET not in limits:
         raise ValueError("rate_limiter must configure the worker.control bucket")
@@ -168,8 +173,11 @@ def create_worker_control_router(
             or any(not isinstance(role, str) or not role.strip() for role in identity.roles)
         ):
             raise HTTPException(status_code=401, detail="Authenticated platform identity required")
-        if "platform_admin" not in identity.roles:
-            raise HTTPException(status_code=403, detail="Platform administrator role required")
+        if "platform_admin" not in identity.roles or identity.tenant_id != platform_tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Platform administrator role in the platform tenant required",
+            )
         try:
             decision = await asyncio.to_thread(
                 rate_limiter.check,

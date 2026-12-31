@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from psycopg.conninfo import make_conninfo
 
-from agentproof.api_rate_limits import SQLiteBrowserRateLimiter
+from agentproof.api_rate_limits import PostgresBrowserRateLimiter
 from agentproof.marketplace_api import MarketplaceIdentity
 from agentproof.worker_control import PostgresWorkerControlStore
 from agentproof.worker_control_api import create_worker_control_router
@@ -54,7 +54,7 @@ class FakeStore:
         return self.state
 
 
-class FakeLimiter:
+class FakeLimiter(PostgresBrowserRateLimiter):
     limits = {"worker.control": (10, 60)}
 
     def __init__(self, decision: Decision | None = None, fail: bool = False) -> None:
@@ -79,6 +79,7 @@ def make_client(identity: MarketplaceIdentity | None, store: FakeStore | None = 
             actual_store,
             lambda _request: identity,
             actual_limiter,
+            platform_tenant_id="platform-system",
         )
     )
     return TestClient(app), actual_store, actual_limiter
@@ -86,7 +87,7 @@ def make_client(identity: MarketplaceIdentity | None, store: FakeStore | None = 
 
 def test_platform_admin_can_read_and_pause_with_audited_actor() -> None:
     identity = MarketplaceIdentity(
-        user_id="admin-7", tenant_id="tenant-platform", roles=("platform_admin",)
+        user_id="admin-7", tenant_id="platform-system", roles=("platform_admin",)
     )
     client, store, limiter = make_client(identity)
 
@@ -104,7 +105,7 @@ def test_platform_admin_can_read_and_pause_with_audited_actor() -> None:
     assert paused.json()["updated_by"] == "admin-7"
     assert store.calls == [(False, "admin-7", "incident response")]
     assert limiter.calls == [
-        ("tenant-platform", "admin-7", "worker.control"),
+        ("platform-system", "admin-7", "worker.control"),
         ("tenant-platform", "admin-7", "worker.control"),
     ]
 
@@ -123,7 +124,7 @@ def test_missing_identity_and_non_admin_are_rejected() -> None:
 
 def test_rate_limit_and_limiter_outage_fail_closed() -> None:
     identity = MarketplaceIdentity(
-        user_id="admin-1", tenant_id="tenant-a", roles=("platform_admin",)
+        user_id="admin-1", tenant_id="platform-system", roles=("platform_admin",)
     )
     client, _, _ = make_client(identity, limiter=FakeLimiter(Decision(False, 23)))
     limited = client.get("/v1/platform/worker-control")
@@ -167,11 +168,8 @@ def test_database_outage_fails_closed() -> None:
 
 
 def test_router_requires_explicit_worker_control_rate_bucket() -> None:
-    class MissingBucket:
+    class MissingBucket(FakeLimiter):
         limits = {"browser.run.create": (1, 60)}
-
-        def check(self, *_args: str) -> Decision:
-            return Decision()
 
     store = FakeStore()
     with pytest.raises(ValueError, match="worker.control"):
@@ -181,6 +179,7 @@ def test_router_requires_explicit_worker_control_rate_bucket() -> None:
                 user_id="admin-1", tenant_id="tenant-a", roles=("platform_admin",)
             ),
             MissingBucket(),
+            platform_tenant_id="platform-system",
         )
 
 
@@ -188,7 +187,7 @@ POSTGRES_DSN = os.getenv("AGENTPROOF_TEST_POSTGRES_DSN")
 
 
 @pytest.mark.skipif(not POSTGRES_DSN, reason="PostgreSQL integration DSN not configured")
-def test_management_http_api_mutates_postgres_and_records_authenticated_actor(tmp_path) -> None:
+def test_management_http_api_mutates_postgres_and_records_authenticated_actor() -> None:
     assert POSTGRES_DSN is not None
     schema = f"agentproof_worker_control_api_{uuid4().hex[:12]}"
     with psycopg.connect(POSTGRES_DSN, autocommit=True) as connection:
@@ -201,20 +200,26 @@ def test_management_http_api_mutates_postgres_and_records_authenticated_actor(tm
     try:
         with psycopg.connect(scoped_dsn) as connection:
             with connection.cursor() as cursor:
+                cursor.execute(
+                    (Path(__file__).parents[1] / "migrations" / "0015_api_rate_limits.sql")
+                    .read_text(encoding="utf-8")
+                )
                 cursor.execute(migration)
         store = PostgresWorkerControlStore(scoped_dsn)
-        limiter = SQLiteBrowserRateLimiter(
-            tmp_path / "management-rate-limit.sqlite",
-            limits={"worker.control": (10, 60)},
+        limiter = PostgresBrowserRateLimiter(
+            scoped_dsn, limits={"worker.control": (10, 60)}
         )
         identity = MarketplaceIdentity(
             user_id="oidc-admin-42",
-            tenant_id="platform-tenant",
+            tenant_id="platform-system",
             roles=("platform_admin",),
         )
         app = FastAPI()
         app.include_router(
-            create_worker_control_router(store, lambda _request: identity, limiter)
+            create_worker_control_router(
+                store, lambda _request: identity, limiter,
+                platform_tenant_id="platform-system",
+            )
         )
         client = TestClient(app)
 

@@ -41,3 +41,16 @@ minimum mutation privileges required by migration 0016. Never reuse the
 public API or worker credential for this router. Network privacy, TLS,
 administrator provisioning, credential rotation, and deployment isolation
 remain responsibilities of the operator; the code does not provision them.
+
+
+### Platform-admin isolation hardening
+
+The management router requires an explicit platform_tenant_id from trusted
+deployment configuration. A caller must have the server-resolved
+platform_admin role and belong to that exact platform tenant; a tenant
+administrator with a similarly named role in an ordinary tenant is rejected.
+The router accepts only PostgresBrowserRateLimiter, not the local SQLite
+limiter or an arbitrary duck-typed implementation, so its rate limit is shared
+across management-service processes. Apply migrations 0015 and 0016 before
+mounting it. Keep the control-store and limiter credentials least-privileged
+and isolated from the public API and worker roles.
