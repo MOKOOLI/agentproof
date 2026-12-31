@@ -1,0 +1,33 @@
+# Starting aggregate limits; tune using measured staging workloads.
+# Keep tenant-level quotas in the trusted control plane as well.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: agentproof-browser-sandbox-quota
+  namespace: agentproof-sandboxes
+spec:
+  hard:
+    pods: "50"
+    requests.cpu: "25"
+    requests.memory: 25Gi
+    requests.ephemeral-storage: 12Gi
+    limits.cpu: "50"
+    limits.memory: 50Gi
+    limits.ephemeral-storage: 25Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: agentproof-browser-sandbox-limits
+  namespace: agentproof-sandboxes
+spec:
+  limits:
+    - type: Container
+      min:
+        cpu: 100m
+        memory: 128Mi
+        ephemeral-storage: 64Mi
+      max:
+        cpu: "2"
+        memory: 2Gi
+        ephemeral-storage: 1Gi
