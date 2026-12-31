@@ -36,6 +36,7 @@ def create_browser_router(
     resume_store: Any | None = None,
     plan_store: Any | None = None,
     rate_limiter: Any | None = None,
+    execution_enabled: Callable[[], bool] | None = None,
 ) -> Any:
     """Create an authenticated browser-run API router.
 
@@ -64,6 +65,21 @@ def create_browser_router(
         raise ValueError("approval_store must use the same run_store")
     if rate_limiter is not None and not callable(getattr(rate_limiter, "check", None)):
         raise ValueError("rate_limiter must provide check(tenant_id, user_id, bucket)")
+    if execution_enabled is not None and not callable(execution_enabled):
+        raise ValueError("execution_enabled must be a trusted callable")
+
+    async def require_execution_enabled() -> None:
+        if execution_enabled is None:
+            return
+        try:
+            enabled = await asyncio.to_thread(execution_enabled)
+        except Exception:
+            enabled = False
+        if not enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Browser execution is disabled by the control-plane kill switch",
+            )
 
     async def resolve_identity(request: Any) -> tuple[MarketplaceIdentity, str]:
         try:
@@ -128,6 +144,7 @@ def create_browser_router(
         request: Request, payload: dict[str, Any]
     ) -> Any:
         identity, tenant_id = await resolve_identity(request)
+        await require_execution_enabled()
         enforce_rate_limit(identity, tenant_id, "browser.run.create")
         replayed = False
         idempotency_key = request.headers.get("idempotency-key")
@@ -579,6 +596,7 @@ def create_browser_router(
         approval_id: str, request: Request, payload: dict[str, Any]
     ) -> dict[str, Any]:
         identity, tenant_id = await resolve_identity(request)
+        await require_execution_enabled()
         enforce_rate_limit(identity, tenant_id, "browser.run.resume")
         if not {"tenant_admin", "admin"}.intersection(identity.roles):
             raise HTTPException(
