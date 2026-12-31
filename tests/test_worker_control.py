@@ -84,6 +84,18 @@ def test_worker_control_state_is_durable_audited_and_epoch_fenced() -> None:
         assert len(set(epochs)) in (1, 2)
         final = store.read_state()
         assert final.epoch >= 3
+        with psycopg.connect(scoped_dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT epoch, enabled, actor_id FROM "
+                    "agentproof_worker_control_events ORDER BY epoch"
+                )
+                events = cursor.fetchall()
+        assert [event[0] for event in events] == list(
+            range(1, final.epoch + 1)
+        )
+        assert events[-1][1] is final.enabled
+        assert events[-1][2] in {"platform-admin-1", "platform-admin-2"}
     finally:
         with psycopg.connect(DSN, autocommit=True) as connection:
             with connection.cursor() as cursor:
