@@ -143,3 +143,30 @@ future trusted launcher only. The Kustomize base also does not deploy an
 egress proxy or launcher. Verify that the gateway is deployed and healthy
 before admitting any browser jobs; a missing gateway must cause execution to
 fail closed, not trigger a direct-network fallback.
+
+
+## Enforced admission guardrail (Kubernetes 1.30+)
+
+The namespace Pod Security Admission labels are a baseline, but they do not
+enforce every AgentProof-specific invariant. Kubernetes 1.30+ clusters can
+additionally install `browser-sandbox-admission-policy.yaml`:
+
+```sh
+kubectl apply -f deploy/kubernetes/browser-sandbox-admission-policy.yaml
+kubectl get validatingadmissionpolicy agentproof-browser-sandbox
+kubectl get validatingadmissionpolicybinding agentproof-browser-sandbox
+```
+
+The policy is scoped to namespaces labelled
+`agentproof.io/network-zone=browser-sandboxes`, rejects admission if its
+evaluation fails, and uses the `Deny` action. It rejects mutable image tags,
+non-approved commands, hostPath volumes, missing capability Secrets, and
+security-context/resource-limit drift. Install only after confirming the
+cluster supports `admissionregistration.k8s.io/v1`; test approved and
+intentionally-invalid Pods in staging first.
+
+This is defense in depth, not proof of runtime isolation. It does not replace
+CNI enforcement tests, RuntimeClass verification, gateway destination checks,
+or an external kill supervisor. The example Pod manifest intentionally keeps
+its placeholder image digest and Secret name; a deployment-owned launcher must
+supply a verified digest and a Secret named `agentproof-run-<run-id>`.
