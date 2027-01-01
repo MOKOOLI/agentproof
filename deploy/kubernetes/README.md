@@ -170,3 +170,42 @@ CNI enforcement tests, RuntimeClass verification, gateway destination checks,
 or an external kill supervisor. The example Pod manifest intentionally keeps
 its placeholder image digest and Secret name; a deployment-owned launcher must
 supply a verified digest and a Secret named `agentproof-run-<run-id>`.
+
+
+## Python per-job launcher adapter
+
+`agentproof.kubernetes_sandbox.KubernetesSandboxLauncher` provides a
+deployment-owned kubectl adapter for the fixed Pod template. Configure it
+with a deployment-pinned image digest and the pre-created, pre-labelled
+sandbox namespace. Supply only a trusted 128-bit run identifier and the
+opaque capability bytes minted by the control plane:
+
+```python
+launcher = KubernetesSandboxLauncher(
+    namespace="agentproof-browser-sandboxes",
+    image_digest="registry.example/agentproof/browser@sha256:<64-lowercase-hex>",
+    max_runtime_seconds=300,
+)
+result = launcher.execute(
+    run_id=trusted_run_id_hex,
+    capability=opaque_run_capability,
+    cancelled=read_cancel_requested,
+    lease_valid=check_worker_lease,
+)
+```
+
+The adapter invokes kubectl without a shell, creates the per-run Secret before
+the Pod, polls only Pod phase, and removes both objects on success, failure,
+timeout, cancellation, and lease loss. Deletion is bounded, escalates to
+force-delete if graceful deletion fails, and verifies that each object is
+gone. It never fetches container logs or includes kubectl output in raised
+errors, reducing accidental capability disclosure.
+
+This is a concrete launcher adapter, but it is not enabled by the worker
+composition automatically. Deployments must provide a least-privilege
+kubeconfig, verify namespace labels, RuntimeClass, admission and CNI behavior,
+and wire the trusted cancellation and lease callbacks. The Kubernetes RBAC
+identity should be restricted to create/get/delete Pods and Secrets in the
+single sandbox namespace; do not grant namespace, policy, deployment, or
+cluster-admin permissions. Test against a disposable staging cluster before
+enabling any hosted workload.
