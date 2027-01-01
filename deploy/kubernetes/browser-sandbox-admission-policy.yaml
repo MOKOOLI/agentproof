@@ -44,7 +44,7 @@ spec:
       message: "Browser sandbox resource limits must remain within the approved envelope."
     - expression: "object.spec.volumes.size() == 3 && object.spec.volumes.all(v, v.name in ['tmp', 'shm', 'capability'])"
       message: "Only the bounded tmpfs and per-run capability volumes are permitted."
-    - expression: "object.spec.containers.all(c, !has(c.envFrom) && c.ports.size() == 0)"
+    - expression: "object.spec.containers.all(c, !has(c.envFrom) && (!has(c.ports) || c.ports.size() == 0))"
       message: "Environment imports and exposed container ports are forbidden."
     - expression: "object.spec.containers.all(c, c.volumeMounts.size() == 3 && c.volumeMounts.all(m, (m.name == 'tmp' && m.mountPath == '/tmp') || (m.name == 'shm' && m.mountPath == '/dev/shm') || (m.name == 'capability' && m.mountPath == '/run/agentproof' && m.readOnly == true)))"
       message: "Only the approved temporary and read-only capability mounts are permitted."
