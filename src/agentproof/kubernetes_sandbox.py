@@ -30,6 +30,10 @@ class SandboxError(RuntimeError):
     """Base class for sandbox lifecycle failures."""
 
 
+class SandboxResourceConflict(SandboxError):
+    """Raised when a deterministic per-run Kubernetes object already exists."""
+
+
 class SandboxCancelled(SandboxError):
     """Raised when the trusted run state requests cancellation."""
 
@@ -157,6 +161,8 @@ class KubernetesSandboxLauncher:
             input_text=input_text,
             timeout=timeout or self.command_timeout_seconds,
         )
+        if result.returncode != 0 and "AlreadyExists" in result.stderr:
+            raise SandboxResourceConflict("sandbox resource name is already in use")
         if result.returncode != 0 and not (allow_not_found and "NotFound" in result.stderr):
             # Never include stdout/stderr: kubectl errors may contain object data.
             raise SandboxError(f"kubectl operation failed (exit={result.returncode})")
@@ -347,13 +353,22 @@ class KubernetesSandboxLauncher:
             # Mark resources before create: an API timeout can occur after the
             # apiserver persisted the object but before kubectl received a reply.
             secret_created = True
-            self._create_secret(secret_name, run_id, capability)
+            try:
+                self._create_secret(secret_name, run_id, capability)
+            except SandboxResourceConflict:
+                # Never delete an object this invocation did not create.
+                secret_created = False
+                raise
             pod = self._pod_object(pod_name, secret_name)
             pod_created = True
-            self._kubectl(
-                ["--namespace", self.namespace, "create", "-f", "-"],
-                input_text=json.dumps(pod, separators=(",", ":")),
-            )
+            try:
+                self._kubectl(
+                    ["--namespace", self.namespace, "create", "-f", "-"],
+                    input_text=json.dumps(pod, separators=(",", ":")),
+                )
+            except SandboxResourceConflict:
+                pod_created = False
+                raise
             deadline = time.monotonic() + self.max_runtime_seconds
             while True:
                 if cancelled is not None and cancelled():
