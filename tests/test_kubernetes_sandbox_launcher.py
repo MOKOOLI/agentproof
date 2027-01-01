@@ -21,8 +21,9 @@ CAPABILITY = b"x" * 48
 
 
 class FakeKubectl:
-    def __init__(self, *, phase: str = "Succeeded") -> None:
+    def __init__(self, *, phase: str = "Succeeded", conflict_on_kind: str | None = None) -> None:
         self.phase = phase
+        self.conflict_on_kind = conflict_on_kind
         self.calls: list[tuple[list[str], str | None]] = []
         self.created: list[dict[str, object]] = []
         self.deleted: list[str] = []
@@ -39,6 +40,8 @@ class FakeKubectl:
         if "create" in command:
             assert input_text is not None
             obj = json.loads(input_text)
+            if obj.get("kind") == self.conflict_on_kind:
+                return CommandResult(1, stderr="Error from server (AlreadyExists): object exists")
             self.created.append(obj)
             return CommandResult(0, "{}")
         if "get" in command and "-o" in command and command[-1] == "json":
@@ -149,3 +152,21 @@ def test_async_launcher_waits_for_cleanup_before_propagating_cancellation(tmp_pa
 
     asyncio.run(scenario())
     assert runner.deleted == ["agentproof-browser-" + RUN_ID, "agentproof-run-" + RUN_ID]
+
+
+def test_conflicting_secret_is_never_deleted_by_a_second_launcher(tmp_path: Path) -> None:
+    runner = FakeKubectl(conflict_on_kind="Secret")
+    from agentproof.kubernetes_sandbox import SandboxResourceConflict
+
+    with pytest.raises(SandboxResourceConflict):
+        _launcher(tmp_path, runner).execute(run_id=RUN_ID, capability=CAPABILITY)
+    assert runner.deleted == []
+
+
+def test_pod_conflict_cleans_only_the_secret_created_by_this_run(tmp_path: Path) -> None:
+    runner = FakeKubectl(conflict_on_kind="Pod")
+    from agentproof.kubernetes_sandbox import SandboxResourceConflict
+
+    with pytest.raises(SandboxResourceConflict):
+        _launcher(tmp_path, runner).execute(run_id=RUN_ID, capability=CAPABILITY)
+    assert runner.deleted == ["agentproof-run-" + RUN_ID]
