@@ -194,7 +194,7 @@ result = launcher.execute(
 )
 ```
 
-The adapter invokes kubectl without a shell, creates the per-run Secret before
+The adapter exposes both synchronous `execute()` and async-worker-safe `execute_async()`. The async form runs bounded kubectl calls off the event loop and, when cancelled (including after a lost queue lease), signals the lifecycle thread and waits for Pod/Secret cleanup before propagating cancellation. Use `execute_async()` from an asyncio worker executor. The adapter invokes kubectl without a shell, creates the per-run Secret before
 the Pod, polls only Pod phase, and removes both objects on success, failure,
 timeout, cancellation, and lease loss. Deletion is bounded, escalates to
 force-delete if graceful deletion fails, and verifies that each object is
