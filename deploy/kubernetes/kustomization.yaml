@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - browser-sandbox-quota.yaml
+  - browser-sandbox-network-policy.yaml
+  - egress-gateway-network-policy.yaml
+  - egress-gateway-egress-network-policy.yaml
+
+# browser-sandbox-pod.yaml is intentionally excluded: it is a launcher template
+# with deployment-time image digest and per-run Secret placeholders. Never apply
+# it as a shared/static Pod.

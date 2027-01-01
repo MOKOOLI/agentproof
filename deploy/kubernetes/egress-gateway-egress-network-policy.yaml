@@ -1,0 +1,67 @@
+# Requires a CNI that enforces NetworkPolicy, including egress IPBlock rules.
+# The gateway must still validate every resolved destination and every redirect;
+# this policy is defense in depth, not a substitute for proxy-side IP checks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentproof-egress-gateway-egress
+  namespace: agentproof-egress
+spec:
+  podSelector:
+    matchLabels:
+      agentproof.io/role: egress-gateway
+  policyTypes:
+    - Egress
+  egress:
+    # Use only the cluster's designated DNS resolver. Adapt labels to the
+    # cluster's actual CoreDNS deployment and verify CNI service handling.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Public web destinations only. Private, local, metadata, shared, and
+    # special-use ranges are excluded; the proxy must independently reject
+    # these ranges after every DNS resolution and redirect.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.0.2.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 198.51.100.0/24
+              - 203.0.113.0/24
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - ::/128
+              - ::1/128
+              - ::ffff:0:0/96
+              - 64:ff9b:1::/48
+              - 100::/64
+              - 2001:db8::/32
+              - fc00::/7
+              - fe80::/10
+              - ff00::/8
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443

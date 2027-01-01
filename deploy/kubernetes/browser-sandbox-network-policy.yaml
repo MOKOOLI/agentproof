@@ -1,0 +1,43 @@
+# Requires a CNI that enforces Kubernetes NetworkPolicy.
+# Namespace "agentproof-sandboxes" must carry label:
+#   agentproof.io/network-zone: browser-sandboxes
+# Egress gateway pods must carry:
+#   agentproof.io/role: egress-gateway
+# in namespace "agentproof-egress".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentproof-browser-default-deny
+  namespace: agentproof-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      agentproof.io/run-sandbox: "true"
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentproof-browser-egress-gateway-only
+  namespace: agentproof-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      agentproof.io/run-sandbox: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              agentproof.io/network-zone: egress
+          podSelector:
+            matchLabels:
+              agentproof.io/role: egress-gateway
+      ports:
+        - protocol: TCP
+          port: 3128

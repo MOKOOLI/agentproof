@@ -126,3 +126,8 @@ public API credential for platform control. Do not expose the management
 service on the public internet; use private ingress, TLS, administrator
 provisioning, and audited secret rotation. This deployment is not generated
 or enabled automatically by AgentProof.
+
+
+## Kubernetes sandbox template
+
+The repository includes an illustrative per-job Pod template and default-deny egress policy under `deploy/kubernetes/`. These are deployment inputs only: AgentProof does not yet create or supervise one Pod per run. Follow `deploy/kubernetes/README.md` and retain the NO-GO release gate until actual cluster enforcement and adversarial staging evidence exist.
