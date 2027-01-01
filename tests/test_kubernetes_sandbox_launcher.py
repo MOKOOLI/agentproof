@@ -40,7 +40,7 @@ class FakeKubectl:
             obj = json.loads(input_text)
             self.created.append(obj)
             return CommandResult(0, "{}")
-        if "get" in command and "pod" in command:
+        if "get" in command and "-o" in command and command[-1] == "json":
             pod = {
                 "status": {
                     "phase": self.phase,
@@ -48,7 +48,7 @@ class FakeKubectl:
                 }
             }
             return CommandResult(0, json.dumps(pod))
-        if "get" in command and ("secret" in command or command[-2] == "pod"):
+        if "get" in command:
             return CommandResult(1, stderr="Error from server (NotFound): object not found")
         if "delete" in command:
             self.deleted.append(command[command.index("delete") + 2])
