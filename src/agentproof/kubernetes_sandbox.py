@@ -281,14 +281,16 @@ class KubernetesSandboxLauncher:
         primary_error: BaseException | None = None
         result: SandboxResult | None = None
         try:
-            self._create_secret(secret_name, run_id, capability)
+            # Mark resources before create: an API timeout can occur after the
+            # apiserver persisted the object but before kubectl received a reply.
             secret_created = True
+            self._create_secret(secret_name, run_id, capability)
             pod = self._pod_object(pod_name, secret_name)
+            pod_created = True
             self._kubectl(
                 ["--namespace", self.namespace, "create", "-f", "-"],
                 input_text=json.dumps(pod, separators=(",", ":")),
             )
-            pod_created = True
             deadline = time.monotonic() + self.max_runtime_seconds
             while True:
                 if cancelled is not None and cancelled():
