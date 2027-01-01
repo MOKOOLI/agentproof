@@ -34,14 +34,19 @@ def test_browser_sandbox_admission_policy_fails_closed() -> None:
         "runAsNonRoot == true",
         "runAsUser == 10001",
         "containers.size() == 1",
+        "initContainers.size() == 0",
+        "ephemeralContainers.size() == 0",
+        "imagePullSecrets.size() == 0",
+        "volumes.size() == 3",
+        "!has(c.envFrom)",
+        "c.volumeMounts.size() == 3",
         "image.matches('^.+@sha256:",
         "allowPrivilegeEscalation == false",
         "readOnlyRootFilesystem == true",
         "capabilities.drop == ['ALL']",
         "!has(v.hostPath)",
-        "validationActions: [Deny]",
     )
-    for fragment in required_fragments[:-1]:
+    for fragment in required_fragments:
         assert any(fragment in expression for expression in expressions)
 
     assert binding["kind"] == "ValidatingAdmissionPolicyBinding"
