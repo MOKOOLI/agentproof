@@ -1,0 +1,80 @@
+# Deployment template only. The launcher must create a fresh Pod per run,
+# inject a short-lived opaque run capability, wait for completion, then delete it.
+# Replace the immutable image digest and trusted command in the deployment layer.
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: agentproof-browser-
+  labels:
+    app.kubernetes.io/name: agentproof-browser
+    agentproof.io/run-sandbox: "true"
+  annotations:
+    agentproof.io/security-profile: "browser-job-v1"
+spec:
+  # Requires a cluster-installed, audited RuntimeClass (for example gVisor).
+  # Never silently fall back to runc when this runtime is unavailable.
+  runtimeClassName: gvisor
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  hostNetwork: false
+  hostPID: false
+  hostIPC: false
+  terminationGracePeriodSeconds: 5
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: browser
+      image: registry.example.invalid/agentproof/browser-sandbox@sha256:REPLACE_WITH_VERIFIED_64_HEX_DIGEST
+      imagePullPolicy: IfNotPresent
+      # Deployment-owned fixed entrypoint; never derive command/args from a job plan.
+      command: ["/opt/agentproof/bin/one-job"]
+      args: ["--capability-file", "/run/agentproof/capability"]
+      env:
+        - name: HOME
+          value: /tmp/home
+        - name: TMPDIR
+          value: /tmp
+        - name: PLAYWRIGHT_BROWSERS_PATH
+          value: /ms-playwright
+      securityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "512Mi"
+          ephemeral-storage: "256Mi"
+        limits:
+          cpu: "1"
+          memory: "1Gi"
+          ephemeral-storage: "512Mi"
+      volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: shm
+          mountPath: /dev/shm
+        - name: capability
+          mountPath: /run/agentproof
+          readOnly: true
+  volumes:
+    - name: tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 128Mi
+    - name: shm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 256Mi
+    - name: capability
+      secret:
+        secretName: REPLACE_WITH_PER_RUN_SECRET_NAME
+        defaultMode: 0400

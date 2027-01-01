@@ -126,7 +126,9 @@ class KubernetesSandboxLauncher:
         self.namespace = namespace
         self.image_digest = image_digest
         self.runner = runner or KubectlRunner()
-        default_template = Path(__file__).resolve().parents[2] / "deploy" / "kubernetes" / "browser-sandbox-pod.yaml"
+        # Keep the trusted template inside the installed wheel; deployments may
+        # still provide an explicitly reviewed replacement path.
+        default_template = Path(__file__).with_name("browser-sandbox-pod.yaml")
         self.pod_template = Path(pod_template) if pod_template is not None else default_template
         self.max_runtime_seconds = float(max_runtime_seconds)
         self.poll_interval_seconds = float(poll_interval_seconds)
