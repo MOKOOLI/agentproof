@@ -381,15 +381,19 @@ class KubernetesSandboxLauncher:
                 if current is None:
                     raise SandboxError("browser sandbox Pod disappeared before completion")
                 status = current.get("status")
-                phase = status.get("phase") if isinstance(status, dict) else None
+                if not isinstance(status, dict):
+                    raise SandboxError("Kubernetes Pod status is missing or malformed")
+                phase = status.get("phase")
                 if phase == "Succeeded":
-                    statuses = status.get("containerStatuses", [])
-                    terminated = (
-                        statuses[0].get("state", {}).get("terminated")
-                        if isinstance(statuses, list) and statuses and isinstance(statuses[0], dict)
-                        else None
-                    )
-                    exit_code = terminated.get("exitCode") if isinstance(terminated, dict) else None
+                    statuses = status.get("containerStatuses")
+                    terminated: dict[str, object] | None = None
+                    if isinstance(statuses, list) and statuses and isinstance(statuses[0], dict):
+                        state = statuses[0].get("state")
+                        if isinstance(state, dict):
+                            candidate = state.get("terminated")
+                            if isinstance(candidate, dict):
+                                terminated = candidate
+                    exit_code = terminated.get("exitCode") if terminated is not None else None
                     if exit_code != 0:
                         raise SandboxExecutionFailed("browser container did not report a successful exit")
                     result = SandboxResult(run_id, pod_name, 0, "Succeeded")
