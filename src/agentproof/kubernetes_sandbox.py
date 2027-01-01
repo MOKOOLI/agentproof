@@ -6,10 +6,12 @@ environment, volumes, namespace, or Kubernetes object names.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -261,6 +263,64 @@ class KubernetesSandboxLauncher:
                 return
             time.sleep(min(self.poll_interval_seconds, 0.25))
         raise SandboxError(f"sandbox {kind} cleanup could not be verified")
+
+
+    async def execute_async(
+        self,
+        *,
+        run_id: str,
+        capability: bytes,
+        cancelled: Callable[[], bool] | None = None,
+        lease_valid: Callable[[], bool] | None = None,
+    ) -> SandboxResult:
+        """Async-worker adapter; cancellation waits for bounded Pod cleanup.
+
+        The sync kubectl lifecycle runs in a thread so queue heartbeats remain
+        live. If the worker task is cancelled (for example after lease loss),
+        a thread-safe cancellation signal is raised and this coroutine waits
+        for the bounded kubectl cleanup path before propagating cancellation.
+        """
+        stop_requested = threading.Event()
+
+        def should_cancel() -> bool:
+            return stop_requested.is_set() or (
+                cancelled is not None and cancelled()
+            )
+
+        operation = asyncio.create_task(
+            asyncio.to_thread(
+                self.execute,
+                run_id=run_id,
+                capability=capability,
+                cancelled=should_cancel,
+                lease_valid=lease_valid,
+            )
+        )
+        try:
+            return await asyncio.shield(operation)
+        except asyncio.CancelledError:
+            stop_requested.set()
+            cleanup_wait = (
+                self.command_timeout_seconds
+                + 6 * (self.cleanup_timeout_seconds + 2)
+                + self.poll_interval_seconds
+                + 5
+            )
+            try:
+                await asyncio.wait_for(asyncio.shield(operation), timeout=cleanup_wait)
+            except SandboxCancelled:
+                pass
+            except asyncio.CancelledError:
+                # A repeated cancellation must not cancel the shielded operation.
+                try:
+                    await asyncio.wait_for(asyncio.shield(operation), timeout=cleanup_wait)
+                except BaseException:
+                    pass
+            except BaseException:
+                # The original worker cancellation remains authoritative; the
+                # sync lifecycle has nevertheless completed its cleanup path.
+                pass
+            raise
 
     def execute(
         self,
