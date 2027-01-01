@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from collections.abc import Sequence
@@ -130,4 +131,21 @@ def test_lease_and_cancel_callbacks_fail_closed(tmp_path: Path) -> None:
             capability=CAPABILITY,
             lease_valid=lambda: (_ for _ in ()).throw(RuntimeError("lease store unavailable")),
         )
+    assert runner.deleted == ["agentproof-browser-" + RUN_ID, "agentproof-run-" + RUN_ID]
+
+
+def test_async_launcher_waits_for_cleanup_before_propagating_cancellation(tmp_path: Path) -> None:
+    runner = FakeKubectl(phase="Pending")
+    launcher = _launcher(tmp_path, runner)
+
+    async def scenario() -> None:
+        operation = asyncio.create_task(
+            launcher.execute_async(run_id=RUN_ID, capability=CAPABILITY)
+        )
+        await asyncio.sleep(0.02)
+        operation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+
+    asyncio.run(scenario())
     assert runner.deleted == ["agentproof-browser-" + RUN_ID, "agentproof-run-" + RUN_ID]
