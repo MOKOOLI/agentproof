@@ -1,0 +1,64 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: agentproof-browser-sandbox
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        agentproof.io/network-zone: browser-sandboxes
+  validations:
+    - expression: "object.metadata.labels['agentproof.io/run-sandbox'] == 'true'"
+      message: "Browser sandbox Pods must carry the deployment-owned run-sandbox label."
+    - expression: "object.spec.runtimeClassName == 'gvisor'"
+      message: "Browser sandbox Pods must use the required gVisor RuntimeClass."
+    - expression: "object.spec.automountServiceAccountToken == false"
+      message: "Service-account token automount must be disabled."
+    - expression: "!object.spec.hostNetwork && !object.spec.hostPID && !object.spec.hostIPC"
+      message: "Host network, PID, and IPC namespaces are forbidden."
+    - expression: "object.spec.restartPolicy == 'Never'"
+      message: "Browser sandbox Pods must never restart."
+    - expression: "has(object.spec.securityContext) && object.spec.securityContext.runAsNonRoot == true && object.spec.securityContext.runAsUser == 10001 && object.spec.securityContext.runAsGroup == 10001 && has(object.spec.securityContext.seccompProfile) && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault'"
+      message: "Pod security context does not match the browser-sandbox baseline."
+    - expression: "object.spec.containers.size() == 1"
+      message: "A browser sandbox Pod must contain exactly one container."
+    - expression: "!has(object.spec.initContainers) || object.spec.initContainers.size() == 0"
+      message: "Init containers are forbidden in browser sandbox Pods."
+    - expression: "!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0"
+      message: "Ephemeral containers are forbidden in browser sandbox Pods."
+    - expression: "!has(object.spec.imagePullSecrets) || object.spec.imagePullSecrets.size() == 0"
+      message: "Browser sandbox Pods cannot receive image-pull credentials."
+    - expression: "object.spec.containers.all(c, c.image.matches('^.+@sha256:[a-f0-9]{64}$'))"
+      message: "Sandbox images must be pinned to an immutable SHA-256 digest."
+    - expression: "object.spec.containers.all(c, c.command == ['/opt/agentproof/bin/one-job'] && c.args == ['--capability-file', '/run/agentproof/capability'])"
+      message: "Sandbox entrypoint and arguments are deployment-owned and immutable."
+    - expression: "object.spec.containers.all(c, has(c.securityContext) && c.securityContext.allowPrivilegeEscalation == false && c.securityContext.privileged == false && c.securityContext.readOnlyRootFilesystem == true && has(c.securityContext.capabilities) && c.securityContext.capabilities.drop == ['ALL'])"
+      message: "Container security context does not match the browser-sandbox baseline."
+    - expression: "object.spec.containers.all(c, has(c.resources.limits) && c.resources.limits.cpu == '1' && c.resources.limits.memory == '1Gi' && c.resources.limits['ephemeral-storage'] == '512Mi')"
+      message: "Browser sandbox resource limits must remain within the approved envelope."
+    - expression: "object.spec.volumes.size() == 3 && object.spec.volumes.all(v, v.name in ['tmp', 'shm', 'capability'])"
+      message: "Only the bounded tmpfs and per-run capability volumes are permitted."
+    - expression: "object.spec.containers.all(c, !has(c.envFrom) && (!has(c.ports) || c.ports.size() == 0))"
+      message: "Environment imports and exposed container ports are forbidden."
+    - expression: "object.spec.containers.all(c, c.volumeMounts.size() == 3 && c.volumeMounts.all(m, (m.name == 'tmp' && m.mountPath == '/tmp') || (m.name == 'shm' && m.mountPath == '/dev/shm') || (m.name == 'capability' && m.mountPath == '/run/agentproof' && m.readOnly == true)))"
+      message: "Only the approved temporary and read-only capability mounts are permitted."
+    - expression: "object.spec.volumes.all(v, !has(v.hostPath))"
+      message: "HostPath volumes are forbidden in browser sandbox Pods."
+    - expression: "object.spec.volumes.exists(v, v.name == 'capability' && has(v.secret) && v.secret.defaultMode == 256)"
+      message: "A read-only per-run capability Secret volume is required."
+    - expression: "object.spec.volumes.all(v, !has(v.secret) || v.secret.secretName.matches('^agentproof-run-[a-z0-9-]{1,40}$'))"
+      message: "Only a per-run Secret with the approved name prefix may be mounted."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: agentproof-browser-sandbox
+spec:
+  policyName: agentproof-browser-sandbox
+  validationActions: [Deny]
